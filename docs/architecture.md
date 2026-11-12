@@ -40,18 +40,24 @@ The original is NTSC (O6): at 50 Hz a VBI-paced game runs as on a PAL Atari.
 
 ## Runtime surfaces
 
+What the original uses is MEASURED by the survey ([external surface](external-surface.md));
+`reference/surface.tsv` gives every surface item one of these owners, and `make survey` checks
+it. The Amiga mechanisms are the plan (INFERRED); [external surface](external-surface.md)
+gives the reasoning per item and what Rescue on Fractalus did.
+
 | Surface | Amiga mechanism | Source | Oracle |
 |---|---|---|---|
-| Takeover, VERTB, quitting | replace the vectors, save and restore View, DMACON and INTENA | Rescue on Fractalus `run()` and `vbiHandler` (plumbing only) | runs and quits cleanly on the A500 |
-| ATR load and SIO | AmigaDOS read before takeover; SIO and DSKINV serve 128-byte sectors from it | new | reference RAM at the boot entry and at `$932D` |
-| OS services | only those the survey finds: VBI stages 1 and 2 (shadow copies, RTCLOK, timers), SETVBV, keyboard to `CH`, STICK/STRIG shadows | new | the reference OS behaviour, on the same tapes |
-| ANTIC playfield | a copper list rebuilt from the display list: a bitplane pointer per mode line, colours per DLI band. Planar buffers convert dirty lines through lookup tables, marked by translated stores into display ranges | new; the host model starts from Rescue on Fractalus's `renderAtariDisplay` with its known bugs fixed ([donors](donors.md)) | atari800 frame crops |
-| Colours | Atari colour bytes through `kAtariPalette` to 12-bit copper moves | Rescue on Fractalus `atari_pal.h` | atari800 palette, same frames |
-| Players and missiles | player n on sprite 2n, missile n on sprite 2n+1. Each pair shares its colours, as each missile shares its player's colour. Bit doubling by table; HPOS maps linearly to HSTART; PRIOR to BPLCON2 | new, with Rescue on Fractalus's sprite rules (pair colours, VSTOP re-arm) | atari800 frames |
-| Collisions | a software model of the GTIA collision registers over the frame, as far as the game reads them | new; neither donor models them | atari800's collision values on the same state |
-| DLIs | a copper interrupt at the DLI line runs the translated handler, if the game uses DLIs | new; Rescue on Fractalus never runs DLIs on the Amiga | frames and register writes per line |
-| POKEY audio | one Paula channel per POKEY channel, wavetables per distortion, writes applied per VBI | Rescue on Fractalus `build_poly_tables` … `update_paula_channel`, `audioInit`, with its divider tests | atari800 `-pokeyrec` streams; divider tests against mzpokeysnd |
-| Input | JOY1DAT to PORTA/STICK0, fire to TRIG0, F1–F3 to CONSOL, CIA-A keyboard to KBCODE | Rescue on Fractalus `pollJoystick`, `keyboardHandler`, `kAtariKeys` | scripted input on both sides |
+| Takeover and quitting | replace the vectors, save and restore View, DMACON and INTENA | Rescue on Fractalus `run()` (plumbing only) | runs and quits cleanly on the A500 |
+| Interrupt delivery | the VBI (line 248) from a copper interrupt at the end of the display, or VERTB; DLIs (six handlers, up to 25 per frame) from copper interrupts at their lines, or their register writes folded into the copper list; the keyboard IRQ from the CIA-A serial-port interrupt. No POKEY timer or serial IRQ in play | new; Rescue on Fractalus's VERTB vector takeover, and its CIA-A `keyboardHandler`. It never ran DLIs | NMI and IRQ points and register writes per line against the reference |
+| ATR load and SIO | AmigaDOS read before takeover; SIOV serves 128-byte sectors from it, without serial IRQs | new | reference RAM at the boot entry and at `$932D` |
+| OS services | the NMI dispatch, VBI stages 1 and 2 (RTCLOK, ATRACT and the attract colours, the shadow copies, STICK0/STRIG0), SETVBV, XITVBV, the keyboard handler to `CH`, and the cold-start RAM the game reads (BOOTAD, VBREAK, POKMSK, the character set at `$E000`) | new | the reference OS behaviour, on the same tapes |
+| ANTIC playfield | a copper list rebuilt from the display list: a bitplane pointer per mode line, HSCROL to BPLCON1 and VSCROL to the pointer per band, CHBASE per DLI band. Character modes 2, 4, 6 and 7 convert to planar through lookup tables, marked by translated stores into display ranges | new; the host model starts from Rescue on Fractalus's `renderAtariDisplay` with its known bugs fixed ([donors](donors.md)) | atari800 frame crops |
+| Colours | Atari colour bytes through `kAtariPalette` to 12-bit copper moves per band; main-code writes during the display (the Oops! VCOUNT loop) as moves at their lines | Rescue on Fractalus `atari_pal.h` | atari800 palette, same frames |
+| Players and missiles | player n on sprite 2n, missile n on sprite 2n+1, which share colour registers; the fifth player (PRIOR bit 4) as the missile sprites' second colour. Single-line resolution; double width as two sprites; bit doubling by table; HPOS to HSTART; DLI repositioning as sprite reuse down the frame; PRIOR to BPLCON2 | new, with Rescue on Fractalus's sprite rules (pair colours, VSTOP re-arm, two channels per double width) | atari800 frames |
+| Collisions | a software model of the player-player and missile-player registers between HITCLR and the read, by scanline | new; neither donor models them | atari800's collision values on the same state |
+| POKEY audio | one Paula channel per POKEY channel, wavetables per distortion, writes applied per VBI; the 1.79 MHz clocks and the high-pass filters the game sets | Rescue on Fractalus `build_poly_tables` … `update_paula_channel`, `audioInit`, with its divider tests; the high-pass filters are new | atari800 `-pokeyrec` streams; divider tests against mzpokeysnd |
+| Input | JOY1DAT to PORTA, fire to TRIG0, F1–F3 to CONSOL, CIA-A keyboard to KBCODE (the space bar pauses) | Rescue on Fractalus `pollJoystick`, `keyboardHandler`, `kAtariKeys` | scripted input on both sides |
+| Timing and RANDOM | WSYNC as a wait for the next Amiga line, VCOUNT from VPOSR through the line mapping, RANDOM as the 17-bit polynomial stepped by elapsed cycles | Rescue on Fractalus `rof_beam_line`, `rof_pokey_random` | the reference's VCOUNT and RANDOM values, replayed in the replay builds |
 
 Calls from translated code into the runtime go to direct entry points per register or
 service, not through a generic bus or virtual dispatch. Rescue on Fractalus measured that

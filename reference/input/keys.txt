@@ -1,0 +1,8 @@
+# Pause with the space bar, stay paused until the OS attract mode starts, resume
+# (docs/reference-loop.md). Key $21 is atari800's AKEY_SPACE.
+title+90   start down
+title+94   start up
+play+200   key $21
+play+204   key none
+play+1500  key $21
+play+1504  key none

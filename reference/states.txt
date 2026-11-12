@@ -23,5 +23,8 @@ oops             pc    $389C         after=play       # the Oops!/Ouch! message 
 life-lost        ram   $02A5 = $02   after=play       # lives (3 at play) down to 2
 game-over        ram   $02A5 = $00   after=play       # the last life lost
 title-again      pc    $5777         after=game-over  # title-only code ($748B also runs in the game-over pause): the title again
+pause            pc    $72C2         after=play       # the pause loop waits for the space bar in CH (pressed: $725F sees CH = $21)
+attract-colours  ram   $004D & $80   after=pause      # paused, ATRACT ($7C at the pause) reaches $80: the OS VBI's attract colours
+resume           pc    $72C9         after=attract-colours # the space bar again: the pause ends
 room-7           ram   $02A7 = $07   after=play       # search only: a room number beyond the seven seen
 room-8-up        ram   $02A7 & $F8   after=play       # search only: a room number of 8 or more

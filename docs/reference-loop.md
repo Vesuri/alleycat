@@ -27,6 +27,7 @@ The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOK
 | chip read and write | `MEMORY_HwGetByte` (reads with side effects only), `MEMORY_HwPutByte` | every CPU access to the hardware pages |
 | code write | `MEMORY_dPutByte`, `MEMORY_PutByte` (as inline functions) | a RAM store to a byte marked as executed |
 | RAM writer | the same inline function; `CPU_NMI` and `CPUCHECKIRQ` | every RAM store records the storing instruction's PC, or a marker for an interrupt entry push |
+| display list | `ANTIC_Frame`, after each display-list fetch | every instruction ANTIC fetches: its address, the instruction and its operand |
 | RANDOM seed | `POKEY_Initialise` | replaces the host-time seed |
 
 Rescue on Fractalus drove atari800 through its FIFO monitor and captured states by hand
@@ -56,10 +57,15 @@ reaches guest state. `make test-ref` checks the result.
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N] [--trace pc,irq,io,code]
+       [--survey SPLIT]
 ```
 
 `tools/atari800/ref_run.sh OUTDIR STOPS INPUT [refrun options]` adds the ATR check, the fresh
 copy, the states file and the config (`-` for no input).
+
+`--survey SPLIT` (`tools/atari800/survey.c`) writes `OUTDIR/survey.txt`, the external-surface
+survey of the whole run. Records before the state SPLIT is reached are phase 0, the rest
+phase 1. [External surface](external-surface.md) describes it, and `tools/survey.py` reads it.
 
 ### States (`reference/states.txt`)
 
@@ -123,6 +129,7 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST |
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
+| (`--survey`) | `survey.txt` | one record per line: executed PCs per interrupt context, memory operands in OS RAM and ROM, chip accesses with their values and scanlines, OS transfers, decimal mode, code writes, the RAM read before it is written, and each distinct display list ANTIC fetched in a frame |
 
 The line is ANTIC's scanline; the machine cycle is the colour-clock cycle within it
 (`ANTIC_XPOS`, 0–113), so cycles stolen by DMA are counted.
@@ -155,7 +162,8 @@ Also MEASURED on this tape (NTSC, to `play`):
 
 `reference/tapes.txt` lists every tape: its input script, the states it must reach and its
 frame limit, all NTSC. `make ref-tapes` (`tools/atari800/ref_tapes.sh OUTDIR [NAME...]`) runs
-them, with dumps in `tmp/ref/tapes/<tape>/<state>/`.
+them, with dumps in `tmp/ref/tapes/<tape>/<state>/`. `REFRUN_OPTS` adds refrun options to
+every run, and `REF_VIDEO` selects PAL.
 
 | Tape | Input | States |
 |---|---|---|
@@ -165,6 +173,7 @@ them, with dumps in `tmp/ref/tapes/<tape>/<state>/`.
 | `random-347` | seed 347, 1,030 frames | `room-4` (2266), `room-5` (2428) |
 | `random-275` | seed 275, 3,930 frames | `room-3` (3248), `room-6` (4466) |
 | `random-121` | seed 121, 10,900 frames | `life-lost` (1904), `room-1` (2284), `room-won` (4436), `love-screen` (4840), `oops` (6420), `game-over` (12297), `title-again` (12434) |
+| `keys` | the space bar at play+200 and play+1500 | `pause` (1613), `attract-colours` (2586), `resume` (2912) |
 
 The `random-*` scripts are the output of `tools/atari800/random_tape.py SEED UNTIL` (its
 header line names both). The policy is open loop: after START it holds a random joystick
@@ -205,8 +214,11 @@ frames are INFERRED):
   new high score.
   `$748B`, the title's CONSOL loop, also runs in that pause, so `title-again` is the first
   execution of `$5777`, which runs on the title and not in play.
-- The room set-up code uses undocumented opcodes: LAX abs (`$AF`) at `$1C2F` and LAX abs,Y
-  (`$BF`) at `$1D1B`.
+- The game uses two undocumented opcodes: LAX abs (`$AF`) and LAX abs,Y (`$BF`), the room
+  set-up's at `$1C2F` and `$1D1B` among 33 sites ([external surface](external-surface.md)).
+- **The pause:** the space bar pauses play. The OS keyboard IRQ puts `$21` in CH, and `$725F`
+  reads it. The pause sets ATRACT to `$7C`, so the OS attract colours start 973 frames later
+  and change the picture. A second press resumes play.
 
 ## Checks
 

@@ -39,7 +39,7 @@ MEASURED, as above:
 - It copies `$1F00–$A3FF` to `$1B00–$9FFF` byte by byte, ascending (32,497 bytes change).
   `$A000–$A3FF` keep their loaded contents.
 - It stores ROWCRS `$54` := `$60`, `$80` in each byte of `$0300–$037F` (over the DCB), SDMCTL
-  := `$3E` and VTIMR1's high byte `$0207` := `$E0`.
+  := `$3E` and VBREAK's high byte `$0207` := `$E0`.
 - It writes PMBASE `$A0`, GRACTL `$03` and SKCTL `$03` to the chips, then jumps to `$932D` with
   A=`$E0`, X=0, Y=0.
 

@@ -101,6 +101,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/phases.md` | before committing work of a new phase |
 | `docs/reference-loop.md` | running the original: refrun, its states, input scripts, dumps, traces and checks |
 | `docs/runtime-image.md` | the boot loader, the `$0400` mover and the proved image at the game's entry |
+| `docs/external-surface.md` | what the original uses of the OS, the chips and the CPU, each item's runtime owner, and the Amiga mapping |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 
 ## Shared environment and knowledge
@@ -119,4 +120,5 @@ run `make share`); this repository keeps what is specific to Alley Cat.
 its header, boot record and load stream. `make atari800` builds the patched reference,
 `make ref-boot` runs the boot tape, `make ref-tapes` every tape, and `make test-ref` checks the
 reference loop.
-`make test-image` proves the runtime image against the reference.
+`make test-image` proves the runtime image against the reference, and `make survey` surveys
+the external surface over every tape and checks its owners.

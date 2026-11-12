@@ -1,7 +1,8 @@
 address,name,kind,size,evidence,note
 $02A5,lives,data,1,MEASURED,"the cat's lives: 3 at play, 0 at game over; reference/tapes.txt random-121"
 $02A7,room_number,data,1,MEASURED,"the room behind the window, 0-6 at the room states; 2 is the love screen, 5 the fishbowl inside room 4"
-$0400,game_mover,code,74,MEASURED,"RUNAD: moves $1F00-$A3FF to $1B00-$9FFF, sets ROWCRS, $0300-$037F, SDMCTL, VTIMR1 high, PMBASE, GRACTL, SKCTL, jumps to game_entry; make test-image"
+$0400,game_mover,code,74,MEASURED,"RUNAD: moves $1F00-$A3FF to $1B00-$9FFF, sets ROWCRS, $0300-$037F, SDMCTL, VBREAK high, PMBASE, GRACTL, SKCTL, jumps to game_entry; make test-image"
+$0642,alley_display_list,data,,MEASURED,the display list of the alley and the rooms; rewritten per screen at $1B8D $1D09 $1D1E $74DB; make survey
 $0700,boot_record,data,6,MEASURED,"flags, 3 boot sectors, load $0700, init $0714"
 $0706,boot_entry,code,3,MEASURED,the OS enters the boot sectors here; JMP loader_main
 $0709,stream_bytes_left,data,3,MEASURED,"24-bit count of stream bytes still to read; $007F52 = 32,594 on the disk; make test-image"
@@ -27,9 +28,29 @@ $1DE9,room1_setup,code,,MEASURED,"room 1, the cheese; the room-1 state"
 $1E7E,room6_code,code,,MEASURED,"first code of room 6, the bookshelf; the room-6 state"
 $36DF,room_won_screen,code,,MEASURED,the bonus screen after a room is won; the room-won state
 $389C,fail_message,code,,MEASURED,the Oops!/Ouch! message; the oops state
+$38A4,fail_random_colours,code,10,MEASURED,"COLPF2 := RANDOM in a loop without WSYNC, failing on the love screen; make survey"
+$38CB,fail_rainbow,code,14,MEASURED,"COLPF2 := VCOUNT + offset in a loop without WSYNC, the Oops! sequence; make survey"
+$3A82,os_revision_check,code,14,DERIVED,"compares VBREAK low with $18 and $28; both ways reach $3A90, three NOPs apart; also at $6A28"
+$3B72,rts_from_rowcrs,code,1,MEASURED,"opcode written from ROWCRS ($60 = RTS, set by game_mover) at $3AB6; make survey"
+$3C28,patched_lda,code,3,MEASURED,LDA abs whose operand $3C29-$3C2A is written at $3B41 $3B4A $3B4F; make survey
+$407B,vbi_love_screen,code,,MEASURED,deferred VBI (VVBLKD) on the love screen; make survey
+$4580,patched_branch,code,2,MEASURED,opcode written at $454F: BCC ($90) or Y; $90 on every tape; make survey
+$4956,dli_rooms,code,,MEASURED,DLI handler (VDSLST) in the rooms; make survey
+$49A3,dli_love_screen,code,,MEASURED,DLI handler on the love screen; make survey
+$49F4,dli_room_49f4,code,,MEASURED,"DLI handler, on random-275 only; make survey"
 $5777,title_frame_code,code,,MEASURED,"runs on the title, not in play or in the game-over pause; the title-again state"
+$5859,vbi_title,code,,MEASURED,deferred VBI on the title; make survey
+$5ABA,dli_title,code,,MEASURED,DLI handler on the title: colours and CHBASE $E0/$50; make survey
+$5CEC,vbi_alley,code,,MEASURED,deferred VBI in play: the sound writes; make survey
 $6B73,alley_collision_read,code,,MEASURED,the alley's per-frame P0PL read; the play state
+$6FA6,patched_stores,code,8,MEASURED,two STA abs whose operands $6FA7-$6FA8 and $6FAC-$6FAD are written at $6F91-$6F9E; make survey
+$725F,pause_check,code,8,MEASURED,CH = $21 (the space bar) starts the pause at $7267; make survey
+$72C2,pause_wait,code,7,MEASURED,waits for the space bar again; the pause state
+$72F2,pause_display_list,data,,MEASURED,mode 7 on the ROM font; make survey
 $748B,title_consol_loop,code,,MEASURED,"polls CONSOL on the title, also in the game-over pause; the title state"
+$76E3,dli_alley,code,,MEASURED,"DLI handler in the alley: up to 25 a frame, HPOS, SIZE, colours, HSCROL; make survey"
 $85B9,room5_code,code,,MEASURED,"first code of room 5, inside the fishbowl; the room-5 state"
+$8BEF,dli_room_8bef,code,,MEASURED,"DLI handler, on random-347 only; starts with CLD; make survey"
 $932D,game_entry,code,,MEASURED,the game's first instruction after the move; the game-entry state
+$9360,vbi_9360,code,,MEASURED,deferred VBI for 128 frames on random-121; make survey
 $9A52,love_screen_flag,data,1,MEASURED,"non-zero (2 at the love-screen state): room_setup gives the love screen"

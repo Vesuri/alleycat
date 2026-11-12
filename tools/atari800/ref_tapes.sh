@@ -1,7 +1,8 @@
 #!/bin/bash
 # Run the reference tapes of reference/tapes.txt: ref_tapes.sh OUTDIR [NAME...]
 # Each tape's dumps go to OUTDIR/NAME/ (docs/reference-loop.md). Exit 0 only if every tape
-# reaches every state it lists.
+# reaches every state it lists. REFRUN_OPTS adds refrun options to every run (word-split),
+# REF_VIDEO selects the video system as in ref_run.sh.
 set -u
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -17,8 +18,9 @@ while read -r name input stops frames; do
 	found=$((found + 1))
 	in="-"
 	[ "$input" = "-" ] || in="$root/reference/input/$input"
+	# shellcheck disable=SC2086
 	if "$root/tools/atari800/ref_run.sh" "$out/$name" "$stops" "$in" --max-frames "$frames" \
-		> "$out/$name.log" 2>&1; then
+		${REFRUN_OPTS:-} > "$out/$name.log" 2>&1; then
 		echo "ref_tapes: $name ok ($(grep -c '^refrun: stop ' "$out/$name.log") states)"
 	else
 		echo "ref_tapes: $name FAILED (see $out/$name.log)"

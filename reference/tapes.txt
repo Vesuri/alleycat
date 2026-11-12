@@ -7,3 +7,4 @@ random-106   random-106.txt   room-0                                            
 random-347   random-347.txt   room-4,room-5                                                         6000
 random-275   random-275.txt   room-3,room-6                                                         6000
 random-121   random-121.txt   life-lost,room-1,room-won,love-screen,oops,game-over,title-again      14000
+keys         keys.txt         pause,attract-colours,resume                                          3500

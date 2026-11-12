@@ -12,20 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 1: Atari reference loop
 
-5. **External-surface survey** (`docs/external-surface.md`), MEASURED over the tapes:
-   - **OS:** the OS ROM addresses executed and the vectors set; OS RAM variables read.
-   - **Chips:** every chip register read and written, with its sites.
-   - **Display:** the display lists per screen (modes, LMS, DLIs, HSCROL/VSCROL, CHBASE,
-     PRIOR, GTIA mode).
-   - **Players and missiles:** resolution, widths, VDELAY, mid-frame HPOS changes.
-   - **Collisions:** the registers read and HITCLR timing.
-   - **POKEY:** AUDCTL, distortions, timers and IRQs, RANDOM, the keyboard.
-   - **Timing:** WSYNC and VCOUNT; the PAL check at `$D014`.
-   - **CPU:** SED, undocumented opcodes (LAX abs and LAX abs,Y run in the room set-up at
-     `$1C2F` and `$1D1B`), writes to code.
-   - **ROM data:** which OS ROM bytes are read (the font: O9).
-   - Accept: every surface item has a runtime owner in [architecture](architecture.md), or a
-     question raised to the owner.
 6. **CPU budget.**
    - The busy share per frame: cycles outside identified idle loops, over the cycles left
      after ANTIC DMA, per tape, PAL and NTSC.
@@ -38,10 +24,11 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 7. **Decoder, image and CFG.**
    - `translator/` gets `image` (the captures [runtime image](runtime-image.md) proves),
-     `decode` (the 151 documented opcodes plus any the survey found) and `cfg` (recursive
+     `decode` (the 151 documented opcodes plus LAX abs and LAX abs,Y, [external
+     surface](external-surface.md)) and `cfg` (recursive
      descent from `annotations/entries.csv`).
-   - Seeds: boot `$0706`, init `$0714`, `$0400`, `$932D`, the VBI/DLI/IRQ vectors seen in the
-     trace, and the indirect and RTS-dispatch targets.
+   - Seeds: boot `$0706`, init `$0714`, `$0400`, `$932D`, the four deferred VBIs and six DLI
+     handlers the survey found, and the indirect and RTS-dispatch targets.
    - Two resident images: the boot loader, and the game after the move.
    - Accept:
      - `make map` writes the annotations.
@@ -106,32 +93,43 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 16. **Runtime core.**
     - ATR load and SHA-256 check through DOS before takeover (error 20 otherwise).
     - Takeover and VERTB from Rescue on Fractalus.
-    - The guest image and the OS cold-start state that item 5 measured.
+    - The guest image, and the OS RAM the game reads before writing it ([external
+      surface](external-surface.md)).
     - SIO served from the ATR, the OS VBI services, and the I/O entry points.
     - Accept: on the A500 model the translated boot runs to `$932D`, and the guest RAM there
       equals the reference capture (gdb probe).
 17. **Presenter for the loading screen and the title.**
     - A display-list walker builds the copper list.
-    - Lookup-table conversion of the dirty lines, for the modes item 5 found, and the palette.
+    - Lookup-table conversion of the dirty lines, for modes 2, 4, 6, 7 and 8, and the palette.
     - The host model is checked against atari800 frames first.
     - Accept: the loading screen and the title on the A500 model, from generated code,
       decoded from bitplanes, match atari800 crops.
 
 ## Phase 6: whole game
 
-18. **Players and missiles on sprites.** Widths, PRIOR, and HPOS changes if the survey found
-    any. Accept: the sprite words and positions match atari800 frames on the tapes.
+18. **Players and missiles on sprites.**
+    - Single-line players, with double width on players 2 and 3.
+    - The fifth player.
+    - Reuse down the frame by the DLIs.
+    - Main-code HPOS writes in the middle of the frame.
+    - Accept: the sprite words and positions match atari800 frames on the tapes.
 19. **Collision model.** Accept: the model's values match atari800's for every collision read
     on the tapes, with a control that a shifted player changes them.
-20. **DLIs**, if the game uses them: a copper interrupt runs the translated handler. Accept:
-    the per-line colours match atari800.
+20. **DLIs.** There are six handlers, up to 25 a frame.
+    - A copper interrupt runs the translated handler.
+    - Where a handler is proved beam-free, its writes may become copper moves instead
+      ([external surface](external-surface.md)).
+    - Accept: the per-line colours, positions and CHBASE match atari800.
 21. **POKEY on Paula.**
     - Copy Rescue on Fractalus's audio and its tests, then adapt them to the AUDCTL and
-      distortions the game uses.
+      distortions the game uses, including the high-pass filters (AUDCTL bits 1 and 2),
+      which Rescue on Fractalus never modelled.
     - Accept: the Paula periods and waveforms derived from atari800 `-pokeyrec` streams match
       the model, and the divider tests pass.
-22. **Input and the remaining OS services.** Joystick, trigger, CONSOL and keyboard, and the
-    shadows the game reads. Accept: scripted input reaches the same milestones as on the
+22. **Input and the remaining OS services.**
+    - Joystick, trigger and CONSOL, and the shadows the game reads.
+    - The space bar, through the OS keyboard handler to CH.
+    - The OS VBI's attract colours. Accept: scripted input reaches the same milestones as on the
     reference.
 23. **Asynchronous interrupts in production.**
     - VBI from VERTB, and DLIs, guarded by the footprint proof.

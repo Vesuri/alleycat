@@ -1,0 +1,82 @@
+# The external surface of the original (docs/external-surface.md): every chip register, OS ROM
+# entry, OS RAM variable, ROM data block and interrupt source the survey sees on the tapes,
+# with its runtime owner, a surface of docs/architecture.md, or "guest" (plain guest memory,
+# no runtime service), or "question" (raised to the owner, with a note). `make survey` checks
+# that every item seen has a row and every row is seen. Tab-separated: kind, address or
+# range, name, owner, note.
+# kind	address	name	owner	note
+interrupt	$005F	VBI	Interrupt delivery	every frame at line 248; the OS dispatch, then the game's deferred VBI (VVBLKD)
+interrupt	$009F	DLI	Interrupt delivery	the game's DLIs through VDSLST, six handlers
+interrupt	$0108	serial output complete IRQ	ATR load and SIO	boot only: the OS SIO
+interrupt	$0110	serial output ready IRQ	ATR load and SIO	boot only: the OS SIO
+interrupt	$0120	serial input ready IRQ	ATR load and SIO	boot only: the OS SIO
+interrupt	$0140	keyboard IRQ	Input	the OS keyboard handler sets CH; the game enables it (IRQEN $C0)
+os-entry	$E459	SIOV	ATR load and SIO	the boot loader's sector reads
+os-entry	$E45C	SETVBV	OS services	the game sets VVBLKD
+os-entry	$E462	XITVBV	OS services	the end of the game's deferred VBI
+chip-w	$D000-$D007	HPOSP0-3, HPOSM0-3	Players and missiles	main and DLI, mid-frame
+chip-w	$D008-$D00C	SIZEP0-3, SIZEM	Players and missiles	SIZEP2/3 in DLIs
+chip-w	$D00D-$D011	GRAFP0-3, GRAFM	Players and missiles	OS cold start only; DMA otherwise
+chip-w	$D012-$D01A	COLPM0-3, COLPF0-3, COLBK	Colours	OS VBI shadows, DLIs, main code
+chip-w	$D01B	PRIOR	Players and missiles	from GPRIOR: $00, $11, $18
+chip-w	$D01C	VDELAY	Players and missiles	OS cold start only
+chip-w	$D01D	GRACTL	Players and missiles	the mover: $03
+chip-w	$D01E	HITCLR	Collisions	main code, any line
+chip-w	$D01F	CONSOL	Input	$08 only: the speaker is never clicked
+chip-r	$D008-$D00D	M0PL-M3PL, P0PL, P1PL	Collisions	main code
+chip-r	$D010-$D013	TRIG0-3	Input	OS VBI to STRIG shadows
+chip-r	$D01F	CONSOL	Input	the title's START poll at $748B
+chip-w	$D200-$D208	AUDF1-4, AUDC1-4, AUDCTL	POKEY audio	the game's VBI, and $5759 in main
+chip-w	$D209	STIMER	POKEY audio	OS cold start only
+chip-w	$D20A	SKREST	ATR load and SIO	the OS SIO and cold start
+chip-w	$D20B	POTGO	Input	OS VBI; the game twice through a pointer
+chip-w	$D20C	unused	OS services	OS cold start clear
+chip-w	$D20D	SEROUT	ATR load and SIO	the OS SIO
+chip-w	$D20E	IRQEN	Interrupt delivery	$C0 from the game; the OS IRQ handlers
+chip-w	$D20F	SKCTL	ATR load and SIO	the OS SIO; the mover: $03
+chip-r	$D200-$D208	POT0-7, ALLPOT	Input	OS VBI to PADDL shadows; ALLPOT once through a pointer
+chip-r	$D209	KBCODE	Input	the OS keyboard handler
+chip-r	$D20A	RANDOM	Timing and RANDOM	91+ game sites, main and VBI
+chip-r	$D20D	SERIN	ATR load and SIO	the OS SIO
+chip-r	$D20E	IRQST	Interrupt delivery	the OS IRQ dispatch
+chip-r	$D20F	SKSTAT	Input	OS VBI and keyboard handler
+chip-w	$D300-$D303	PORTA, PORTB, PACTL, PBCTL	Input	OS cold start and SIO (PBCTL: the SIO command line)
+chip-r	$D300-$D301	PORTA, PORTB	Input	OS VBI to STICK shadows
+chip-w	$D400-$D405	DMACTL, CHACTL, DLISTL/H, HSCROL, VSCROL	ANTIC playfield	OS VBI shadows; HSCROL/VSCROL from the game, in DLIs
+chip-w	$D406	unused	OS services	OS cold start clear
+chip-w	$D407	PMBASE	Players and missiles	the mover: $A0
+chip-w	$D408	unused	OS services	OS cold start clear
+chip-w	$D409	CHBASE	ANTIC playfield	OS VBI from CHBAS; the game in DLIs
+chip-w	$D40A	WSYNC	Timing and RANDOM	DLIs, main and VBI
+chip-r	$D40A	WSYNC (read)	Timing and RANDOM	SETVBV's synchronisation
+chip-w	$D40B-$D40D	unused	OS services	OS cold start clear
+chip-r	$D40B	VCOUNT	Timing and RANDOM	the game's busy waits and the Oops! colour loop
+chip-r	$D40C-$D40D	PENH, PENV	Input	OS VBI to LPENH/V shadows
+chip-w	$D40E	NMIEN	Interrupt delivery	$40 and $C0 from the game
+chip-r	$D40F	NMIST	Interrupt delivery	the OS NMI dispatch
+chip-w	$D40F	NMIRES	Interrupt delivery	the OS NMI dispatch
+os-ram	$0009-$000D	BOOT?, DOSVEC, DOSINI	ATR load and SIO	the boot loader's exit
+os-ram	$0010	POKMSK	OS services	the game's IRQ mask shadow
+os-ram	$0012-$0014	RTCLOK	OS services	the OS VBI counts it; the game reads, saves and restores it
+os-ram	$004D	ATRACT	OS services	the game resets it; the pause sets $7C, so the OS attract colours run
+os-ram	$0054	ROWCRS	guest	the mover stores $60, the game reads it
+os-ram	$0058-$0059	SAVMSC	ATR load and SIO	the boot loader marks the OS screen
+os-ram	$0200-$0201	VDSLST	Interrupt delivery	six DLI handlers
+os-ram	$0206	VBREAK	OS services	read as an OS-revision check: only three NOPs depend on it
+os-ram	$0207	VBREAK+1	guest	the mover stores $E0
+os-ram	$022B	SRTIMR	OS services	the pause clears the key-repeat timer
+os-ram	$022F-$0231	SDMCTL, SDLSTL/H	OS services	shadows the OS VBI copies
+os-ram	$0242-$0243	BOOTAD	OS services	read: the cold-start boot address ($0700)
+os-ram	$0244	COLDST	OS services	written; matters only on RESET
+os-ram	$026F	GPRIOR	OS services	shadow
+os-ram	$0278	STICK0	OS services	shadow from PORTA
+os-ram	$0284	STRIG0	OS services	shadow from TRIG0
+os-ram	$02A3-$02A8	TABMAP	guest	the game's own variables: lives $02A5, room $02A7
+os-ram	$02C0-$02C8	PCOLR0-3, COLOR0-4	OS services	shadows; the OS attract colours apply here
+os-ram	$02E0-$02E3	RUNAD, INITAD	ATR load and SIO	the boot loader
+os-ram	$02F4	CHBAS	OS services	shadow
+os-ram	$02FC	CH	OS services	the keyboard handler's last key; the game waits for the space bar ($21)
+os-ram	$0300-$030B	the device control block	ATR load and SIO	the boot loader's SIO calls
+os-ram	$030C-$037F	TIMER1 .. IOCB	guest	the mover fills $0300-$037F with $80
+os-ram	$0400-$0449	the cassette buffer	guest	the mover's own code, loaded there
+rom-data	$E000	the character set	OS services	the game reads glyphs at $39EB and $494A (O9)

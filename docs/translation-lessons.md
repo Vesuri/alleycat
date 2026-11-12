@@ -101,7 +101,7 @@ The numbered guardrails are Alley Cat's own, cited by number from code, tests an
     guarded addition. *RoF postmortem 5; RV faithfulness-seam.md*
 25. **Price chip access per register before choosing the seam**: an Atari game writes its
     chips directly, so per-register entries are the natural seam only while each is a
-    direct call and the access counts (survey, item 5) are small. RoF measured a generic
+    direct call and the access counts ([external surface](external-surface.md)) are small. RoF measured a generic
     bus path too slow on the A500; SL saw 1.36 M VGA writes from 16 sites, which favour a
     routine-level seam. *RoF; SL external-surface.md*
 26. **Every seam has an explicit register, flag and memory contract in both directions.**

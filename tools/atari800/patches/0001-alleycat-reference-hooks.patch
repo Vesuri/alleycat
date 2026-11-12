@@ -1,15 +1,17 @@
 --- a/src/cpu.c
 +++ b/src/cpu.c
-@@ -370,6 +370,30 @@
+@@ -369,6 +369,31 @@
+ #define PHPB0			PH(CPU_regP & 0xef)	/* push flags with B flag clear (NMI, IRQ) */
  
  #endif /* FALCON_CPUASM */
- 
++
 +#ifdef ALLEYCAT_HOOKS
 +void (*ALLEYCAT_insn_hook)(void) = NULL;
 +void (*ALLEYCAT_irq_hook)(int kind, UWORD pc) = NULL;
 +void (*ALLEYCAT_hw_read_hook)(UWORD addr, UBYTE value) = NULL;
 +void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value) = NULL;
 +void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value) = NULL;
++void (*ALLEYCAT_dl_hook)(UWORD at, UBYTE ir, UWORD operand) = NULL;
 +UBYTE ALLEYCAT_exec_map[65536];
 +ULONG ALLEYCAT_writer[65536];
 +ULONG ALLEYCAT_writer_pc = ALLEYCAT_WRITER_EMULATOR;
@@ -27,11 +29,10 @@
 +#else
 +#define ALLEYCAT_IRQ_NOTE(kind, pc)
 +#endif
-+
+ 
  /* Triggers a Non-Maskable Interrupt */
  void CPU_NMI(void)
- {
-@@ -381,6 +405,7 @@
+@@ -381,6 +406,7 @@
  	if(CPU_delayed_nmi > 0)
  		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
  
@@ -39,7 +40,7 @@
  	S = CPU_regS;
  	PHW(CPU_regPC);
  	PHPB0;
-@@ -403,6 +428,7 @@
+@@ -403,6 +429,7 @@
  /* Check pending IRQ, helps in (not only) Lucasfilm games */
  #define CPUCHECKIRQ \
  	if (CPU_IRQ && !(CPU_regP & CPU_I_FLAG) && ANTIC_xpos < ANTIC_xpos_limit) { \
@@ -47,7 +48,7 @@
  		CPUCHECKIRQ_SAVE_S; \
  		PHPC; \
  		PHPB0; \
-@@ -695,6 +721,14 @@
+@@ -695,6 +722,14 @@
  		MEMORY_mem[0x10000] = MEMORY_mem[0];
  #endif
  
@@ -62,7 +63,7 @@
  		insn = GET_CODE_BYTE();
  
  #ifdef MONITOR_BREAKPOINTS
-@@ -902,6 +936,7 @@
+@@ -902,6 +937,7 @@
  #endif
  
  	OPCODE(00)				/* BRK */
@@ -72,7 +73,7 @@
  		if (!libatari800_continue_on_brk)
 --- a/src/cpu.h
 +++ b/src/cpu.h
-@@ -91,4 +91,31 @@
+@@ -91,4 +91,34 @@
  extern int CPU_instruction_count[256];
  #endif
  
@@ -88,6 +89,9 @@
 +extern void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value);
 +/* A RAM write to a byte marked in ALLEYCAT_exec_map, before the store. */
 +extern void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value);
++/* ANTIC fetched display-list instruction IR from address at, on line ANTIC_ypos; operand is
++   the jump target of a jump, else the current screen address (new if IR has LMS). */
++extern void (*ALLEYCAT_dl_hook)(UWORD at, UBYTE ir, UWORD operand);
 +extern UBYTE ALLEYCAT_exec_map[65536];
 +void ALLEYCAT_CodeWrite(UWORD addr, UBYTE old, UBYTE value);
 +/* The last writer of every RAM byte: the PC of the storing instruction (ALLEYCAT_writer_pc,
@@ -198,3 +202,41 @@
  #ifndef BASIC
  	if (INPUT_Recording()) {
  		INPUT_RecordInt(random_scanline_counter);
+--- a/src/antic.c
++++ b/src/antic.c
+@@ -471,6 +471,10 @@
+ static UBYTE dctr;				/* Delta Counter */
+ static UBYTE lastline;			/* dctr limit */
+ static UBYTE need_dl;			/* boolean: fetch DL next line */
++#ifdef ALLEYCAT_HOOKS
++static UWORD alleycat_dl_at;	/* where the instruction being decoded was fetched */
++static UBYTE alleycat_dl_new;	/* boolean: a new instruction was fetched on this line */
++#endif
+ static UBYTE vscrol_off;		/* boolean: displaying line ending VSC */
+ 
+ #endif
+@@ -2897,6 +2901,10 @@
+ 		need_load = FALSE;
+ 		if (need_dl) {
+ 			if (ANTIC_DMACTL & 0x20) {
++#ifdef ALLEYCAT_HOOKS
++				alleycat_dl_at = ANTIC_dlist;
++				alleycat_dl_new = TRUE;
++#endif
+ 				IR = ANTIC_GetDLByte(&ANTIC_dlist);
+ 				anticmode = IR & 0xf;
+ 				ANTIC_xpos++;
+@@ -3007,6 +3015,13 @@
+ 			ANTIC_dlist = ANTIC_GetDLWord(&ANTIC_dlist);
+ 			ANTIC_xpos += 2;
+ 		}
++#ifdef ALLEYCAT_HOOKS
++		if (alleycat_dl_new) {
++			alleycat_dl_new = FALSE;
++			if (ALLEYCAT_dl_hook)
++				ALLEYCAT_dl_hook(alleycat_dl_at, IR, (IR & 0x0f) == 1 ? ANTIC_dlist : screenaddr);
++		}
++#endif
+ 
+ #ifdef NEW_CYCLE_EXACT
+ 		/* begin drawing here */

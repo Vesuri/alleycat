@@ -22,14 +22,14 @@ Until then an open section is a proposal, and its numbers are not measured.
 | T4 | Registers | open | item 11: register pressure in the lowering, the cycle table |
 | T5 | Memory and addressing | open | item 11: the addressing-mode mix (item 6), the cycle table |
 | T6 | Flags | open | item 11: flag demand over the CFG (item 7) |
-| T7 | Decimal mode | open | survey item 5: whether and where the game runs SED |
-| T8 | Chip registers and the OS | open | survey item 5 |
-| T9 | Display stores | open | survey item 5: display, character-set and PM ranges |
+| T7 | Decimal mode | open | item 11; the SED sites are MEASURED ([external surface](external-surface.md)) |
+| T8 | Chip registers and the OS | open | item 11; the registers, OS entries and pointer accesses are MEASURED ([external surface](external-surface.md)) |
+| T9 | Display stores | open | item 11; the display ranges are MEASURED ([external surface](external-surface.md)) |
 | T10 | Calls and returns | open | the map (item 7): stack idioms in the game |
 | T11 | Indirect transfers | open | the map (item 7) |
 | T12 | Self-modifying code | open | the map (item 7): the code-write classes |
-| T13 | Interrupts | open | the map (item 7) and the survey: the handlers and what they touch |
-| T14 | Undocumented opcodes and BRK | open | survey item 5 |
+| T13 | Interrupts | open | the map (item 7): what the handlers touch; the handlers are MEASURED ([external surface](external-surface.md)) |
+| T14 | Undocumented opcodes and BRK | open | item 9: LAX semantics against the oracle; the opcodes are MEASURED ([external surface](external-surface.md)) |
 | T15 | HLE | decided (G3) | — |
 
 Secret Weapons of the Luftwaffe's decisions, and where each went:
@@ -136,10 +136,17 @@ Proposal:
 
 ### T7 Decimal mode (open)
 
-If the game runs SED, decimal ADC and SBC lower to `abcd`/`sbcd` with the NMOS 6502's
-carry and its documented N, V and Z behaviour where they are read (masked where not,
-lesson 38). Invalid BCD digits follow the oracle exactly. If the survey finds no SED, a
-decimal-mode ADC or SBC is a loud stop.
+The game runs SED: four blocks in main code and one in its VBI (`$5D08`), each closed by
+CLD a few instructions later; seven ADC/SBC sites run decimal (MEASURED, [external
+surface](external-surface.md)). Decimal ADC and SBC lower to `abcd`/`sbcd` with the NMOS
+6502's carry and its documented N, V and Z behaviour where they are read (masked where
+not, lesson 38). Invalid BCD digits follow the oracle exactly. Any other ADC or SBC that
+meets D set is a loud stop.
+
+The 6502 enters an interrupt with the interrupted D. On the tapes no handler ran with D set
+except the VBI's own block, but a DLI can fall into a main-code SED block. Open: the
+handlers' D at entry, from the footprint proof (T13): a handler with no ADC or SBC before
+its own CLD is indifferent to it.
 
 ### T8 Chip registers and the OS (open)
 
@@ -148,19 +155,29 @@ decimal-mode ADC or SBC is a loud stop.
   back something else than was written. The guest memory bytes of the chip page are
   never used.
 - An indexed or indirect access that may reach the chip page is range-checked, with a
-  loud stop on an unproved hit.
-- WSYNC and VCOUNT are timing surfaces: their entries depend on T13 and the survey.
+  loud stop on an unproved hit. The original does reach the chips this way: `($80),Y` and
+  `($82),Y` stores at `$7E96`, `$7E9D` and `$8B74` (POTGO, WSYNC), a load at `$7EA5`
+  (ALLPOT) and `STA $D30B,X` at `$8B76` (WSYNC) (MEASURED). Those sites dispatch a hit to
+  the register's entry instead of stopping.
+- WSYNC (in the DLIs, the VBI and main code) and VCOUNT (two main-code sites) are timing
+  surfaces; their entries depend on T13.
 - OS ROM (`$C000–$CFFF`, `$D800–$FFFF`): an executed OS address is a runtime service named
-  by its entry (`os_siov`, `os_setvbv`, `os_xitvbv`), each from the survey. A store into
-  ROM is a loud stop unless the survey shows the game relies on it doing nothing. Reads of
-  ROM data are surface items (the font, O9).
+  by its entry. The survey found three: `os_siov` (the boot loader), `os_setvbv` and
+  `os_xitvbv` (the game). No game code stores into ROM, so a store into ROM is a loud
+  stop. Reads of ROM data are the font only (`$E000–$E3FF`, O9).
 - OS RAM (page 2 shadows, RTCLOK, vectors) is plain guest memory, written by the
   runtime's OS services as the reference OS writes it.
 
 ### T9 Display stores (open)
 
 A store that may hit display, character-set or PM memory (ranges in `annotations/` from
-the survey) marks the presenter's dirty lines, at the store's width; runs mark once.
+the survey) marks the presenter's dirty lines, at the store's width; runs mark once. The
+survey's ranges ([external surface](external-surface.md)) are:
+
+- screen memory `$B800–$BBEF`, `$A600–$A6C7`, `$5C30–$5C57` and `$7304–$732B`;
+- character sets at `$5000`, `$8000` and `$B800`;
+- PM memory `$A300–$A7FF`;
+- the display lists, which the game rewrites (`$0642`).
 Constant-address stores outside the ranges carry no mark. Without marks the presenter
 must compare whole frames, which RoF measured at several frames' time (lesson 52).
 
@@ -195,9 +212,23 @@ extent.
 - Opcode patch: a loud stop until it has a design (SWOTL's cell walk with exact
   invalidation is the precedent).
 
+MEASURED ([external surface](external-surface.md)):
+
+- operand patches at `$3C29–$3C2A` and `$6FA7–$6FAD`;
+- opcode writes at `$3B72` (RTS, copied from ROWCRS) and `$4580` (BCC, or Y). On every tape
+  they rewrite the opcode already there.
+
+The map classifies them (item 7).
+
 ### T13 Interrupts (open)
 
 - VBI and DLI are NMIs: SEI does not mask them. POKEY IRQs (keyboard, timers) respect I.
+- MEASURED handlers:
+  - four deferred VBIs through SETVBV;
+  - six DLI handlers through VDSLST, up to 25 DLIs a frame;
+  - the OS keyboard IRQ handler, the only IRQ in play.
+
+  No POKEY timer IRQ, serial IRQ or BRK runs in play ([external surface](external-surface.md)).
 - Production: the translated handler runs from the Amiga interrupt (VERTB for the VBI, a
   copper interrupt for a DLI) on the guest stack below the interrupted S, as the 6502
   pushes the address and P; the interrupted 68000 registers are saved and restored.
@@ -213,10 +244,11 @@ extent.
 
 ### T14 Undocumented opcodes and BRK (open)
 
-The decoder covers the 151 documented opcodes. An undocumented opcode the survey finds in
-executed code gets semantics against the oracle; any other one in executed code fails
+The decoder covers the 151 documented opcodes, plus the two undocumented ones the survey
+found in executed code: LAX abs (`$AF`, 26 sites) and LAX abs,Y (`$BF`, 7 sites). Their
+semantics come from the oracle. Any other undocumented opcode in executed code fails
 generation. BRK pushes the address + 2 and P with B set and goes through the IRQ vector;
-unless the survey finds it, BRK is a loud stop.
+no BRK runs, so BRK is a loud stop.
 
 ### T15 HLE (decided)
 
