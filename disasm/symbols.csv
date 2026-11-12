@@ -1,19 +1,35 @@
 address,name,kind,size,evidence,note
+$02A5,lives,data,1,MEASURED,"the cat's lives: 3 at play, 0 at game over; reference/tapes.txt random-121"
+$02A7,room_number,data,1,MEASURED,"the room behind the window, 0-6 at the room states; 2 is the love screen, 5 the fishbowl inside room 4"
 $0400,game_mover,code,74,MEASURED,"RUNAD: moves $1F00-$A3FF to $1B00-$9FFF, sets ROWCRS, $0300-$037F, SDMCTL, VTIMR1 high, PMBASE, GRACTL, SKCTL, jumps to game_entry; make test-image"
 $0700,boot_record,data,6,MEASURED,"flags, 3 boot sectors, load $0700, init $0714"
-$0706,boot_entry,code,3,MEASURED,"the OS enters the boot sectors here; JMP loader_main"
+$0706,boot_entry,code,3,MEASURED,the OS enters the boot sectors here; JMP loader_main
 $0709,stream_bytes_left,data,3,MEASURED,"24-bit count of stream bytes still to read; $007F52 = 32,594 on the disk; make test-image"
-$070D,loader_fail,code,7,DERIVED,"COLOR2 := $46 and hang; on a bad stream or an SIO error; never runs on the boot tape"
+$070D,loader_fail,code,7,DERIVED,COLOR2 := $46 and hang; on a bad stream or an SIO error; never runs on the boot tape
 $0714,loader_main,code,118,MEASURED,"marks the screen, checks $FFFF, loads the segments, exits through RUNAD"
 $076F,loader_initad_call,code,3,DERIVED,"JSR to INITAD, its operand patched from $02E2-$02E3; never runs on the boot tape"
 $078A,loader_exit,code,36,MEASURED,"clears $80-$83, DOSVEC and DOSINI := RUNAD, BOOT? := 1, COLDST := 0, JMP (RUNAD)"
 $07AE,loader_read_header,code,22,DERIVED,"optional $FFFF, then start and end into $80-$83"
 $07C4,loader_read_first_header,code,21,DERIVED,"start and end into $80-$83, no $FFFF prefix"
-$07D9,loader_expect_ffff,code,18,DERIVED,"carry clear if the next two stream bytes are $FFFF"
+$07D9,loader_expect_ffff,code,18,DERIVED,carry clear if the next two stream bytes are $FFFF
 $07EB,loader_get_byte,code,139,MEASURED,"the next stream byte in A and X, carry set at the end of the count; reads sectors through SIOV; 32,598 calls"
-$0876,loader_sio_error,data,1,DERIVED,"set when DSTATS >= 2 after a sector read"
+$0876,loader_sio_error,data,1,DERIVED,set when DSTATS >= 2 after a sector read
 $0877,loader_sector,data,2,MEASURED,"the last sector read; starts at 3, ends at 258"
-$0879,loader_buffer_index,data,1,MEASURED,"index into loader_buffer; negative: read the next sector"
-$087A,loader_end_of_stream,data,1,MEASURED,"set when stream_bytes_left reaches 0"
-$0880,loader_buffer,data,128,MEASURED,"the sector buffer (DBUF)"
-$932D,game_entry,code,,MEASURED,"the game's first instruction after the move; the game-entry state"
+$0879,loader_buffer_index,data,1,MEASURED,index into loader_buffer; negative: read the next sector
+$087A,loader_end_of_stream,data,1,MEASURED,set when stream_bytes_left reaches 0
+$0880,loader_buffer,data,128,MEASURED,the sector buffer (DBUF)
+$1C2A,room_setup,code,,MEASURED,sets up the screen for room_number; $9A52 non-zero selects love_screen_setup
+$1C55,love_screen_setup,code,,MEASURED,the hearts screen with Felicia; the love-screen state
+$1D33,room0_setup,code,,MEASURED,"room 0, a dining room; the room-0 state"
+$1D7B,room3_setup,code,,MEASURED,"room 3, the sleeping dogs; the room-3 state"
+$1DBC,room4_setup,code,,MEASURED,"room 4, the birdcage; the room-4 state"
+$1DE9,room1_setup,code,,MEASURED,"room 1, the cheese; the room-1 state"
+$1E7E,room6_code,code,,MEASURED,"first code of room 6, the bookshelf; the room-6 state"
+$36DF,room_won_screen,code,,MEASURED,the bonus screen after a room is won; the room-won state
+$389C,fail_message,code,,MEASURED,the Oops!/Ouch! message; the oops state
+$5777,title_frame_code,code,,MEASURED,"runs on the title, not in play or in the game-over pause; the title-again state"
+$6B73,alley_collision_read,code,,MEASURED,the alley's per-frame P0PL read; the play state
+$748B,title_consol_loop,code,,MEASURED,"polls CONSOL on the title, also in the game-over pause; the title state"
+$85B9,room5_code,code,,MEASURED,"first code of room 5, inside the fishbowl; the room-5 state"
+$932D,game_entry,code,,MEASURED,the game's first instruction after the move; the game-entry state
+$9A52,love_screen_flag,data,1,MEASURED,"non-zero (2 at the love-screen state): room_setup gives the love screen"

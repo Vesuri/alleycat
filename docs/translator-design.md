@@ -263,7 +263,7 @@ its bounds and sync files when T13 is settled.
 | `make test-blocks` | the generated program as emitted, from executed leaders to the first transfer, random states; the call and return protocol | the same |
 | `make test-sabotage` | plants in every oracle above, each must fail (lesson 41) | — |
 | `make test-guards` | G1 and G2 plants | — |
-| `make test-host` | the whole program and a runtime stub on the host 68000 core, with the reference's I/O reads and NMIs replayed; registers and RAM at every NMI and named state | atari800 tapes (item 4) |
+| `make test-host` | the whole program and a runtime stub on the host 68000 core, with the reference's I/O reads and NMIs replayed; registers and RAM at every NMI and named state | atari800 tapes (`reference/tapes.txt`) |
 | `make test-amiga` | replay builds on the FS-UAE A500 model: RAM at the named states, decoded bitplanes and sprites | atari800 tapes and crops |
 
 Every comparison counts its cases; zero cases fails (lesson 36).

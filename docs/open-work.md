@@ -12,15 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 1: Atari reference loop
 
-4. **Reference tapes.** Input scripts in `reference/input/` with named states in
-   `reference/states.txt`, beyond the boot tape (`make ref-boot`, to the first playable
-   frame):
-   - the attract mode;
-   - each kind of screen the cat reaches from the alley;
-   - losing a life, and game over.
-
-   Accept: listed in [reference loop](reference-loop.md), and `make test-ref` checks that
-   each reproduces its dumps.
 5. **External-surface survey** (`docs/external-surface.md`), MEASURED over the tapes:
    - **OS:** the OS ROM addresses executed and the vectors set; OS RAM variables read.
    - **Chips:** every chip register read and written, with its sites.
@@ -30,7 +21,8 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
    - **Collisions:** the registers read and HITCLR timing.
    - **POKEY:** AUDCTL, distortions, timers and IRQs, RANDOM, the keyboard.
    - **Timing:** WSYNC and VCOUNT; the PAL check at `$D014`.
-   - **CPU:** SED, undocumented opcodes, writes to code.
+   - **CPU:** SED, undocumented opcodes (LAX abs and LAX abs,Y run in the room set-up at
+     `$1C2F` and `$1D1B`), writes to code.
    - **ROM data:** which OS ROM bytes are read (the font: O9).
    - Accept: every surface item has a runtime owner in [architecture](architecture.md), or a
      question raised to the owner.

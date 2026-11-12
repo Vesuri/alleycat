@@ -7,6 +7,8 @@
 #  5. PAL reaches every boot state.
 #  6. Control for 1: another RANDOM seed changes the play dump, so the fixed seed is what
 #     makes the runs repeat.
+#  7. Every other tape of reference/tapes.txt reaches its states, twice, with byte-identical
+#     dumps.
 set -u
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -97,5 +99,35 @@ else
 	ok "control: another RANDOM seed changes the play dump"
 fi
 
+# 7. the other tapes: reached, and reproduced
+tapes="$(awk '$1 !~ /^#/ && NF && $1 != "boot" {print $1}' "$root/reference/tapes.txt")"
+# shellcheck disable=SC2086
+if ! "$root/tools/atari800/ref_tapes.sh" "$t/ta" $tapes > "$t/ta.log" 2>&1 || \
+   ! "$root/tools/atari800/ref_tapes.sh" "$t/tb" $tapes > "$t/tb.log" 2>&1; then
+	bad "a tape did not reach its states (see $t/ta.log, $t/tb.log)"
+else
+	compared=0
+	same=1
+	for d in "$t"/ta/*/*/; do
+		rel="${d#$t/ta/}"
+		for f in $files; do
+			if cmp -s "$t/ta/$rel$f" "$t/tb/$rel$f"; then
+				compared=$((compared + 1))
+			else
+				same=0; echo "test-ref: differs $rel$f"
+			fi
+		done
+	done
+	for x in $tapes; do
+		cmp -s "$t/ta/$x/coverage.bin" "$t/tb/$x/coverage.bin" || { same=0; echo "test-ref: differs $x/coverage.bin"; }
+	done
+	states="$(grep -h -c '^refrun: stop ' "$t"/ta/*.log | awk '{s += $1} END {print s}')"
+	if [ $same -eq 1 ] && [ $compared -eq $((states * 6)) ] && [ "$states" -gt 0 ]; then
+		ok "$(echo $tapes | wc -w | tr -d ' ') more tapes: $states states reached twice, $compared files byte-identical"
+	else
+		bad "the tapes differ between two runs ($compared files for $states states)"
+	fi
+fi
+
 echo "test-ref: $pass passed, $fail failed"
-[ $fail -eq 0 ] && [ $pass -eq 6 ]
+[ $fail -eq 0 ] && [ $pass -eq 7 ]

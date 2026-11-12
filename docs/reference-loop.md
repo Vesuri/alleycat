@@ -151,6 +151,63 @@ Also MEASURED on this tape (NTSC, to `play`):
 `reference/states.txt` also names `boot-loader` (`$0706`) and `mover` (`$0400`), which
 `make test-image` uses ([runtime image](runtime-image.md)).
 
+## The tapes
+
+`reference/tapes.txt` lists every tape: its input script, the states it must reach and its
+frame limit, all NTSC. `make ref-tapes` (`tools/atari800/ref_tapes.sh OUTDIR [NAME...]`) runs
+them, with dumps in `tmp/ref/tapes/<tape>/<state>/`.
+
+| Tape | Input | States |
+|---|---|---|
+| `boot` | START 90 frames into the title | `loading-screen`, `game-entry`, `title`, `play` |
+| `attract` | none | `attract-early` (frame 2400), `attract-late` (frame 7200) |
+| `random-106` | seed 106, 530 frames of play | `room-0` (frame 1928) |
+| `random-347` | seed 347, 1,030 frames | `room-4` (2266), `room-5` (2428) |
+| `random-275` | seed 275, 3,930 frames | `room-3` (3248), `room-6` (4466) |
+| `random-121` | seed 121, 10,900 frames | `life-lost` (1904), `room-1` (2284), `room-won` (4436), `love-screen` (4840), `oops` (6420), `game-over` (12297), `title-again` (12434) |
+
+The `random-*` scripts are the output of `tools/atari800/random_tape.py SEED UNTIL` (its
+header line names both). The policy is open loop: after START it holds a random joystick
+direction, with the trigger pressed one time in three, for 5–60 frames at a time, from play+4
+to play+UNTIL, then releases both. So a seed alone fixes a tape.
+`tools/atari800/tape_search.sh OUTDIR FIRST LAST FRAMES` runs a range of seeds through refrun
+and prints the frame at which each reaches each room, message and life state. Over seeds
+1–400 of 30,000 frames it found rooms 0, 1, 3, 4, 5 and 6 (17, 70, 12, 56, 27 and 28 seeds),
+the bonus screen (4), the love screen (2) and the message (145). No seed reached a room number
+of 7 or more (the `room-7` and `room-8-up` states). The four tapes' seeds together reach every
+screen.
+
+MEASURED on these tapes (states, dumps and frames; the screen contents described from the
+frames are INFERRED):
+
+- **Attract mode:** the title is the attract mode. Left alone it animates (a cat walks the
+  fence, the credits and colours cycle) and never starts play: no demo runs, and `$6B73` is not
+  reached in 12,000 frames, with the boot tape as the control.
+- **The rooms:** the cat reaches a room through an open window. `$02A7` holds the room number
+  and the set-up code at `$1C2A` dispatches on it, with `$9A52` selecting the love screen
+  first. Each room state's dump holds its `$02A7` value, and the love screen's `$9A52` is 2. Room 4 holds a fishbowl, and jumping into it gives room 5; the other rooms are entered
+  from the alley.
+
+  | State | `$02A7` | First PC | Screen |
+  |---|---|---|---|
+  | `room-0` | 0 | `$1D33` | a dining room: table, chairs, lamp, picture |
+  | `room-1` | 1 | `$1DE9` | the cheese and the mice |
+  | `room-3` | 3 | `$1D7B` | sleeping dogs and their bowls |
+  | `room-4` | 4 | `$1DBC` | the birdcage, and a fishbowl on the table |
+  | `room-5` | 5 | `$85B9` | inside the fishbowl, from room 4 |
+  | `room-6` | 6 | `$1E7E` | the bookshelf |
+  | `love-screen` | 2 | `$1C55` | hearts, with Felicia at the top; the window after a won room |
+  | `room-won` | | `$36DF` | the bonus screen after a room is won (after room 1 on this tape) |
+  | `oops` | | `$389C` | the Oops!/Ouch! message when the cat fails (on this tape, on the love screen) |
+
+- **Lives:** `$02A5` (3 at play). On `random-121` the first life is lost in the alley, before any
+  room. After the last, the alley shows "0 CAT" and the title returns 137 frames later with the
+  new high score.
+  `$748B`, the title's CONSOL loop, also runs in that pause, so `title-again` is the first
+  execution of `$5777`, which runs on the title and not in play.
+- The room set-up code uses undocumented opcodes: LAX abs (`$AF`) at `$1C2F` and LAX abs,Y
+  (`$BF`) at `$1D1B`.
+
 ## Checks
 
 `make test-ref` (`tools/atari800/test_refrun.sh`):
@@ -163,3 +220,5 @@ Also MEASURED on this tape (NTSC, to `play`):
 5. PAL reaches the four boot states.
 6. Control for 1: seed 1 changes the `play` dump, so the fixed seed is what makes the runs
    repeat.
+7. Every other tape of `reference/tapes.txt` reaches its states twice, with byte-identical
+   dumps (six files per state) and `coverage.bin`.

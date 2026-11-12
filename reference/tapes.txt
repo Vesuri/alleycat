@@ -1,0 +1,9 @@
+# Reference tapes (docs/reference-loop.md): name, input script in reference/input/ (- for none),
+# the states each must reach (reference/states.txt), and the frame limit. NTSC.
+# name       input            stops                                                                 frames
+boot         boot.txt         loading-screen,game-entry,title,play                                  6000
+attract      attract.txt      attract-early,attract-late                                            8000
+random-106   random-106.txt   room-0                                                                6000
+random-347   random-347.txt   room-4,room-5                                                         6000
+random-275   random-275.txt   room-3,room-6                                                         6000
+random-121   random-121.txt   life-lost,room-1,room-won,love-screen,oops,game-over,title-again      14000

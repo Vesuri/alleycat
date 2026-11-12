@@ -117,5 +117,6 @@ run `make share`); this repository keeps what is specific to Alley Cat.
 
 `make fetch` downloads the original into `ref/`; `make inspect` verifies its hash and prints
 its header, boot record and load stream. `make atari800` builds the patched reference,
-`make ref-boot` runs the boot tape and `make test-ref` checks the reference loop.
+`make ref-boot` runs the boot tape, `make ref-tapes` every tape, and `make test-ref` checks the
+reference loop.
 `make test-image` proves the runtime image against the reference.

@@ -6,7 +6,7 @@ ATR_URL  := https://archive.org/download/a8b_Alley_Cat_1983_Synapse_Software_US_
 REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
-.PHONY: all fetch inspect atari800 ref-boot test-ref test-image
+.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image
 
 all: inspect
 
@@ -30,7 +30,12 @@ $(REFRUN): tools/atari800/build.sh tools/atari800/refrun.c tools/atari800/patche
 ref-boot: $(REFRUN) $(ATR)
 	bash tools/atari800/ref_run.sh tmp/ref/boot $(REF_BOOT_STATES) reference/input/boot.txt
 
-# The reference loop's acceptance checks: reproducibility, input control, unknown state, PAL.
+# Every reference tape of reference/tapes.txt; dumps in tmp/ref/tapes/<tape>/<state>/.
+ref-tapes: $(REFRUN) $(ATR)
+	bash tools/atari800/ref_tapes.sh tmp/ref/tapes
+
+# The reference loop's acceptance checks: reproducibility, input control, unknown state, PAL,
+# every tape.
 test-ref: $(REFRUN) $(ATR)
 	bash tools/atari800/test_refrun.sh
 
