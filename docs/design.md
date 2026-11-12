@@ -12,7 +12,8 @@ the owner when the work reaches them; until then the stated default applies.
 | O5 | Memory | Default: 512 KB Chip + 512 KB slow ("trapdoor") RAM, the common A500 | *open* |
 | O6 | Frame rate and speed | The original is NTSC (60 Hz). Default: game speed as on a PAL Atari, measured on the reference before anything is chosen | *open* |
 | O7 | Atari OS | Default: the reference runs under atari800's built-in AltirraOS; whether the game depends on Atari XL/400/800 OS ROM behaviour is measured first | *open* |
-| O8 | Release | WHDLoad installation that reads the user's own ATR; nothing from the original ships | default |
+| O8 | Release | As in the other ports: no original asset or byte-derived data ships. The executable loads the user's own ATR from disk, checks it by SHA-256 through AmigaDOS before taking over the machine (DOS error 20 otherwise), and builds the guest memory from it at run time. Only translated code ships, so the translator never copies the original's data (tables, graphics, text, sound data) into its output. WHDLoad installation copies the user's ATR | decided |
+| O9 | Atari OS character set | May ship in the executable, as in Rescue on Fractalus. It is the only exception to O8's audit. Any other Atari OS ROM data the game turns out to read is a new decision | decided |
 
 ## Feasibility risk to measure first (INFERRED)
 
