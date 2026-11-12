@@ -1,0 +1,7 @@
+# OS ROM entries guest code calls or jumps to (docs/external-surface.md, "The OS"): a JSR or JMP
+# into the ROM that is not listed here fails the descent (translator/cfg.py). kind: call (returns
+# to the instruction after the JSR) or jump (does not return to the site).
+address,name,kind,evidence
+$E459,SIOV,call,"MEASURED: the boot loader's sector reads (docs/runtime-image.md)"
+$E45C,SETVBV,call,"MEASURED: the game's four deferred-VBI installs (make survey)"
+$E462,XITVBV,jump,"MEASURED: the end of every deferred VBI, eight sites (make survey)"

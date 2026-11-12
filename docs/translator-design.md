@@ -1,6 +1,7 @@
 # Translator design
 
-The translator, runtime and test contract. Nothing is built yet. The structure follows
+The translator, runtime and test contract. The decoder, the images and the CFG are built
+([static map](static-map.md)); the rest is not. The structure follows
 Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
 `manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
 written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
@@ -21,14 +22,14 @@ Until then an open section is a proposal, and its numbers are not measured.
 | T3 | Tooling and generated files | decided (G1, donor practice) | — |
 | T4 | Registers | open | item 11: register pressure in the lowering, the cycle table |
 | T5 | Memory and addressing | open | item 11: the cycle table; the addressing-mode mix is MEASURED ([source inventory](source-inventory.md)) |
-| T6 | Flags | open | item 11: flag demand over the CFG (item 7) |
+| T6 | Flags | open | item 11: flag demand over the CFG ([static map](static-map.md)) |
 | T7 | Decimal mode | open | item 11; the SED sites are MEASURED ([external surface](external-surface.md)) |
 | T8 | Chip registers and the OS | open | item 11; the registers, OS entries and pointer accesses are MEASURED ([external surface](external-surface.md)) |
 | T9 | Display stores | open | item 11; the display ranges are MEASURED ([external surface](external-surface.md)) |
-| T10 | Calls and returns | open | the map (item 7): stack idioms in the game |
-| T11 | Indirect transfers | open | the map (item 7) |
-| T12 | Self-modifying code | open | the map (item 7): the code-write classes |
-| T13 | Interrupts | open | the map (item 7): what the handlers touch; the handlers are MEASURED ([external surface](external-surface.md)) |
+| T10 | Calls and returns | open | item 11; the stack idioms and RTS targets are MEASURED ([static map](static-map.md)) |
+| T11 | Indirect transfers | open | item 11; the indirect sites and targets are MEASURED ([static map](static-map.md)) |
+| T12 | Self-modifying code | open | item 11; the code writes are MEASURED and classified ([static map](static-map.md)) |
+| T13 | Interrupts | open | item 11: what the handlers touch; the handlers are MEASURED ([external surface](external-surface.md), [static map](static-map.md)) |
 | T14 | Undocumented opcodes and BRK | open | item 9: LAX semantics against the oracle; the opcodes are MEASURED ([external surface](external-surface.md)) |
 | T15 | HLE | decided (G3) | — |
 
@@ -193,8 +194,11 @@ must compare whole frames, which RoF measured at several frames' time (lesson 52
 - RTS pulls the two bytes, adds 1 and compares the address with the return site's; on a
   match it continues there with a native `rts`, otherwise it dispatches through the
   table (T11), which also serves the RTS-dispatch idiom (push an address, RTS).
-- Open: how the native stack is reconciled when the guest drops a return (PLA PLA, or
-  TXS) and returns to an outer caller. The map counts these idioms first.
+- MEASURED ([static map](static-map.md)): the game has 23 `PLA PLA` pairs that drop a
+  return address (9 run) and no TXS. Every traced RTS goes to a static JSR's return site,
+  except two RTS-dispatch sites (T11).
+- Open: how the native stack is reconciled when the guest drops a return with `PLA PLA`
+  and returns to an outer caller or jumps on.
 - RTI pulls P and the address and dispatches unless the site is the interrupted one
   (T13).
 
@@ -204,6 +208,13 @@ must compare whole frames, which RoF measured at several frames' time (lesson 52
 (`annotations/indirect.csv`), then the dispatch table in `program.s` (guest address and
 resident image → label), with a loud stop on a miss. Targets inside a self-modified region
 are range-checked (lesson 57).
+
+MEASURED ([static map](static-map.md)):
+- The game has no JMP (abs). The boot loader has one, its exit through RUNAD.
+- Two RTS sites dispatch: `$308C` to `$9363`, an entry of the jump table at `$932D`, and
+  `$374A`, once, to `$0054`.
+- The OS's JMP (VVBLKD) and JMP (VDSLST) reach the handlers of T13. In the port these are
+  runtime deliveries, not guest sites.
 
 ### T12 Self-modifying code (open)
 
@@ -217,13 +228,17 @@ extent.
 - Opcode patch: a loud stop until it has a design (SWOTL's cell walk with exact
   invalidation is the precedent).
 
-MEASURED ([external surface](external-surface.md)):
+MEASURED and classified by the map ([static map](static-map.md),
+`annotations/self-modifying.csv`): 15 bytes in 9 instructions.
 
-- operand patches at `$3C29–$3C2A` and `$6FA7–$6FAD`;
-- opcode writes at `$3B72` (RTS, copied from ROWCRS) and `$4580` (BCC, or Y). On every tape
-  they rewrite the opcode already there.
-
-The map classifies them (item 7).
+- Operand patches: `$1FA1` (patched before it first runs), `$3C28`, `$6FA6`, `$6FAB`, `$8AE9`
+  and `$8BA6`.
+- Opcode writes:
+  - `$3B72` (RTS, copied from ROWCRS) and `$4580` (BCC, or Y). On every run they rewrite the
+    opcode already there.
+  - `$1E31`, by a store at `$1EFE` that never runs.
+- No patched branch or call target runs. The boot loader's patched JSR INITAD at `$076F`
+  never runs and is a stop.
 
 ### T13 Interrupts (open)
 
@@ -231,6 +246,8 @@ The map classifies them (item 7).
 - MEASURED handlers:
   - four deferred VBIs through SETVBV;
   - six DLI handlers through VDSLST, up to 25 DLIs a frame;
+  - one more of each that the game installs in code no run reaches (`$2E4F`, `$2F1D`;
+    DERIVED by the map's vector check, [static map](static-map.md));
   - the OS keyboard IRQ handler, the only IRQ in play.
 
   No POKEY timer IRQ, serial IRQ or BRK runs in play ([external surface](external-surface.md)).
@@ -264,14 +281,16 @@ callers stay generated. The first rows O6 calls for are the pass pacing at the d
 
 ## Components
 
-To be built in phases 2–4 ([open work](open-work.md) items 7–14). Copied where
+Built: `image`, `decode`, `cfg`, and the map (`map`, `names`). The rest is to be built in
+phases 3–4 ([open work](open-work.md) items 8–14). Copied where
 [donors](donors.md) says the donor module is neutral; the rest is new.
 
 | Module | Role | Source |
 |---|---|---|
-| `translator/image.py` | the proved boot and game images ([runtime image](runtime-image.md)), annotations, run-time bytes of self-modified regions | new, on the donor's structure |
-| `translator/decode.py` | table-driven 6502 decoder | new |
-| `translator/cfg.py` | recursive descent from `annotations/` seeds, per resident image | donor framework, new 6502 edges |
+| `translator/image.py` | built: the proved boot and game images ([runtime image](runtime-image.md)) and the annotation reader | new, on the donor's structure |
+| `translator/decode.py` | built: the table-driven 6502 decoder | new |
+| `translator/cfg.py` | built: recursive descent from `annotations/` seeds, per resident image | donor framework, new 6502 edges |
+| `translator/map.py`, `names.py` | built: `make map` and `make static-map-check` ([static map](static-map.md)), rough names | the donor's `tools/sweep.py` and `tools/code_writes.py` roles, new code |
 | `translator/ir.py`, `sem.py` | IR ops; lifting of every decoded instruction | `ir` from the donor; `sem` new |
 | `translator/interp.py` | host IR interpreter (the semantics under test) | donor structure, new 6502 state |
 | `translator/flags.py` | flag demand and CCR reuse, carry polarity (T6) | donor framework |
@@ -286,11 +305,17 @@ To be built in phases 2–4 ([open work](open-work.md) items 7–14). Copied whe
 
 ## Annotations (`annotations/`, CSV)
 
-`entries.csv` (seeds: boot and game entries, vectors), `indirect.csv` (site → targets,
-written by `make map`), `tables.csv` (jump and RTS-dispatch tables sized by evidence),
-`os.csv` (OS entries the game calls: name, class, evidence), `display.csv` (T9 ranges),
-`self-modifying.csv` (T12 sites and classes), `hle.csv` (T15). The interrupt proof adds
-its bounds and sync files when T13 is settled.
+In use ([static map](static-map.md)):
+- by hand: `entries.csv` (seeds: the boot and game entries, and the handlers the vector
+  check finds), `os.csv` (the OS entries guest code calls or jumps to), `handoffs.csv` (the
+  jump from the boot image into the game) and `stops.csv` (reachable sites that never run
+  and are not code to translate);
+- written by `make map`: `indirect.csv` (site → traced targets) and `self-modifying.csv`
+  (T12 sites, bytes and classes).
+
+To come: `tables.csv` (jump and RTS-dispatch tables sized by evidence), `display.csv` (T9
+ranges) and `hle.csv` (T15). The interrupt proof adds its bounds and sync files when T13 is
+settled.
 
 ## Tests
 

@@ -10,23 +10,6 @@ plays from the title through its screens, with joystick and sound. All guest cod
 generated, the lockstep is clean at the reference milestones, and the speed is measured
 (item 24). Phases 7 and 8 follow it.
 
-## Phase 2: static and live map
-
-7. **Decoder, image and CFG.**
-   - `translator/` gets `image` (the captures [runtime image](runtime-image.md) proves),
-     `decode` (the 151 documented opcodes plus LAX abs and LAX abs,Y, [external
-     surface](external-surface.md)) and `cfg` (recursive
-     descent from `annotations/entries.csv`).
-   - Seeds: boot `$0706`, init `$0714`, `$0400`, `$932D`, the four deferred VBIs and six DLI
-     handlers the survey found, and the indirect and RTS-dispatch targets. `$0054`, the RTS
-     the mover leaves in ROWCRS, is code: `JMP $0054` at `$6B5F` runs it.
-   - Two resident images: the boot loader, and the game after the move.
-   - Accept:
-     - `make map` writes the annotations.
-     - `make static-map-check` shows no executed byte unclassified and every SMC site
-       classified (operand or opcode patch).
-     - `disasm/symbols.csv` has rough names with evidence classes.
-
 ## Phase 3: 6502 semantics
 
 8. **The host 6502 oracle.**

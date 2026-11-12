@@ -221,8 +221,11 @@ class Survey:
                     pc = int(t[3][1:], 16)
                     self.exec[(int(t[1]), t[2], pc)] += int(t[5])
                     self.op[pc] = int(t[4][1:], 16)
-                elif k in ('read', 'write', 'opvar', 'decimal', 'dset', 'codewrite', 'ind',
-                           'rti-unmatched', 'ea-mismatch'):
+                elif k == 'codewrite':
+                    self.pairs[(k, int(t[1]), t[2], int(t[3][1:], 16), int(t[4][1:], 16),
+                                int(t[6][1:], 16))] += int(t[7])
+                elif k in ('read', 'write', 'opvar', 'decimal', 'dset', 'ind',
+                           'rti-unmatched', 'ea-mismatch', 'edge'):
                     self.pairs[(k, int(t[1]), t[2], int(t[3][1:], 16), int(t[4][1:], 16),
                                 int(t[5][1:], 16))] += int(t[6])
                 elif k == 'xfer':
@@ -338,7 +341,7 @@ def report(s):
 
     section('writes to executed code')
     for (k, p, c, pc, a, x), n in sorted(s.kind('codewrite')):
-        print('codewrite %s %s %s -> %s %d' % (PHASE[p], c, h(pc), h(a), n))
+        print('codewrite %s %s %s -> %s = %s %d' % (PHASE[p], c, h(pc), h(a), h(x, 2), n))
 
     section('indirect jumps JMP (abs): site -> target')
     for (k, p, c, pc, a, x), n in sorted(s.kind('ind'), key=lambda t: (t[0][1], t[0][3], t[0][4])):

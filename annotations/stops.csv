@@ -1,0 +1,6 @@
+# Statically reachable sites that are not translated: the descent neither decodes nor follows
+# them, the translator emits a loud stop, and the map check holds that none runs on any map run
+# (translator/cfg.py, docs/static-map.md). image, guest address, reason.
+image,site,reason
+boot,$076F,"JSR INITAD: the loader patches the operand from INITAD ($02E2/$02E3, stores at $0761 and $076C) and calls it only if INITAD is non-zero; no segment sets INITAD, so it never runs (MEASURED, docs/runtime-image.md)"
+game,$6381,"JMP $542E into bytes that are not code ($542E holds $02); taken only if $5437 is not 2 after the EOR at $637A, never on the map runs (MEASURED)"

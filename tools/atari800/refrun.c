@@ -612,7 +612,7 @@ static void hw_write_hook(UWORD addr, UBYTE value)
 
 static void code_write_hook(UWORD addr, UBYTE old, UBYTE value)
 {
-	survey_codewrite(addr);
+	survey_codewrite(addr, old, value);
 	if (trace_code)
 		fprintf(trace_code, "codewrite instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X addr=$%04X old=$%02X new=$%02X\n",
 		        insn_count, frame_no, ANTIC_ypos, machine_cycle(), cur_pc, addr, old, value);

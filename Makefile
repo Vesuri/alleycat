@@ -6,7 +6,8 @@ ATR_URL  := https://archive.org/download/a8b_Alley_Cat_1983_Synapse_Software_US_
 REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
-.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget
+.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
+        static-map-check
 
 all: inspect
 
@@ -53,3 +54,12 @@ survey: $(REFRUN) $(ATR)
 # tmp/budget/report.txt (docs/source-inventory.md).
 budget: $(REFRUN) $(ATR)
 	bash tools/budget.sh
+
+# The static and live map: recursive descent over the boot and game images from annotations/,
+# against the survey of every tape in NTSC and PAL (docs/static-map.md). map rewrites the
+# generated annotations; static-map-check checks them and runs its controls.
+map: $(REFRUN) $(ATR)
+	bash tools/map.sh write
+
+static-map-check: $(REFRUN) $(ATR)
+	bash tools/map.sh check

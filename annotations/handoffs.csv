@@ -1,0 +1,4 @@
+# Jumps from one resident image into the other (translator/cfg.py): the site's image and address,
+# the target's image and address, and the reason.
+image,site,target_image,target,reason
+boot,$0447,game,$932D,"the mover's exit: JMP $932D after the move, into the moved game (MEASURED, docs/runtime-image.md)"

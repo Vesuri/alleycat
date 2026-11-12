@@ -68,6 +68,10 @@ copy, the states file and the config (`-` for no input).
 `--survey SPLIT` (`tools/atari800/survey.c`) writes `OUTDIR/survey.txt`, the external-surface
 survey of the whole run. Records before the state SPLIT is reached are phase 0, the rest
 phase 1. [External surface](external-surface.md) describes it, and `tools/survey.py` reads it.
+For the [static map](static-map.md) it also records each instruction's bytes at its first
+execution, each code write's old and new byte, and every traced control-flow edge out of RAM
+code (`edge`: a taken branch, jump, call or return; not an interrupt entry or an RTI).
+`translator/map.py` reads those records.
 
 `--budget SPLIT --budget-table FILE` (`tools/atari800/budget.c`) writes `OUTDIR/budget.txt`, the
 CPU budget of every frame. FILE gives the idle code and the main-loop heads
@@ -139,7 +143,7 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
 | (`--budget`) | `budget.txt` | per frame: machine cycles, the CPU's cycles, the carry past the frame's end, NMIs, IRQs, DMACTL seen, cycles and instructions per class, main-loop passes; then the instruction mix per phase and class, and any self-check record |
-| (`--survey`) | `survey.txt` | one record per line: executed PCs per interrupt context, memory operands in OS RAM and ROM, chip accesses with their values and scanlines, OS transfers, decimal mode, code writes, the RAM read before it is written, and each distinct display list ANTIC fetched in a frame |
+| (`--survey`) | `survey.txt` | one record per line: executed PCs per interrupt context with their first bytes, memory operands in OS RAM and ROM, chip accesses with their values and scanlines, OS transfers, decimal mode, code writes with their values, the traced control-flow edges, the RAM read before it is written, and each distinct display list ANTIC fetched in a frame |
 
 The line is ANTIC's scanline; the machine cycle is the colour-clock cycle within it
 (`ANTIC_XPOS`, 0–113), so cycles stolen by DMA are counted.

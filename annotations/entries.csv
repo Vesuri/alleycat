@@ -1,0 +1,9 @@
+# Seeds of the recursive descent (translator/cfg.py, docs/static-map.md): image, guest address,
+# reason. The other seeds are the traced targets of indirect.csv and the targets of handoffs.csv.
+image,address,reason
+boot,$0706,"the boot record's run address: the OS jumps to it through JMP ($0004) (RAMLO, the boot record's load address + 6) at $F2E2 after loading the three boot sectors to $0700 (MEASURED, docs/runtime-image.md)"
+boot,$0714,"the boot record's init address (DOSINI); $0706 jumps to it (MEASURED, make inspect)"
+boot,$0400,"RUNAD: the loader's exit jumps through it with JMP ($02E0) at $07AB (MEASURED, docs/runtime-image.md)"
+game,$932D,"the game's entry: the mover's JMP at $0447 (MEASURED, docs/runtime-image.md)"
+game,$2E4F,"a deferred VBI: installed by JSR SETVBV at $2B5C (A=7, X/Y = $2E/$4F); never runs on the map runs, so a seed by the static vector check (DERIVED, docs/static-map.md)"
+game,$2F1D,"a DLI handler: VDSLST := $2F1D at $2C76-$2C7D; never runs on the map runs, so a seed by the static vector check (DERIVED, docs/static-map.md)"

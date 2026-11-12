@@ -4,8 +4,8 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: phase 2
-(the static and live map); phase 1, the reference loop, is done. Read
+product, and the original running under atari800 is the ground truth. Current scope: phase 3
+(6502 semantics); phases 1 and 2, the reference loop and the static and live map, are done. Read
 `docs/open-work.md` first.
 
 ## Rules
@@ -103,6 +103,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/runtime-image.md` | the boot loader, the `$0400` mover and the proved image at the game's entry |
 | `docs/external-surface.md` | what the original uses of the OS, the chips and the CPU, each item's runtime owner, and the Amiga mapping |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
+| `docs/static-map.md` | the static and live map: the images, the descent, the annotations, indirect transfers and code writes |
 
 ## Shared environment and knowledge
 
@@ -122,4 +123,6 @@ its header, boot record and load stream. `make atari800` builds the patched refe
 reference loop.
 `make test-image` proves the runtime image against the reference, `make survey` surveys the
 external surface over every tape and checks its owners, and `make budget` measures the CPU
-budget per frame over every tape in NTSC and PAL.
+budget per frame over every tape in NTSC and PAL. `make map` writes the static map's
+generated annotations and rough names, and `make static-map-check` checks the map against
+the traces of every tape.

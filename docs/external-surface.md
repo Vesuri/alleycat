@@ -45,7 +45,7 @@ The game uses very little of the OS, all of it while the game runs:
 |---|---|
 | **Entries called** | the boot loader calls SIOV (`$E459`). The game calls SETVBV (`$E45C`, four sites) and ends every deferred VBI with `JMP XITVBV` (`$E462`, eight sites). Nothing else in the OS ROM is entered from game code |
 | **OS code that runs** | the NMI dispatch (`$E891–$E8AB`); VBI stages 1 and 2 (`$E71D–$E859`); SETVBV and XITVBV; and, on the keys tape, the IRQ dispatch and the keyboard handler (`$E8AE–$E950`, `$FED4–$FEFD`). The addresses are AltirraOS's |
-| **Vectors** | VVBLKD, through SETVBV, takes four handlers: the title `$5859`, the alley `$5CEC`, the love screen `$407B` and `$9360`. VVBLKI stays the OS's. VDSLST is written directly, at six sites, for six DLI handlers. The OS runs the deferred VBI on every frame of every tape (1 per VBI): CRITIC and the interrupted I flag never skip it |
+| **Vectors** | VVBLKD, through SETVBV, takes four handlers: the title `$5859`, the alley `$5CEC`, the love screen `$407B` and `$9360`. VVBLKI stays the OS's. VDSLST is written directly, at six sites, for six DLI handlers. The game installs one more deferred VBI and one more DLI in code no tape reaches (`$2E4F`, `$2F1D`; [static map](static-map.md)). The OS runs the deferred VBI on every frame of every tape (1 per VBI): CRITIC and the interrupted I flag never skip it |
 | **Shadows written** | SDMCTL, SDLSTL/H, GPRIOR, CHBAS, PCOLR0–3, COLOR0–4 (also from the game's VBI), POKMSK, SRTIMR, ATRACT, RTCLOK and CH |
 | **Shadows read** | STICK0 and STRIG0 (never the chips' PORTA or TRIG0); CH; RTCLOK, also in the game's VBI |
 | **ATRACT** | the game clears ATRACT to keep the OS's attract colours off. The pause sets it to `$7C`, so 973 frames later the OS VBI starts the attract colour cycling, and the picture changes (keys tape, state `attract-colours`) |
@@ -240,6 +240,14 @@ inventory](source-inventory.md), "CPU budget").
 | `$3B41`, `$3B4A`, `$3B4F` | `$3C29–$3C2A` | 36 | the operand of the LDA at `$3C28` |
 | `$3AB6` | `$3B72` | 6 | an opcode: RTS (`$60`, from ROWCRS) written over itself |
 | `$454F` | `$4580` | 18 | an opcode: BCC (`$90`) or Y; on the tapes always `$90` over itself |
+
+This table is what the survey's runs record: a store to a byte that has already executed.
+The [static map](static-map.md) (`annotations/self-modifying.csv`) has the complete set,
+over NTSC and PAL runs of every tape, with two more kinds of evidence:
+- patches made before an instruction first runs: `$1FA1`, and in the PAL runs `$8AE9` and
+  `$8BA6`;
+- constant stores into code that never run: `$1EFE` over the opcode at `$1E31`, and `$48B0`
+  over `$3B72`.
 
 ## ROM data
 

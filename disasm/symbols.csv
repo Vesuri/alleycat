@@ -29,43 +29,240 @@ $1DE9,room1_setup,code,,MEASURED,"room 1, the cheese; the room-1 state"
 $1E31,room_main_loop,code,,MEASURED,"the rooms' main loop: a pass per turn, ending in room_delay; make budget"
 $1E41,room_delay,code,3,DERIVED,DEX/BPL from 4 x game_speed less a per-room bias at $1EB7; idle stores none (make budget)
 $1E7E,room6_code,code,,MEASURED,"first code of room 6, the bookshelf; the room-6 state"
+$1ECE,pmg_random_1ece,code,,INFERRED,"game image; JSR target (first site $1EAE); 1 JSR sites; touches pmg, random, screen; ran on the map runs; make map"
+$1F02,sub_1f02,code,,INFERRED,game image; JSR target (first site $2BA3); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$1F10,vbi_install_collision_1f10,code,,INFERRED,"game image; JSR target (first site $1EB1); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, random, display, charset, clock, screen; ran on the map runs; make map"
+$1F7B,sub_1f7b,code,,INFERRED,game image; JSR target (first site $368E); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$1F87,sub_1f87,code,,INFERRED,game image; JSR target (first site $1BCD); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$1F93,sub_1f93,code,,INFERRED,game image; JSR target (first site $1BA4); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$1FA1,patched_copy_load,code,3,MEASURED,"LDA abs,X whose operand $1F96/$1F9C patch from $938E-$938F before it first runs; the loop copies to $8318; make static-map-check (first-run bytes)"
+$1FAB,sub_1fab,code,,INFERRED,game image; JSR target (first site $1BD7); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$21A8,vbi_install_collision_21a8,code,,INFERRED,"game image; JSR target (first site $1E9C); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, joystick, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$23A1,sub_23a1,code,,INFERRED,game image; JSR target (first site $2384); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$23D0,sub_23d0,code,,INFERRED,game image; JSR target (first site $2235); 2 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$246E,pmg_random_246e,code,,INFERRED,"game image; JSR target (first site $1E9F); 1 JSR sites; touches pmg, random, screen; ran on the map runs; make map"
+$2660,random_2660,code,,INFERRED,game image; JSR target (first site $1BCA); 1 JSR sites; touches random; ran on the map runs; make map
+$26BE,random_26be,code,,INFERRED,game image; JSR target (first site $1EA5); 1 JSR sites; touches random; ran on the map runs; make map
+$2713,random_2713,code,,INFERRED,game image; JSR target (first site $1E99); 1 JSR sites; touches random; ran on the map runs; make map
+$27A9,pmg_colour_27a9,code,,INFERRED,"game image; JSR target (first site $1EA2); 1 JSR sites; touches pmg, colour, screen; ran on the map runs; make map"
+$27F9,sub_27f9,code,,INFERRED,game image; JSR target (first site $27EB); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$2835,sub_2835,code,,INFERRED,game image; JSR target (first site $23B0); 5 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$285F,collision_285f,code,,INFERRED,game image; JSR target (first site $1EA8); 1 JSR sites; touches collision; ran on the map runs; make map
+$2870,screen_2870,code,,INFERRED,game image; JSR target (first site $1E64); 1 JSR sites; touches screen; ran on the map runs; make map
+$28BC,pmg_random_28bc,code,,INFERRED,"game image; JSR target (first site $1E61); 1 JSR sites; touches pmg, random, clock, screen; ran on the map runs; make map"
+$2A37,sub_2a37,code,,INFERRED,game image; JSR target (first site $2994); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$2A44,collision_2a44,code,,INFERRED,game image; JSR target (first site $1F18); 4 JSR sites; touches collision; ran on the map runs; make map
+$2D98,pmg_colour_2d98,code,,INFERRED,"game image; JSR target (first site $2CB7); 1 JSR sites; touches pmg, colour, random, screen; never ran on the map runs; make map"
+$2E1D,colour_2e1d,code,,INFERRED,game image; JSR target (first site $2DB1); 1 JSR sites; touches colour; never ran on the map runs; make map
+$2E4F,vbi_unreached,code,,DERIVED,"a deferred VBI installed by SETVBV at $2B5C, in code no map run reaches; seeded by the static vector check; make static-map-check"
+$2F1D,dli_unreached,code,,DERIVED,"a DLI handler stored to VDSLST at $2C76-$2C7D, in the same unreached code as vbi_unreached; seeded by the static vector check; make static-map-check"
+$2F82,random_2f82,code,,INFERRED,game image; JSR target (first site $2CA8); 1 JSR sites; touches random; never ran on the map runs; make map
+$308C,rts_dispatch_to_table,code,1,MEASURED,"an RTS that returns to $9363, an entry of the jump table of JMPs at $932D, not to a JSR's return site; annotations/indirect.csv"
+$308D,sub_308d,code,,INFERRED,game image; JSR target (first site $3084); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$30EA,random_30ea,code,,INFERRED,game image; JSR target (first site $301A); 2 JSR sites; touches random; never ran on the map runs; make map
+$31DA,pmg_random_31da,code,,INFERRED,"game image; JSR target (first site $1E55); 1 JSR sites; touches pmg, random, clock, screen; ran on the map runs; make map"
+$336A,sub_336a,code,,INFERRED,game image; JSR target (first site $331D); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$3388,sub_3388,code,,INFERRED,game image; JSR target (first site $1CB7); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$3395,sub_3395,code,,INFERRED,game image; JSR target (first site $34AE); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$33B5,sub_33b5,code,,INFERRED,game image; JSR target (first site $1CAC); 4 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$33C9,sub_33c9,code,,INFERRED,game image; JSR target (first site $1CF4); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$340F,vbi_install_sound_340f,code,,INFERRED,"game image; JSR target (first site $1E58); 1 JSR sites; touches vbi_install, sound, collision, pmg, colour, random, display, charset, vcount, clock; ran on the map runs; make map"
+$3495,sub_3495,code,,INFERRED,game image; JSR target (first site $343D); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$3566,sub_3566,code,,INFERRED,game image; JSR target (first site $1B65); 5 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$3628,dli_colour_colour_3628,code,,INFERRED,"game image; JSR target (first site $1B53); 2 JSR sites; touches dli_colour, colour; ran on the map runs; make map"
+$3654,colour_3654,code,,INFERRED,game image; JSR target (first site $1BE0); 2 JSR sites; touches colour; ran on the map runs; make map
+$368E,dli_colour_colour_368e,code,,INFERRED,"game image; JSR target (first site $3823); 1 JSR sites; touches dli_colour, colour; ran on the map runs; make map"
 $36DF,room_won_screen,code,,MEASURED,the bonus screen after a room is won; the room-won state
+$36FE,sub_36fe,code,,INFERRED,game image; JSR target (first site $38B5); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$374A,rts_dispatch_to_rowcrs,code,1,MEASURED,"an RTS that returned once to $0054 (rts_in_rowcrs); annotations/indirect.csv"
 $389C,fail_message,code,,MEASURED,the Oops!/Ouch! message; the oops state
 $38A4,fail_random_colours,code,10,MEASURED,"COLPF2 := RANDOM in a loop without WSYNC, failing on the love screen; make survey"
 $38CB,fail_rainbow,code,14,MEASURED,"COLPF2 := VCOUNT + offset in a loop without WSYNC, the Oops! sequence; make survey"
+$38EF,sub_38ef,code,,INFERRED,game image; JSR target (first site $1B86); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$392E,sub_392e,code,,INFERRED,game image; JSR target (first site $2D65); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$395D,sub_395d,code,,INFERRED,game image; JSR target (first site $394A); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$3995,sub_3995,code,,INFERRED,game image; JSR target (first site $3829); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$39CA,sub_39ca,code,,INFERRED,game image; JSR target (first site $39B4); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$3A6D,sub_3a6d,code,,INFERRED,game image; JSR target (first site $3A5A); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $3A82,os_revision_check,code,14,DERIVED,"compares VBREAK low with $18 and $28; both ways reach $3A90, three NOPs apart; also at $6A28"
 $3B72,rts_from_rowcrs,code,1,MEASURED,"opcode written from ROWCRS ($60 = RTS, set by game_mover) at $3AB6; make survey"
 $3C28,patched_lda,code,3,MEASURED,LDA abs whose operand $3C29-$3C2A is written at $3B41 $3B4A $3B4F; make survey
+$3EEB,colour_joystick_3eeb,code,,INFERRED,"game image; JSR target (first site $1E5B); 1 JSR sites; touches colour, joystick, clock; ran on the map runs; make map"
+$3F9D,pmg_random_3f9d,code,,INFERRED,"game image; JSR target (first site $1E52); 1 JSR sites; touches pmg, random; ran on the map runs; make map"
+$406C,pmg_406c,code,,INFERRED,game image; JSR target (first site $3FD9); 1 JSR sites; touches pmg; ran on the map runs; make map
 $407B,vbi_love_screen,code,,MEASURED,deferred VBI (VVBLKD) on the love screen; make survey
+$4285,sub_4285,code,,INFERRED,game image; JSR target (first site $1E87); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$44CD,sub_44cd,code,,INFERRED,game image; JSR target (first site $4333); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$44E1,sub_44e1,code,,INFERRED,game image; JSR target (first site $43AF); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$44EB,sub_44eb,code,,INFERRED,game image; JSR target (first site $43A0); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$44F2,random_44f2,code,,INFERRED,game image; JSR target (first site $439D); 1 JSR sites; touches random; ran on the map runs; make map
+$450C,sub_450c,code,,INFERRED,game image; JSR target (first site $441C); 5 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4519,sub_4519,code,,INFERRED,game image; JSR target (first site $437A); 6 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$452E,sub_452e,code,,INFERRED,game image; JSR target (first site $1C27); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4543,random_4543,code,,INFERRED,game image; JSR target (first site $439A); 1 JSR sites; touches random; ran on the map runs; make map
 $4580,patched_branch,code,2,MEASURED,opcode written at $454F: BCC ($90) or Y; $90 on every tape; make survey
+$45E4,sub_45e4,code,,INFERRED,game image; JSR target (first site $44D7); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$45ED,sub_45ed,code,,INFERRED,game image; JSR target (first site $44C1); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$462B,sub_462b,code,,INFERRED,game image; JSR target (first site $4346); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4652,sub_4652,code,,INFERRED,game image; JSR target (first site $4305); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4661,sub_4661,code,,INFERRED,game image; JSR target (first site $42E9); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4670,sub_4670,code,,INFERRED,game image; JSR target (first site $429C); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$46D3,sub_46d3,code,,INFERRED,game image; JSR target (first site $1DE9); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4706,sub_4706,code,,INFERRED,game image; JSR target (first site $46E5); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$470F,random_470f,code,,INFERRED,game image; JSR target (first site $46F9); 1 JSR sites; touches random; ran on the map runs; make map
+$473B,pmg_joystick_473b,code,,INFERRED,"game image; JSR target (first site $1E84); 1 JSR sites; touches pmg, joystick; ran on the map runs; make map"
+$4845,sub_4845,code,,INFERRED,game image; JSR target (first site $436E); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$48B4,sub_48b4,code,,INFERRED,game image; JSR target (first site $3B30); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$48C2,vbi_install_collision_48c2,code,,INFERRED,"game image; JSR target (first site $1E8A); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$492F,sub_492f,code,,INFERRED,game image; JSR target (first site $4922); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $4956,dli_rooms,code,,MEASURED,DLI handler (VDSLST) in the rooms; make survey
 $49A3,dli_love_screen,code,,MEASURED,DLI handler on the love screen; make survey
 $49F4,dli_room_49f4,code,,MEASURED,"DLI handler, on random-275 only; make survey"
+$4A6D,pmg_random_4a6d,code,,INFERRED,"game image; JSR target (first site $1E90); 1 JSR sites; touches pmg, random; ran on the map runs; make map"
+$4C6E,sub_4c6e,code,,INFERRED,game image; JSR target (first site $4A7F); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4C7A,sub_4c7a,code,,INFERRED,game image; JSR target (first site $28EF); 4 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$4C98,random_4c98,code,,INFERRED,game image; JSR target (first site $4A98); 4 JSR sites; touches random; never ran on the map runs; make map
+$4CAA,sub_4caa,code,,INFERRED,game image; JSR target (first site $4B45); 5 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$4CBD,random_4cbd,code,,INFERRED,game image; JSR target (first site $298B); 9 JSR sites; touches random; ran on the map runs; make map
+$4CC7,vbi_install_collision_4cc7,code,,INFERRED,"game image; JSR target (first site $1E93); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$4DB7,pmg_screen_4db7,code,,INFERRED,"game image; JSR target (first site $1D67); 3 JSR sites; touches pmg, screen; ran on the map runs; make map"
 $55CF,wait_rtclok_x,code,4,DERIVED,waits for RTCLOK+2 to change; make budget
 $55E3,alley_main_loop,code,,MEASURED,"the alley's main loop: eight routines, then alley_delay; 18.7 passes a frame NTSC; make budget"
 $55FE,alley_delay,code,17,DERIVED,DEX/BNE from game_speed; at VCOUNT $41 each turn calls $66BA; make budget
+$5614,vbi_install_sound_5614,code,,INFERRED,"game image; JSR target (first site $5473); 1 JSR sites; touches vbi_install, sound, colour, joystick, display, charset, clock, screen; ran on the map runs; make map"
 $5726,title_main_loop,code,,MEASURED,"the title and attract loop: polls trigger, stick and console keys, an attract step every 81 passes; make budget"
 $5777,title_frame_code,code,,MEASURED,"runs on the title, not in play or in the game-over pause; the title-again state"
 $5859,vbi_title,code,,MEASURED,deferred VBI on the title; make survey
 $5ABA,dli_title,code,,MEASURED,DLI handler on the title: colours and CHBASE $E0/$50; make survey
 $5CEC,vbi_alley,code,,MEASURED,deferred VBI in play: the sound writes; make survey
+$6381,dead_jump,code,3,DERIVED,"JMP $542E into bytes that are not code; never runs on the map runs; a loud stop (annotations/stops.csv)"
+$6384,vbi_sound_6384,code,,INFERRED,"game image; JSR target (first site $59A2); 2 JSR sites; touches vbi, sound; ran on the map runs; make map"
+$66BA,random_clock_66ba,code,,INFERRED,"game image; JSR target (first site $5607); 1 JSR sites; touches random, clock; ran on the map runs; make map"
+$671C,screen_671c,code,,INFERRED,game image; JSR target (first site $555A); 1 JSR sites; touches screen; ran on the map runs; make map
+$67EB,sub_67eb,code,,INFERRED,game image; JSR target (first site $674C); 6 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$67F9,random_67f9,code,,INFERRED,game image; JSR target (first site $6ACC); 1 JSR sites; touches random; ran on the map runs; make map
+$6A28,sub_6a28,code,,INFERRED,game image; JSR target (first site $551B); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$6A3C,random_screen_6a3c,code,,INFERRED,"game image; JSR target (first site $56A0); 1 JSR sites; touches random, screen; ran on the map runs; make map"
+$6B48,screen_6b48,code,,INFERRED,game image; JSR target (first site $5598); 1 JSR sites; touches screen; ran on the map runs; make map
 $6B5F,jump_to_rowcrs,code,3,MEASURED,JMP $0054: returns through rts_in_rowcrs; make survey
 $6B62,collision_read_per_frame,code,,DERIVED,reads P0PL once per frame: frame_flag gates it
 $6B73,alley_collision_read,code,,MEASURED,the alley's per-frame P0PL read; the play state
+$6CA0,random_6ca0,code,,INFERRED,game image; JSR target (first site $6AE2); 2 JSR sites; touches random; ran on the map runs; make map
+$6CBA,sub_6cba,code,,INFERRED,game image; JSR target (first site $6CA0); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$6CD8,sub_6cd8,code,,INFERRED,game image; JSR target (first site $55F5); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$6CDE,random_6cde,code,,INFERRED,game image; JSR target (first site $552C); 2 JSR sites; touches random; ran on the map runs; make map
+$6E38,random_6e38,code,,INFERRED,game image; JSR target (first site $6D6F); 2 JSR sites; touches random; ran on the map runs; make map
+$6E58,vbi_install_collision_6e58,code,,INFERRED,"game image; JSR target (first site $55E6); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, joystick, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$6EB5,sub_6eb5,code,,INFERRED,game image; JSR target (first site $7E90); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$6EC9,sub_6ec9,code,,INFERRED,game image; JSR target (first site $6974); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$6F21,sub_6f21,code,,INFERRED,game image; JSR target (first site $55BF); 10 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$6F5A,pmg_random_6f5a,code,,INFERRED,"game image; JSR target (first site $55C2); 2 JSR sites; touches pmg, random; ran on the map runs; make map"
 $6FA6,patched_stores,code,8,MEASURED,two STA abs whose operands $6FA7-$6FA8 and $6FAC-$6FAD are written at $6F91-$6F9E; make survey
+$7006,sub_7006,code,,INFERRED,game image; JSR target (first site $6FBE); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7023,random_7023,code,,INFERRED,game image; JSR target (first site $57CF); 1 JSR sites; touches random; ran on the map runs; make map
+$70A2,pmg_70a2,code,,INFERRED,game image; JSR target (first site $5795); 1 JSR sites; touches pmg; ran on the map runs; make map
+$70C8,sub_70c8,code,,INFERRED,game image; JSR target (first site $6879); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7100,sub_7100,code,,INFERRED,game image; JSR target (first site $7A46); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7105,sub_7105,code,,INFERRED,game image; JSR target (first site $70F8); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$711C,sub_711c,code,,INFERRED,game image; JSR target (first site $5823); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7127,pmg_7127,code,,INFERRED,game image; JSR target (first site $55C9); 4 JSR sites; touches pmg; ran on the map runs; make map
+$71C8,sub_71c8,code,,INFERRED,game image; JSR target (first site $795A); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$71E5,pmg_screen_71e5,code,,INFERRED,"game image; JSR target (first site $6B98); 2 JSR sites; touches pmg, screen; ran on the map runs; make map"
+$7253,sub_7253,code,,INFERRED,game image; JSR target (first site $548D); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $725F,pause_check,code,8,MEASURED,CH = $21 (the space bar) starts the pause at $7267; make survey
 $72C2,pause_wait,code,7,MEASURED,waits for the space bar again; the pause state
 $72F2,pause_display_list,data,,MEASURED,mode 7 on the ROM font; make survey
+$732D,sub_732d,code,,INFERRED,game image; JSR target (first site $6E2E); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $733D,wait_frame,code,,DERIVED,waits for RTCLOK+2 to change (the loop at $733F); make budget
+$7344,sub_7344,code,,INFERRED,game image; JSR target (first site $5495); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7388,sub_7388,code,,INFERRED,game image; JSR target (first site $558A); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$739C,pmg_739c,code,,INFERRED,game image; JSR target (first site $5647); 1 JSR sites; touches pmg; ran on the map runs; make map
+$73B3,pmg_73b3,code,,INFERRED,game image; JSR target (first site $5515); 2 JSR sites; touches pmg; ran on the map runs; make map
+$73C5,sub_73c5,code,,INFERRED,game image; JSR target (first site $5518); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$73F3,sub_73f3,code,,INFERRED,game image; JSR target (first site $7942); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7412,sub_7412,code,,INFERRED,game image; JSR target (first site $7423); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7421,sub_7421,code,,INFERRED,game image; JSR target (first site $6BE0); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7426,sub_7426,code,,INFERRED,game image; JSR target (first site $56A3); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7461,sub_7461,code,,INFERRED,game image; JSR target (first site $74B6); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $7486,read_console,code,11,DERIVED,"writes CONSOL $08, returns CONSOL AND 7"
 $748B,title_consol_loop,code,,MEASURED,"polls CONSOL on the title, also in the game-over pause; the title state"
 $7491,console_release_wait,code,7,DERIVED,waits until no console key is held; make budget
 $7499,console_check,code,,DERIVED,the alley loop's console-key check
+$74D6,sub_74d6,code,,INFERRED,game image; JSR target (first site $5532); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7502,sub_7502,code,,INFERRED,game image; JSR target (first site $56BB); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$752B,sub_752b,code,,INFERRED,game image; JSR target (first site $6473); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$75A4,sub_75a4,code,,INFERRED,game image; JSR target (first site $6B87); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$75B5,vbi_install_collision_75b5,code,,INFERRED,"game image; JSR target (first site $646E); 2 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$766A,sub_766a,code,,INFERRED,game image; JSR target (first site $7646); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7676,sub_7676,code,,INFERRED,game image; JSR target (first site $753F); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $76E3,dli_alley,code,,MEASURED,"DLI handler in the alley: up to 25 a frame, HPOS, SIZE, colours, HSCROL; make survey"
+$7874,pmg_random_7874,code,,INFERRED,"game image; JSR target (first site $55EC); 1 JSR sites; touches pmg, random; ran on the map runs; make map"
+$7C95,vbi_install_collision_7c95,code,,INFERRED,"game image; JSR target (first site $55E9); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$7E53,screen_7e53,code,,INFERRED,game image; JSR target (first site $7DB9); 1 JSR sites; touches screen; ran on the map runs; make map
+$7E90,sub_7e90,code,,INFERRED,game image; JSR target (first site $54D1); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$7EF1,pmg_random_7ef1,code,,INFERRED,"game image; JSR target (first site $55EF); 1 JSR sites; touches pmg, random; ran on the map runs; make map"
 $85B9,room5_code,code,,MEASURED,"first code of room 5, inside the fishbowl; the room-5 state"
+$864A,colour_864a,code,,INFERRED,game image; JSR target (first site $8545); 1 JSR sites; touches colour; ran on the map runs; make map
+$86B5,vbi_install_sound_86b5,code,,INFERRED,"game image; JSR target (first site $8696); 1 JSR sites; touches vbi_install, sound, collision, pmg, dli_colour, colour, joystick, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$884C,pmg_884c,code,,INFERRED,game image; JSR target (first site $8CF8); 1 JSR sites; touches pmg; ran on the map runs; make map
+$8875,sub_8875,code,,INFERRED,game image; JSR target (first site $87F8); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$889F,sub_889f,code,,INFERRED,game image; JSR target (first site $86F4); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$88B9,joystick_88b9,code,,INFERRED,game image; JSR target (first site $87B5); 1 JSR sites; touches joystick; ran on the map runs; make map
+$8AB7,random_8ab7,code,,INFERRED,game image; JSR target (first site $869C); 1 JSR sites; touches random; ran on the map runs; make map
+$8AE9,patched_store_8ae9,code,3,MEASURED,"STA abs,Y whose operand $8ACA/$8AD0 patch; fishbowl code reached only by the PAL random-106 run; annotations/self-modifying.csv"
+$8B6B,sub_8b6b,code,,INFERRED,game image; JSR target (first site $8FA2); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$8B7A,sub_8b7a,code,,INFERRED,game image; JSR target (first site $869F); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$8BA6,patched_store_8ba6,code,3,MEASURED,"STA abs,Y whose operand $8B8A/$8B92 patch; as patched_store_8ae9; annotations/self-modifying.csv"
 $8BEF,dli_room_8bef,code,,MEASURED,"DLI handler, on random-347 only; starts with CLD; make survey"
+$8C69,vbi_install_sound_8c69,code,,INFERRED,"game image; JSR target (first site $86A5); 1 JSR sites; touches vbi_install, sound, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$8D89,random_8d89,code,,INFERRED,game image; JSR target (first site $8699); 1 JSR sites; touches random; ran on the map runs; make map
+$8E75,pmg_random_8e75,code,,INFERRED,"game image; JSR target (first site $86A2); 1 JSR sites; touches pmg, random; ran on the map runs; make map"
+$8EF3,random_8ef3,code,,INFERRED,game image; JSR target (first site $8CD2); 1 JSR sites; touches random; never ran on the map runs; make map
+$9008,vbi_install_collision_9008,code,,INFERRED,"game image; JSR target (first site $8FBB); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$906D,sub_906d,code,,INFERRED,game image; JSR target (first site $9068); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$9073,vbi_install_collision_9073,code,,INFERRED,"game image; JSR target (first site $8FBE); 1 JSR sites; touches vbi_install, collision, pmg, dli_colour, colour, keyboard, random, display, charset, vcount, clock, screen; ran on the map runs; make map"
+$9101,sub_9101,code,,INFERRED,game image; JSR target (first site $8FB8); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9300,sub_9300,code,,INFERRED,game image; JSR target (first site $5508); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9303,sub_9303,code,,INFERRED,game image; JSR target (first site $57E9); 10 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$930C,pmg_random_930c,code,,INFERRED,"game image; JSR target (first site $6AA5); 1 JSR sites; touches pmg, random; ran on the map runs; make map"
+$930F,collision_930f,code,,INFERRED,game image; JSR target (first site $6BED); 1 JSR sites; touches collision; ran on the map runs; make map
+$9315,sub_9315,code,,INFERRED,game image; JSR target (first site $7A62); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9318,sub_9318,code,,INFERRED,game image; JSR target (first site $7CC3); 3 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$931B,sub_931b,code,,INFERRED,game image; JSR target (first site $1B24); 16 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$931E,sub_931e,code,,INFERRED,game image; JSR target (first site $1B3B); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9321,sub_9321,code,,INFERRED,game image; JSR target (first site $1B38); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9324,sub_9324,code,,INFERRED,game image; JSR target (first site $1BB2); 4 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9327,sub_9327,code,,INFERRED,game image; JSR target (first site $1E47); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$932A,sub_932a,code,,INFERRED,game image; JSR target (first site $1E4A); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $932D,game_entry,code,,MEASURED,the game's first instruction after the move; the game-entry state
+$9330,sub_9330,code,,INFERRED,game image; JSR target (first site $1E6E); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9333,sub_9333,code,,INFERRED,game image; JSR target (first site $21FF); 8 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9336,sub_9336,code,,INFERRED,game image; JSR target (first site $2BF8); 4 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$933C,sub_933c,code,,INFERRED,game image; JSR target (first site $3933); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$933F,sub_933f,code,,INFERRED,game image; JSR target (first site $3332); 9 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9342,sub_9342,code,,INFERRED,game image; JSR target (first site $4055); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9345,sub_9345,code,,INFERRED,game image; JSR target (first site $44C9); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9348,pmg_9348,code,,INFERRED,game image; JSR target (first site $2ABF); 3 JSR sites; touches pmg; ran on the map runs; make map
+$934B,sub_934b,code,,INFERRED,game image; JSR target (first site $38A1); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$934E,sub_934e,code,,INFERRED,game image; JSR target (first site $22BE); 22 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9351,sub_9351,code,,INFERRED,game image; JSR target (first site $4B9F); 3 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9354,sub_9354,code,,INFERRED,game image; JSR target (first site $3282); 6 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9357,sub_9357,code,,INFERRED,game image; JSR target (first site $4D57); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$935A,sub_935a,code,,INFERRED,game image; JSR target (first site $3778); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$935D,sub_935d,code,,INFERRED,game image; JSR target (first site $436B); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $9360,vbi_9360,code,,MEASURED,deferred VBI for 128 frames on random-121; make survey
+$9363,vbi_install_collision_9363,code,,INFERRED,"game image; rts-dispatch $308C; touches vbi_install, collision, pmg, colour, keyboard, display, charset, vcount, clock; ran on the map runs; make map"
+$9366,sub_9366,code,,INFERRED,game image; JSR target (first site $21CE); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$936F,sub_936f,code,,INFERRED,game image; JSR target (first site $32F9); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9375,sub_9375,code,,INFERRED,game image; JSR target (first site $2BF0); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$937B,sub_937b,code,,INFERRED,game image; JSR target (first site $22DE); 1 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$937E,sub_937e,code,,INFERRED,game image; JSR target (first site $21CB); 2 JSR sites; no chip register or OS variable; never ran on the map runs; make map
+$9384,sub_9384,code,,INFERRED,game image; JSR target (first site $1E44); 2 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$9387,pmg_random_9387,code,,INFERRED,"game image; JSR target (first site $1BA7); 1 JSR sites; touches pmg, random, display; ran on the map runs; make map"
+$9396,random_9396,code,,INFERRED,game image; JSR target (first site $1B1A); 1 JSR sites; touches random; ran on the map runs; make map
+$9399,random_9399,code,,INFERRED,game image; JSR target (first site $1BDA); 1 JSR sites; touches random; ran on the map runs; make map
+$939C,sub_939c,code,,INFERRED,game image; JSR target (first site $1E7E); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
+$939F,sub_939f,code,,INFERRED,game image; JSR target (first site $90CB); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $9800,game_speed,data,1,MEASURED,"the delay loops' turn count: $1A at the title, $14 in play; its only executed absolute store is at $54B6; make budget"
 $9826,frame_flag,data,1,DERIVED,"cleared by vbi_alley ($5CF1), set by the per-frame routines: gates collision_read_per_frame"
 $9A52,love_screen_flag,data,1,MEASURED,"non-zero (2 at the love-screen state): room_setup gives the love screen"

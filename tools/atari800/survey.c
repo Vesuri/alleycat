@@ -4,7 +4,10 @@
  * interrupt context, the memory operands of every instruction (decoded from the registers
  * before it runs, checked against the chip hooks and the RAM writer array), chip register
  * values and the scanlines they are accessed on, control transfers between RAM and ROM,
- * decimal mode, writes to code, and the display lists ANTIC fetches. survey_close writes
+ * decimal mode, writes to code (with the old and new byte), the display lists ANTIC fetches,
+ * each instruction's bytes at its first execution, and the traced control-flow edges out of RAM
+ * code: every non-sequential step that is not an interrupt entry or an RTI (taken branches,
+ * jumps, calls and returns; the static map checks them, docs/static-map.md). survey_close writes
  * OUTDIR/survey.txt; tools/survey.py reads it.
  */
 #include "config.h"
@@ -29,9 +32,10 @@ enum { A_NONE = 0, A_R = 1, A_W = 2, A_RW = 3 };
 static unsigned char op_mode[256], op_acc[256];
 
 /* pair kinds */
-enum { K_READ = 1, K_WRITE, K_XFER, K_OPVAR, K_DECIMAL, K_DSET, K_CODEW, K_IND, K_RTI, K_EAMISS };
+enum { K_READ = 1, K_WRITE, K_XFER, K_OPVAR, K_DECIMAL, K_DSET, K_CODEW, K_IND, K_RTI, K_EAMISS,
+       K_EDGE };
 static const char *kind_name[] = {"", "read", "write", "xfer", "opvar", "decimal", "dset",
-                                  "codewrite", "ind", "rti-unmatched", "ea-mismatch"};
+                                  "codewrite", "ind", "rti-unmatched", "ea-mismatch", "edge"};
 
 #define HASH_BITS 21
 #define HASH_SIZE (1u << HASH_BITS)
@@ -43,6 +47,8 @@ static unsigned long n_pairs;
 #define NLINE 312
 static unsigned long exec_n[2][NCTX][65536];
 static short first_op[65536];
+/* the instruction's bytes at its first execution, packed low byte first */
+static long first_bytes[65536];
 static unsigned long hw_val[2][2][NREG][256];
 static unsigned long hw_line[2][2][NREG][NCTX][NLINE];
 static unsigned hw_frame_writes[NREG], hw_frame_max[2][NREG];
@@ -136,6 +142,15 @@ static void init_ops(void)
 		}
 		op_mode[op] = m;
 		op_acc[op] = a;
+	}
+}
+
+static int op_len(int op)
+{
+	switch (op_mode[op]) {
+	case M_IMP: return 1;
+	case M_ABS: case M_ABX: case M_ABY: case M_IND: case M_JSR: case M_JMP: return 3;
+	default: return 2;
 	}
 }
 
@@ -253,8 +268,13 @@ void survey_insn(UWORD pc, UBYTE op)
 		cstack[csp - 1].s_in = CPU_regS;
 	ctx = cur_ctx();
 	exec_n[phase][ctx][pc]++;
-	if (first_op[pc] < 0)
+	if (first_op[pc] < 0) {
+		int k, n = op_len(op);
 		first_op[pc] = op;
+		first_bytes[pc] = 0;
+		for (k = 0; k < n; k++)
+			first_bytes[pc] |= (long) MEMORY_mem[(UWORD) (pc + k)] << (8 * k);
+	}
 	else if (first_op[pc] != op)
 		pair_add(K_OPVAR, ctx, pc, 0, op);
 	if (CPU_regP & 0x08) {
@@ -268,8 +288,13 @@ void survey_insn(UWORD pc, UBYTE op)
 		pair_add(K_XFER, ctx, int_pc, pc, 0x100 | int_pending);
 		int_pending = -1;
 	}
-	else if (prev_op >= 0 && (prev_pc >= 0xc000) != (pc >= 0xc000))
-		pair_add(K_XFER, ctx, prev_pc, pc, prev_op);
+	else {
+		if (prev_op >= 0 && (prev_pc >= 0xc000) != (pc >= 0xc000))
+			pair_add(K_XFER, ctx, prev_pc, pc, prev_op);
+		if (prev_op >= 0 && prev_op != 0x40 && prev_pc < 0xc000
+		    && pc != (UWORD) (prev_pc + op_len(prev_op)))
+			pair_add(K_EDGE, ctx, prev_pc, pc, prev_op);
+	}
 	prev_pc = pc;
 	prev_op = op;
 
@@ -377,10 +402,10 @@ void survey_hw(int write, UWORD addr, UBYTE value)
 		hw_frame_writes[r]++;
 }
 
-void survey_codewrite(UWORD addr)
+void survey_codewrite(UWORD addr, UBYTE old, UBYTE value)
 {
 	if (enabled)
-		pair_add(K_CODEW, cur_ctx(), prev_pc, addr, 0);
+		pair_add(K_CODEW, cur_ctx(), prev_pc, addr, old << 8 | value);
 }
 
 void survey_dl(UWORD at, UBYTE ir, UWORD operand)
@@ -516,9 +541,14 @@ void survey_close(FILE *f)
 	for (p = 0; p < 2; p++)
 		for (c = 0; c < NCTX; c++)
 			for (i = 0; i < 65536; i++)
-				if (exec_n[p][c][i])
-					fprintf(f, "exec %d %s $%04lX $%02X %lu\n", p, ctx_name[c], i, first_op[i] & 0xff,
+				if (exec_n[p][c][i]) {
+					int k, n = op_len(first_op[i] & 0xff);
+					fprintf(f, "exec %d %s $%04lX $%02X %lu ", p, ctx_name[c], i, first_op[i] & 0xff,
 					        exec_n[p][c][i]);
+					for (k = 0; k < n; k++)
+						fprintf(f, "%02lX", (first_bytes[i] >> (8 * k)) & 0xff);
+					fputc('\n', f);
+				}
 	for (i = 0; i < HASH_SIZE; i++) {
 		unsigned long long k = pairs[i].key;
 		int kind = (int) (k >> 52), ph = (int) ((k >> 51) & 1), cx = (int) ((k >> 48) & 7);
@@ -532,6 +562,9 @@ void survey_close(FILE *f)
 		else if (kind == K_XFER)
 			fprintf(f, "xfer %d %s $%04X $%04X %s%02X %lu\n", ph, ctx_name[cx], pc, addr,
 			        (extra & 0x100) ? "int" : "$", extra & 0xff, pairs[i].count);
+		else if (kind == K_CODEW)
+			fprintf(f, "codewrite %d %s $%04X $%04X $%02X $%02X %lu\n", ph, ctx_name[cx], pc, addr,
+			        extra >> 8, extra & 0xff, pairs[i].count);
 		else
 			fprintf(f, "%s %d %s $%04X $%04X $%02X %lu\n", kind_name[kind], ph, ctx_name[cx], pc, addr,
 			        extra & 0xff, pairs[i].count);
