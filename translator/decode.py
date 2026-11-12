@@ -101,3 +101,17 @@ def decode(mem: bytes, addr: int) -> Insn:
     elif mnem in ('JMP', 'JSR') and mode == 'abs':
         target = operand
     return Insn(addr, op, mnem, mode, 1 + n, operand, target)
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description='The decoder table (docs/cpu-oracle.md).')
+    ap.add_argument('--table', action='store_true', help='print "XX MNEM mode" per opcode')
+    a = ap.parse_args(argv)
+    if a.table:
+        for op, (mnem, mode) in sorted(OPCODES.items()):
+            print(f'{op:02X} {mnem} {mode}')
+
+
+if __name__ == '__main__':
+    main()

@@ -7,7 +7,7 @@
 #  write: translator/map.py --write rewrites annotations/indirect.csv and
 #         annotations/self-modifying.csv.
 #  check: 1. translator/map.py --check (static-map-check).
-#         2-6. Controls: each --sabotage of the map fails the check on its own problem.
+#         2-7. Controls: each --sabotage of the map fails the check on its own problem.
 # usage: map.sh write|check [OUTDIR]   (default tmp/map)
 set -u
 
@@ -63,6 +63,7 @@ control first-run 'unclassified write before its first execution'
 control decoder 'decoder: .AF LAX'
 control no-stops 'is not decoded (T14)'
 control no-vector-seeds 'is not a seed'
+control zp-wrap 'zp-pointer-wrap deviation'
 grep '^static-map-check: [a-z]*:.*static instructions\|stack idioms\|indirect sites\|self-modified\|traced edges' "$out/check.txt" \
 	| sed 's/^static-map-check: /map: /'
 echo "map: $pass passed, $fail failed"

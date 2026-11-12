@@ -1,8 +1,8 @@
 # Donor changes
 
 Every file copied from a donor ([donors](donors.md)), at the commit pinned in
-`manifest/donors.tsv`, and what Alley Cat changed. No code has been copied verbatim yet: the
-rows marked "structure" follow the donor's design in new code.
+`manifest/donors.tsv` (or, for the oracle's inputs, `manifest/oracle.tsv`), and what Alley Cat
+changed. The rows marked "structure" follow the donor's design in new code.
 
 | Alley Cat | Donor | Source | Changes |
 |---|---|---|---|
@@ -13,3 +13,4 @@ rows marked "structure" follow the donor's design in new code.
 | `translator/cfg.py` | Secret Weapons of the Luftwaffe | `translator/cfg.py` | structure: the seeded work list, the byte-to-start body map, overlap and decode errors collected after the descent, seeds from `annotations/` and the traced indirect targets. The x86 segments, the CS fixpoint, the overlay manager and PLINK resolution are left out; the 6502 edges, OS entries (`os.csv`), image handoffs (`handoffs.csv`) and stop sites (`stops.csv`) are new |
 | `translator/image.py` | Secret Weapons of the Luftwaffe | `translator/image.py` | structure: the proved images and the annotation reader. The images are the two refrun captures `make test-image` proves, checked by the ATR's pinned SHA-256, instead of the PLINK modules |
 | `translator/map.py`, `tools/map.sh` | Secret Weapons of the Luftwaffe | `tools/sweep.py`, `tools/code_writes.py`, `make map` | structure: the sweep's traced seeds and `annotations/indirect.csv`, and the classification of every code write. The x86 classes (relocation, DOS, data) become the 6502's operand and opcode; the traced edges, first-run bytes, vector check and controls are new |
+| `tools/oracle/p6502.c` | perfect6502 (through Revs, [donors](donors.md)) | `perfect6502.c` | copied: the bus and register reads (`readAddressBus` … `readSP`), the half-cycle `step` and the reset sequence of `initAndResetChip`. Changed: the memory cycle is served from the case's memory or an overlay chosen at each SYNC fetch, which `perfect6502.c`'s static `handleMemory` cannot do; the reset leaves the chip running into a setup program; the rest (one instruction per call, cycle counting, the NOP settle) is new |

@@ -7,7 +7,7 @@ REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
-        static-map-check
+        static-map-check oracle test-oracle
 
 all: inspect
 
@@ -63,3 +63,15 @@ map: $(REFRUN) $(ATR)
 
 static-map-check: $(REFRUN) $(ATR)
 	bash tools/map.sh check
+
+# The host 6502 oracle: atari800's cpu.c from the reference's tree as liba8cpu, with the
+# perfect6502 differential and the Klaus Dormann runner (docs/cpu-oracle.md). test-oracle runs
+# the cross-check and its controls; reports in tmp/oracle/.
+ORACLE := build/oracle/cross
+oracle: $(ORACLE)
+$(ORACLE): $(REFRUN) tools/oracle/build.sh $(wildcard tools/oracle/*.c tools/oracle/*.h) \
+           manifest/oracle.tsv
+	bash tools/oracle/build.sh
+
+test-oracle: $(ORACLE)
+	bash tools/oracle/check.sh

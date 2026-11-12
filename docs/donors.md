@@ -94,9 +94,11 @@ What the pinned commits show (read 2026-11-12):
   - Find self-modifying regions in the map.
   - Do the display once.
 
-Revs, another AmigaXDev port, carries perfect6502 and the 6502 test suites under
-`tools/b2/submodules/`. Pin it by commit in `manifest/` when the oracle cross-check copies
-from it.
+Revs, another AmigaXDev port, carries perfect6502 and the 6502 test suites in its b2 clone
+(`tools/b2/`, git-ignored there): perfect6502 under `submodules/`, b2's builds of Klaus
+Dormann's tests under `etc/6502_65C02_functional_tests/`. The oracle cross-check takes them
+from their upstreams at the commits that clone holds, and pins each file by URL, commit and
+SHA-256 in `manifest/oracle.tsv` ([6502 oracle](cpu-oracle.md)).
 
 What changes for the 6502 and the 68000 is in [translator design](translator-design.md)
 (T1–T15, with SWOTL's decisions mapped onto them) and [donor changes](donor-changes.md).

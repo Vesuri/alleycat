@@ -1,7 +1,8 @@
 # Translator design
 
 The translator, runtime and test contract. The decoder, the images and the CFG are built
-([static map](static-map.md)); the rest is not. The structure follows
+([static map](static-map.md)), and so is the host 6502 oracle ([6502 oracle](cpu-oracle.md));
+the rest is not. The structure follows
 Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
 `manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
 written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
@@ -112,7 +113,9 @@ Proposal:
 - `(zp),Y` and `(zp,X)`: the pointer is two bytes, and zero-page pointers sit at odd
   addresses, so they are read as bytes and assembled (`move.b`, `lsl.w #8`, `move.b`),
   or as `move.w` plus `rol.w #8` where the pointer address is proved even. The pointer
-  wraps within page zero at `$FF`. Open: the cheapest exact form per site, from the cycle
+  wraps within page zero at `$FF`, as on the 6502. The oracle, atari800's core, reads `$0100`
+  there instead; nothing the game runs reaches that case (DERIVED, `make static-map-check`,
+  [6502 oracle](cpu-oracle.md)). Open: the cheapest exact form per site, from the cycle
   table (item 12).
 - `JMP ($xxFF)` reads its high byte from `$xx00`, as the NMOS 6502 does.
 - No guest word is ever accessed as a native word unless its alignment is proved (lesson
@@ -281,14 +284,15 @@ callers stay generated. The first rows O6 calls for are the pass pacing at the d
 
 ## Components
 
-Built: `image`, `decode`, `cfg`, and the map (`map`, `names`). The rest is to be built in
-phases 3–4 ([open work](open-work.md) items 8–14). Copied where
+Built: `image`, `decode`, `cfg`, the map (`map`, `names`) and the host 6502 oracle. The rest
+is to be built in phases 3–4 ([open work](open-work.md) items 9–14). Copied where
 [donors](donors.md) says the donor module is neutral; the rest is new.
 
 | Module | Role | Source |
 |---|---|---|
 | `translator/image.py` | built: the proved boot and game images ([runtime image](runtime-image.md)) and the annotation reader | new, on the donor's structure |
 | `translator/decode.py` | built: the table-driven 6502 decoder | new |
+| `tools/oracle/` | built: the host 6502 oracle, atari800's `cpu.c` as `liba8cpu` ([6502 oracle](cpu-oracle.md)) | atari800; the perfect6502 driver from perfect6502 |
 | `translator/cfg.py` | built: recursive descent from `annotations/` seeds, per resident image | donor framework, new 6502 edges |
 | `translator/map.py`, `names.py` | built: `make map` and `make static-map-check` ([static map](static-map.md)), rough names | the donor's `tools/sweep.py` and `tools/code_writes.py` roles, new code |
 | `translator/ir.py`, `sem.py` | IR ops; lifting of every decoded instruction | `ir` from the donor; `sem` new |
@@ -321,7 +325,8 @@ settled.
 
 | Target | What | Oracle |
 |---|---|---|
-| `make test-6502` | the IR interpreter, instruction by instruction and on short blocks: random and boundary states (lesson 40) | the host 6502 core (item 8) |
+| `make test-oracle` | the host 6502 core against perfect6502 over the decoder's opcodes, and Klaus Dormann's functional and decimal tests on it, with controls ([6502 oracle](cpu-oracle.md)) | perfect6502, Klaus Dormann's tests |
+| `make test-6502` | the IR interpreter, instruction by instruction and on short blocks: random and boundary states (lesson 40) | the host 6502 core (`make oracle`) |
 | `make test-m68k` | each lowered instruction and short block in test mode (every exit through a stub, all flags live) | the host 6502 core, against the host 68000 core with the odd-address check (item 10) |
 | `make test-blocks` | the generated program as emitted, from executed leaders to the first transfer, random states; the call and return protocol | the same |
 | `make test-sabotage` | plants in every oracle above, each must fail (lesson 41) | — |

@@ -12,17 +12,12 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 3: 6502 semantics
 
-8. **The host 6502 oracle.**
-   - Build atari800's CPU core from the pinned source (`manifest/tools.tsv`, as `make
-     atari800` does) as a host library, so the oracle is the reference's own core.
-   - Cross-check it once against perfect6502 and Klaus Dormann's tests (pinned from Revs,
-     [donors](donors.md)) on every opcode the game executes, decimal mode included.
-   - Accept: a make target builds it, and a sabotage (one wrong flag) makes the differential
-     fail.
 9. **IR, semantics and interpreter.**
    - `ir`, `sem` and `interp` for every opcode the game executes.
-   - `make test-6502` runs randomized and boundary cases against the oracle: page wraps,
-     `JMP ($xxFF)`, zero-page wrap, BCD with valid and invalid digits, BRK.
+   - `make test-6502` runs randomized and boundary cases against the oracle (`make oracle`,
+     [6502 oracle](cpu-oracle.md)): page wraps, `JMP ($xxFF)`, zero-page wrap, BCD with valid
+     and invalid digits, BRK. A pointer at `$00FF` is compared under the oracle's modelled
+     zp-pointer-wrap deviation.
    - Accept: the instruction and short-block differentials are clean, and every sabotage
      plant is caught.
 

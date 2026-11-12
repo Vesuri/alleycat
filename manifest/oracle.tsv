@@ -1,0 +1,7 @@
+# name	url	sha256 (docs/cpu-oracle.md)
+netlist_sim.c	https://raw.githubusercontent.com/tom-seddon/perfect6502/350f4b27e0b461dc9e08951427ad742a98f22cf7/netlist_sim.c	83e5e4b095bbd1ad969f34f2cd24abfde9ed8162871984102efe1c0d2ccf16ec
+netlist_sim.h	https://raw.githubusercontent.com/tom-seddon/perfect6502/350f4b27e0b461dc9e08951427ad742a98f22cf7/netlist_sim.h	fe483a7f43f973dfc388b02410a711ceb5b492ab08970429cc16a7cd0caf70bb
+netlist_6502.h	https://raw.githubusercontent.com/tom-seddon/perfect6502/350f4b27e0b461dc9e08951427ad742a98f22cf7/netlist_6502.h	8f2042185b45926da9c7403fe5e98a6278f7c8e2a02cf01e65f2081795fe1cd4
+types.h	https://raw.githubusercontent.com/tom-seddon/perfect6502/350f4b27e0b461dc9e08951427ad742a98f22cf7/types.h	12b7445c87b691685bf8d1826e5c7a8843b99c703affaf1e7ae75cfe6534afe2
+6502.bin	https://raw.githubusercontent.com/tom-seddon/b2/e1c9b84a9460909d4dc2030ad1d4e050012b1910/etc/6502_65C02_functional_tests/6502.bin	84fa9faff03bdcfdcdc3a50f796659eb2e7d1da6e263493ef10e558750867540
+d0.bin	https://raw.githubusercontent.com/tom-seddon/b2/e1c9b84a9460909d4dc2030ad1d4e050012b1910/etc/6502_65C02_functional_tests/d0.bin	ac4d5c929a9f39729d9dd4cf6ec8faeccff3419cb13d9c427ce74ae594485196

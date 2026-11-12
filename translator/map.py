@@ -39,7 +39,10 @@ and the OS's vector jumps into guest code) and every write to an executed byte.
   - every OS ROM transfer into guest code is an RTS to a return site, an RTI or an os-vector;
   - every static store to an interrupt vector (VDSLST and the other page-2 vectors, or a JSR
     SETVBV) resolves to a constant target, and that target is a seed: a handler no run
-    installs is still translated.
+    installs is still translated;
+  - no static code, and no traced code write, reaches the oracle's one deviation from the 6502
+    (docs/cpu-oracle.md): no (zp,X), no (zp),Y whose pointer is at $00FF, no code write into
+    a (zp),Y operand, and no traced opcode write that makes an indirect instruction.
 
 --sabotage NAME makes one part of the map wrong, so the check's control must fail (tools/map.sh):
   no-dli     the traced DLI vector targets but one are dropped: executed code unclassified
@@ -49,6 +52,7 @@ and the OS's vector jumps into guest code) and every write to an executed byte.
   no-stops   stops.csv is ignored: the descent runs into bytes that are not code
   no-vector-seeds  the entries the static vector check asks for are dropped: their installs
              have no seed
+  zp-wrap    every (zp),Y counts as a pointer at $00FF: the oracle-scope check sees them
 """
 
 from __future__ import annotations
@@ -82,7 +86,7 @@ VECTORS = {0x0200: 'VDSLST', 0x0202: 'VPRCED', 0x0204: 'VINTER', 0x0206: 'VBREAK
            0x0208: 'VKEYBD', 0x020A: 'VSERIN', 0x020C: 'VSEROR', 0x020E: 'VSEROC',
            0x0210: 'VTIMR1', 0x0212: 'VTIMR2', 0x0214: 'VTIMR4', 0x0216: 'VIMIRQ',
            0x0222: 'VVBLKI', 0x0224: 'VVBLKD'}
-SABOTAGES = ('no-dli', 'first-run', 'decoder', 'no-stops', 'no-vector-seeds')
+SABOTAGES = ('no-dli', 'first-run', 'decoder', 'no-stops', 'no-vector-seeds', 'zp-wrap')
 
 
 def h(v: int, w: int = 4) -> str:
@@ -293,6 +297,7 @@ class Map:
     def check(self):
         self.check_decoder()
         self.check_vectors()
+        self.check_oracle_scope()
         for name, g in self.cfgs.items():
             for e in g.errors:
                 self.bad(e)
@@ -417,6 +422,29 @@ class Map:
                 elif t not in seeds:
                     self.bad(f'{name}: {vec} install at {h(site)} -> {h(t)} is not a seed '
                              f'(entries.csv)')
+
+    def check_oracle_scope(self):
+        """The oracle, atari800's core, reads the high byte of a zero-page pointer at $00FF
+        from $0100; the 6502 wraps to $0000 (docs/cpu-oracle.md). Nothing the game runs may
+        reach that, so the translator can follow the 6502."""
+        def wraps(i):
+            return i.mode == 'izx' or (i.mode == 'izy' and (i.operand == 0xFF
+                                                            or self.sabotage == 'zp-wrap'))
+        for name, g in self.cfgs.items():
+            for a, i in sorted(g.insns.items()):
+                if wraps(i):
+                    self.bad(f'{name}: {h(a)} {i.mnem} {i.mode} can use a pointer at $00FF '
+                             f'(the oracle\'s zp-pointer-wrap deviation)')
+        for (name, start, a), (cls, writers, values, ev) in sorted(self.smc.items()):
+            i = self.cfgs[name].insns[start]
+            if cls == 'operand' and i.mode in ('izx', 'izy'):
+                self.bad(f'{name}: code write into the operand of {h(start)} {i.mnem} {i.mode} '
+                         f'(zp-pointer-wrap)')
+            if cls == 'opcode':
+                for v in values:
+                    if v in OPCODES and OPCODES[v][1] in ('izx', 'izy'):
+                        self.bad(f'{name}: code write makes {h(start)} an indirect instruction '
+                                 f'(zp-pointer-wrap)')
 
     def check_decoder(self):
         sys.path.insert(0, str(image.REPO / 'tools'))

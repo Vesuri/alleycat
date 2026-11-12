@@ -97,7 +97,10 @@ STA), and VVBLKI/VVBLKD through LDX #hi, LDY #lo, LDA #6 or #7 before JSR SETVBV
 - every OS ROM transfer into guest code is an RTS to a return site, an RTI to an executed
   instruction, or an `os-vector`;
 - every vector install resolves to a seed, or into the ROM (the mover's VBREAK high byte,
-  `$E0`).
+  `$E0`);
+- nothing reaches the oracle's one deviation ([6502 oracle](cpu-oracle.md)): no `(zp,X)`, no
+  `(zp),Y` with its pointer at `$00FF`, no code write into a `(zp),Y` operand, and no traced
+  opcode write that makes an indirect instruction.
 
 Each control must fail the check on its own problem:
 
@@ -108,6 +111,7 @@ Each control must fail the check on its own problem:
 | `decoder` | LAX abs decodes as two bytes | the table cross-check |
 | `no-stops` | `stops.csv` is ignored | the descent reaching bytes that are not code |
 | `no-vector-seeds` | the two vector-check seeds are dropped | their installs |
+| `zp-wrap` | every `(zp),Y` counts as a pointer at `$00FF` | all 101 of them |
 
 ## The map
 

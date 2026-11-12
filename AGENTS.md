@@ -104,6 +104,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/external-surface.md` | what the original uses of the OS, the chips and the CPU, each item's runtime owner, and the Amiga mapping |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 | `docs/static-map.md` | the static and live map: the images, the descent, the annotations, indirect transfers and code writes |
+| `docs/cpu-oracle.md` | the host 6502 oracle: atari800's core as a library, its cross-check and its one deviation |
 
 ## Shared environment and knowledge
 
@@ -125,4 +126,5 @@ reference loop.
 external surface over every tape and checks its owners, and `make budget` measures the CPU
 budget per frame over every tape in NTSC and PAL. `make map` writes the static map's
 generated annotations and rough names, and `make static-map-check` checks the map against
-the traces of every tape.
+the traces of every tape. `make oracle` builds the host 6502 oracle (atari800's core), and
+`make test-oracle` cross-checks it against perfect6502 and Klaus Dormann's tests.
