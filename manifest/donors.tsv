@@ -1,0 +1,5 @@
+# project	commit	what Alley Cat takes from it (docs/donors.md)
+Rescue on Fractalus	406c39d824f77a541b7d7d0f39a606e054237f35	Atari 8-bit chip models on the Amiga: ANTIC, GTIA, POKEY, PIA, input, POKEY audio on Paula
+Secret Weapons of Luftwaffe	e664ec24861ac9e9358e4d7f1339622b54f11d78	static translator architecture, guardrails, phase gates, translator rules, runtime contracts
+X-Wing	0eec632f0abb8d7b11e8e27202151b476916c83b	the same translator copied and adapted for a second game: what generalised
+Wing Commander 2	f664b4e2e48a70c1da6c074ab1fb93a5b7c09202	the same translator copied and adapted for a third game: what generalised
