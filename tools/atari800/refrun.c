@@ -405,6 +405,9 @@ static void state_dir(const State *s, char *buf, size_t n)
 	snprintf(buf, n, "%s/%s", out_dir, s->name);
 }
 
+static void put_u16(FILE *f, unsigned v) { fputc(v & 0xff, f); fputc((v >> 8) & 0xff, f); }
+static void put_u32(FILE *f, unsigned long v) { put_u16(f, v & 0xffff); put_u16(f, (v >> 16) & 0xffff); }
+
 static void reach(State *s, const char *why)
 {
 	char dir[1024];
@@ -423,6 +426,12 @@ static void reach(State *s, const char *why)
 	f = open_out(dir, "ram.bin", "wb");
 	if (fwrite(MEMORY_mem, 1, 0x10000, f) != 0x10000)
 		die(EXIT_IO, "short write in %s", dir);
+	fclose(f);
+	/* the last writer of each RAM byte, u32 little-endian: a PC, $1FFFA (the NMI entry push),
+	   $1FFFE (the IRQ entry push), $20000 (the emulator) or $FFFFFFFF (never written) */
+	f = open_out(dir, "writer.bin", "wb");
+	for (i = 0; i < 0x10000; i++)
+		put_u32(f, ALLEYCAT_writer[i]);
 	fclose(f);
 	f = open_out(dir, "cpu.txt", "w");
 	fprintf(f, "PC $%04X\nA $%02X\nX $%02X\nY $%02X\nS $%02X\nP $%02X\n",
@@ -523,15 +532,13 @@ static void check_insn_states(void)
 	}
 }
 
-static void put_u16(FILE *f, unsigned v) { fputc(v & 0xff, f); fputc((v >> 8) & 0xff, f); }
-static void put_u32(FILE *f, unsigned long v) { put_u16(f, v & 0xffff); put_u16(f, (v >> 16) & 0xffff); }
-
 static void insn_hook(void)
 {
 	UWORD pc = CPU_regPC;
 	UBYTE op = MEMORY_mem[pc];
 	int len = insn_length(op), i;
 	cur_pc = pc;
+	ALLEYCAT_writer_pc = pc;
 	insn_count++;
 	pc_count[pc]++;
 	for (i = 0; i < len; i++)
@@ -677,6 +684,8 @@ int main(int argc, char **argv)
 	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
 	for (i = 0; i < 0x800; i++)
 		wr_latch[i] = -1;
+	for (i = 0; i < 0x10000; i++)
+		ALLEYCAT_writer[i] = ALLEYCAT_WRITER_NONE;
 
 	ALLEYCAT_random_seed = (int) (seed % 0x7fffffff);
 	ALLEYCAT_insn_hook = insn_hook;

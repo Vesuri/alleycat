@@ -231,7 +231,7 @@ To be built in phases 2–4 ([open work](open-work.md) items 7–14). Copied whe
 
 | Module | Role | Source |
 |---|---|---|
-| `translator/image.py` | the proved boot and game images (item 3), annotations, run-time bytes of self-modified regions | new, on the donor's structure |
+| `translator/image.py` | the proved boot and game images ([runtime image](runtime-image.md)), annotations, run-time bytes of self-modified regions | new, on the donor's structure |
 | `translator/decode.py` | table-driven 6502 decoder | new |
 | `translator/cfg.py` | recursive descent from `annotations/` seeds, per resident image | donor framework, new 6502 edges |
 | `translator/ir.py`, `sem.py` | IR ops; lifting of every decoded instruction | `ir` from the donor; `sem` new |

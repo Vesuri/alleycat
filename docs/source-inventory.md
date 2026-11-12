@@ -21,20 +21,20 @@ MEASURED (`make inspect`):
   `$0400`. Low-memory segments: `$02C4–$02C8` (twice), `$0230–$0231`, `$0400–$0449`,
   `$02E0–$02E1`. The rest span `$1F00–$BFFF`.
 
-DERIVED from the stream bytes, to be proved by the reference (open work):
+MEASURED by `make test-image` ([runtime image](runtime-image.md)):
 
 - The three boot sectors are a k-file loader. It reads the stream from sector 4 onwards and
-  applies RUNAD as DOS would. How it ends the stream (a sector count, or the 46 trailing
-  bytes) is unknown.
+  ends it at a byte count stored in the boot sector, 32,594 bytes: the end of the 155
+  segments. The 46 trailing bytes are never read. RUNAD is applied as DOS would.
 - A loading screen comes first. COLOR0–4 are cleared, a display list at `$BE54` (blank
-  lines, ANTIC mode 8 with LMS `$BECB`, then mode 2 and mode 7 lines, JVB) is installed
-  through SDLSTL `$0230`, and the colours are set again.
-- RUNAD `$0400` copies pages `$1F–$A3` down to `$1B–$9F`. It then sets PMBASE `$A0`, GRACTL
+  lines, ANTIC mode 8 with LMS `$BECB`, then mode 2 and mode 7 lines, JVB; DERIVED from the
+  bytes) is installed through SDLSTL `$0230`, and the colours are set again.
+- RUNAD `$0400` copies `$1F00–$A3FF` down to `$1B00–$9FFF`. It then sets PMBASE `$A0`, GRACTL
   `$03` and SDMCTL `$3E` (players and missiles, single-line resolution) and SKCTL `$03`,
   and jumps to `$932D`.
-- So the program that executes is the relocated image, not the file. Disassemble the RAM
-  captured at the game's entry, not a parse of the stream alone. Two resident images run:
-  the boot loader (with the `$0400` mover) and the game after the move.
+- So the program that executes is the relocated image, not the file. Two resident images run:
+  the boot loader (with the `$0400` mover) and the game after the move. The game's image is
+  the RAM at `$932D`, which the reference dumps and the check reproduces from the ATR.
 
 ## Machine and services
 

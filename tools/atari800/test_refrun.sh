@@ -13,7 +13,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 run="$root/tools/atari800/ref_run.sh"
 t="$root/tmp/test-ref"
 stops="loading-screen,game-entry,title,play"
-files="ram.bin cpu.txt chips.txt info.txt frame.ppm"
+files="ram.bin writer.bin cpu.txt chips.txt info.txt frame.ppm"
 fail=0
 pass=0
 
@@ -43,10 +43,10 @@ else
 		done
 	done
 	cmp -s "$t/a/coverage.bin" "$t/b/coverage.bin" && compared=$((compared + 1)) || { same=0; echo "test-ref: differs coverage.bin"; }
-	if [ $same -eq 1 ] && [ $compared -eq 21 ]; then
+	if [ $same -eq 1 ] && [ $compared -eq 25 ]; then
 		ok "two boot runs: $compared files byte-identical"
 	else
-		bad "two boot runs differ or are incomplete ($compared of 21 identical)"
+		bad "two boot runs differ or are incomplete ($compared of 25 identical)"
 	fi
 fi
 

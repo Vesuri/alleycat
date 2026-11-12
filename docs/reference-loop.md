@@ -26,6 +26,7 @@ The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOK
 | interrupt | `CPU_NMI`, `CPUCHECKIRQ`, BRK | NMI, IRQ and BRK entry, before the push |
 | chip read and write | `MEMORY_HwGetByte` (reads with side effects only), `MEMORY_HwPutByte` | every CPU access to the hardware pages |
 | code write | `MEMORY_dPutByte`, `MEMORY_PutByte` (as inline functions) | a RAM store to a byte marked as executed |
+| RAM writer | the same inline function; `CPU_NMI` and `CPUCHECKIRQ` | every RAM store records the storing instruction's PC, or a marker for an interrupt entry push |
 | RANDOM seed | `POKEY_Initialise` | replaces the host-time seed |
 
 Rescue on Fractalus drove atari800 through its FIFO monitor and captured states by hand
@@ -107,6 +108,7 @@ Per requested state, in `OUTDIR/NAME/`:
 | File | Content |
 |---|---|
 | `ram.bin` | the 64 KB the CPU addresses, as `MEMORY_mem` holds it. `$D000–$D7FF` there are not the chip registers, and `$C000–$CFFF` is unmapped on the 800 |
+| `writer.bin` | the last writer of each of the 65,536 bytes, u32 little-endian: the storing instruction's PC, `$1FFFA` (the NMI entry push), `$1FFFE` (the IRQ entry push), `$20000` (the emulator) or `$FFFFFFFF` (never written) |
 | `cpu.txt` | PC, A, X, Y, S, P at the stop, before the instruction at PC |
 | `chips.txt` | the last value the CPU wrote to each GTIA, POKEY, PIA and ANTIC register, over all its mirrors; then the emulator's live state (the display-list counter, NMIST, collisions, IRQST, AUDF/AUDC, PIA ports) |
 | `info.txt` | the state, the reason, frame, line, machine cycle and retired instruction count |
@@ -146,12 +148,15 @@ Also MEASURED on this tape (NTSC, to `play`):
   `$3B4A`, `$3B4F`) and `$6FA7`, `$6FA8`, `$6FAC`, `$6FAD` (from `$6F91`–`$6F9E`).
 - The title loop runs at least 12,000 frames without input and never reaches `$6B73`.
 
+`reference/states.txt` also names `boot-loader` (`$0706`) and `mover` (`$0400`), which
+`make test-image` uses ([runtime image](runtime-image.md)).
+
 ## Checks
 
 `make test-ref` (`tools/atari800/test_refrun.sh`):
 
-1. Two boot runs: the five dump files of each of the four states, and `coverage.bin`, are
-   byte-identical (21 files).
+1. Two boot runs: the six dump files of each of the four states, and `coverage.bin`, are
+   byte-identical (25 files).
 2. Control: START 60 frames later changes the `play` dump, but not the `loading-screen` dump.
 3. Control: without input, `play` is not reached in 3,000 frames (exit 2).
 4. An unknown state name fails (exit 3).

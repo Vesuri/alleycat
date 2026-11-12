@@ -1,6 +1,6 @@
 --- a/src/cpu.c
 +++ b/src/cpu.c
-@@ -370,6 +370,25 @@
+@@ -370,6 +370,30 @@
  
  #endif /* FALCON_CPUASM */
  
@@ -11,6 +11,8 @@
 +void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value) = NULL;
 +void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value) = NULL;
 +UBYTE ALLEYCAT_exec_map[65536];
++ULONG ALLEYCAT_writer[65536];
++ULONG ALLEYCAT_writer_pc = ALLEYCAT_WRITER_EMULATOR;
 +int ALLEYCAT_random_seed = -1;
 +
 +void ALLEYCAT_CodeWrite(UWORD addr, UBYTE old, UBYTE value)
@@ -18,7 +20,10 @@
 +	if (ALLEYCAT_code_write_hook)
 +		ALLEYCAT_code_write_hook(addr, old, value);
 +}
-+#define ALLEYCAT_IRQ_NOTE(kind, pc) if (ALLEYCAT_irq_hook) ALLEYCAT_irq_hook(kind, pc)
++#define ALLEYCAT_IRQ_NOTE(kind, pc) do { \
++		if ((kind) != 2) ALLEYCAT_writer_pc = (kind) == 0 ? ALLEYCAT_WRITER_NMI : ALLEYCAT_WRITER_IRQ; \
++		if (ALLEYCAT_irq_hook) ALLEYCAT_irq_hook(kind, pc); \
++	} while (0)
 +#else
 +#define ALLEYCAT_IRQ_NOTE(kind, pc)
 +#endif
@@ -26,7 +31,7 @@
  /* Triggers a Non-Maskable Interrupt */
  void CPU_NMI(void)
  {
-@@ -381,6 +400,7 @@
+@@ -381,6 +405,7 @@
  	if(CPU_delayed_nmi > 0)
  		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
  
@@ -34,7 +39,7 @@
  	S = CPU_regS;
  	PHW(CPU_regPC);
  	PHPB0;
-@@ -403,6 +423,7 @@
+@@ -403,6 +428,7 @@
  /* Check pending IRQ, helps in (not only) Lucasfilm games */
  #define CPUCHECKIRQ \
  	if (CPU_IRQ && !(CPU_regP & CPU_I_FLAG) && ANTIC_xpos < ANTIC_xpos_limit) { \
@@ -42,7 +47,7 @@
  		CPUCHECKIRQ_SAVE_S; \
  		PHPC; \
  		PHPB0; \
-@@ -695,6 +716,14 @@
+@@ -695,6 +721,14 @@
  		MEMORY_mem[0x10000] = MEMORY_mem[0];
  #endif
  
@@ -57,7 +62,7 @@
  		insn = GET_CODE_BYTE();
  
  #ifdef MONITOR_BREAKPOINTS
-@@ -902,6 +931,7 @@
+@@ -902,6 +936,7 @@
  #endif
  
  	OPCODE(00)				/* BRK */
@@ -67,7 +72,7 @@
  		if (!libatari800_continue_on_brk)
 --- a/src/cpu.h
 +++ b/src/cpu.h
-@@ -91,4 +91,22 @@
+@@ -91,4 +91,31 @@
  extern int CPU_instruction_count[256];
  #endif
  
@@ -85,6 +90,15 @@
 +extern void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value);
 +extern UBYTE ALLEYCAT_exec_map[65536];
 +void ALLEYCAT_CodeWrite(UWORD addr, UBYTE old, UBYTE value);
++/* The last writer of every RAM byte: the PC of the storing instruction (ALLEYCAT_writer_pc,
++   which the instruction hook's owner sets), a marker for the NMI or IRQ entry push, or
++   ALLEYCAT_WRITER_NONE. The owner initialises the array. */
++#define ALLEYCAT_WRITER_NMI 0x1fffaUL
++#define ALLEYCAT_WRITER_IRQ 0x1fffeUL
++#define ALLEYCAT_WRITER_EMULATOR 0x20000UL
++#define ALLEYCAT_WRITER_NONE 0xffffffffUL
++extern ULONG ALLEYCAT_writer[65536];
++extern ULONG ALLEYCAT_writer_pc;
 +/* POKEY's initial RANDOM position; negative keeps the host-time seed. */
 +extern int ALLEYCAT_random_seed;
 +#endif
@@ -92,7 +106,7 @@
  #endif /* CPU_H_ */
 --- a/src/memory.c
 +++ b/src/memory.c
-@@ -1066,8 +1066,30 @@
+@@ -1066,7 +1066,29 @@
  }
  
  #ifndef PAGED_MEM
@@ -100,8 +114,8 @@
 +static UBYTE hw_get_byte(UWORD addr, int no_side_effects);
 +static void hw_put_byte(UWORD addr, UBYTE byte);
 +
- UBYTE MEMORY_HwGetByte(UWORD addr, int no_side_effects)
- {
++UBYTE MEMORY_HwGetByte(UWORD addr, int no_side_effects)
++{
 +	UBYTE byte = hw_get_byte(addr, no_side_effects);
 +	if (!no_side_effects && ALLEYCAT_hw_read_hook)
 +		ALLEYCAT_hw_read_hook(addr, byte);
@@ -117,12 +131,11 @@
 +
 +static UBYTE hw_get_byte(UWORD addr, int no_side_effects)
 +#else
-+UBYTE MEMORY_HwGetByte(UWORD addr, int no_side_effects)
+ UBYTE MEMORY_HwGetByte(UWORD addr, int no_side_effects)
 +#endif
-+{
+ {
  	UBYTE byte = 0xff;
  	switch (addr & 0xff00) {
- 	case 0x4f00:
 @@ -1147,7 +1169,11 @@
  	return byte;
  }
@@ -137,17 +150,20 @@
  	case 0x4f00:
 --- a/src/memory.h
 +++ b/src/memory.h
-@@ -37,6 +37,19 @@
+@@ -37,6 +37,22 @@
  
  extern UBYTE MEMORY_mem[65536 + 2];
  
 +#ifdef ALLEYCAT_HOOKS
 +#include "cpu.h"
-+/* Every CPU store to RAM goes through this, so writes to executed bytes are seen. */
++/* Every CPU store to RAM goes through this: writes to executed bytes are seen, and the writer
++   of every byte is recorded. */
 +static inline void ALLEYCAT_dPutByte(unsigned int addr, UBYTE byte)
 +{
 +	if (addr < 65536 && ALLEYCAT_exec_map[addr])
 +		ALLEYCAT_CodeWrite((UWORD) addr, MEMORY_mem[addr], byte);
++	if (addr < 65536)
++		ALLEYCAT_writer[addr] = ALLEYCAT_writer_pc;
 +	MEMORY_mem[addr] = byte;
 +}
 +#undef MEMORY_dPutByte
@@ -157,7 +173,7 @@
  /* RAM size in kilobytes.
     Valid values for Atari800_MACHINE_800 are: 16, 48, 52.
     Valid values for Atari800_MACHINE_XLXE are: 16, 64, 128, 192, RAM_320_RAMBO,
-@@ -58,7 +71,11 @@
+@@ -58,7 +74,11 @@
  #define MEMORY_GetByte(addr)		(MEMORY_attrib[addr] == MEMORY_HARDWARE ? MEMORY_HwGetByte(addr, FALSE) : MEMORY_mem[addr])
  /* Reads a byte from ADDR, but without any side effects. */
  #define MEMORY_SafeGetByte(addr)		(MEMORY_attrib[addr] == MEMORY_HARDWARE ? MEMORY_HwGetByte(addr, TRUE) : MEMORY_mem[addr])

@@ -6,7 +6,7 @@ ATR_URL  := https://archive.org/download/a8b_Alley_Cat_1983_Synapse_Software_US_
 REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
-.PHONY: all fetch inspect atari800 ref-boot test-ref
+.PHONY: all fetch inspect atari800 ref-boot test-ref test-image
 
 all: inspect
 
@@ -33,3 +33,8 @@ ref-boot: $(REFRUN) $(ATR)
 # The reference loop's acceptance checks: reproducibility, input control, unknown state, PAL.
 test-ref: $(REFRUN) $(ATR)
 	bash tools/atari800/test_refrun.sh
+
+# Prove the runtime image: the loader and the $0400 mover applied to the ATR without atari800,
+# against the reference dumps at $0400 and $932D (docs/runtime-image.md).
+test-image: $(REFRUN) $(ATR)
+	bash tools/test_image.sh

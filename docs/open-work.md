@@ -12,13 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 1: Atari reference loop
 
-3. **Prove the runtime image.**
-   - Read the boot sectors and settle how the loader ends the stream
-     ([source inventory](source-inventory.md)).
-   - Apply the loader's semantics and the `$0400` copy independently of atari800.
-   - Accept: the result equals the `game-entry` dump of `make ref-boot`
-     ([reference loop](reference-loop.md)), except for named OS-written ranges, each with a
-     reason.
 4. **Reference tapes.** Input scripts in `reference/input/` with named states in
    `reference/states.txt`, beyond the boot tape (`make ref-boot`, to the first playable
    frame):
@@ -52,8 +45,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 ## Phase 2: static and live map
 
 7. **Decoder, image and CFG.**
-   - `translator/` gets `image` (the proved captures), `decode` (the 151 documented opcodes
-     plus any the survey found) and `cfg` (recursive descent from `annotations/entries.csv`).
+   - `translator/` gets `image` (the captures [runtime image](runtime-image.md) proves),
+     `decode` (the 151 documented opcodes plus any the survey found) and `cfg` (recursive
+     descent from `annotations/entries.csv`).
    - Seeds: boot `$0706`, init `$0714`, `$0400`, `$932D`, the VBI/DLI/IRQ vectors seen in the
      trace, and the indirect and RTS-dispatch targets.
    - Two resident images: the boot loader, and the game after the move.

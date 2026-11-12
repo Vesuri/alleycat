@@ -100,6 +100,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe: what each donor offers |
 | `docs/phases.md` | before committing work of a new phase |
 | `docs/reference-loop.md` | running the original: refrun, its states, input scripts, dumps, traces and checks |
+| `docs/runtime-image.md` | the boot loader, the `$0400` mover and the proved image at the game's entry |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 
 ## Shared environment and knowledge
@@ -117,3 +118,4 @@ run `make share`); this repository keeps what is specific to Alley Cat.
 `make fetch` downloads the original into `ref/`; `make inspect` verifies its hash and prints
 its header, boot record and load stream. `make atari800` builds the patched reference,
 `make ref-boot` runs the boot tape and `make test-ref` checks the reference loop.
+`make test-image` proves the runtime image against the reference.
