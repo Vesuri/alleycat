@@ -6,7 +6,7 @@ ATR_URL  := https://archive.org/download/a8b_Alley_Cat_1983_Synapse_Software_US_
 REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
-.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey
+.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget
 
 all: inspect
 
@@ -22,7 +22,7 @@ inspect: $(ATR)
 
 # The patched atari800 (libatari800) and its driver, refrun (docs/reference-loop.md).
 atari800: $(REFRUN)
-$(REFRUN): tools/atari800/build.sh tools/atari800/refrun.c tools/atari800/survey.c tools/atari800/survey.h tools/atari800/patches/ORDER \
+$(REFRUN): tools/atari800/build.sh tools/atari800/refrun.c tools/atari800/survey.c tools/atari800/survey.h tools/atari800/budget.c tools/atari800/budget.h tools/atari800/patches/ORDER \
            $(wildcard tools/atari800/patches/*.patch) manifest/tools.tsv
 	bash tools/atari800/build.sh
 
@@ -48,3 +48,8 @@ test-image: $(REFRUN) $(ATR)
 # and its controls; the report in tmp/survey/report.txt (docs/external-surface.md).
 survey: $(REFRUN) $(ATR)
 	bash tools/survey.sh
+
+# The CPU budget over every tape in NTSC and PAL, its self-checks and controls; the report in
+# tmp/budget/report.txt (docs/source-inventory.md).
+budget: $(REFRUN) $(ATR)
+	bash tools/budget.sh

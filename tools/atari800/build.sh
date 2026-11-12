@@ -42,7 +42,7 @@ cflags="-g -O2 -DALLEYCAT_HOOKS"
 libs="$(sed -n 's/^LIBS = //p' "$tree/src/Makefile")"
 
 cc $cflags -DHAVE_CONFIG_H -I"$tree/src" -o "$out/refrun" "$root/tools/atari800/refrun.c" \
-	"$root/tools/atari800/survey.c" "$tree/src/libatari800.a" $libs
+	"$root/tools/atari800/survey.c" "$root/tools/atari800/budget.c" "$tree/src/libatari800.a" $libs
 # The first line of an atari800 config file is its header. Without a config file atari800 would
 # read the user's own, so refrun requires this one.
 printf 'Atari 800 Emulator, Version 7.2.1 (Alley Cat refrun)\nSCREEN_SHOW_IO_ACTIVITY=0\n' > "$out/refrun.cfg"

@@ -23,6 +23,7 @@
 #include "screen.h"
 #include "libatari800/libatari800.h"
 #include "survey.h"
+#include "budget.h"
 
 #ifndef ALLEYCAT_HOOKS
 #error "build with -DALLEYCAT_HOOKS against the patched atari800 (tools/atari800/build.sh)"
@@ -81,6 +82,7 @@ static int write_hit = -1;   /* a write state whose write happened in this instr
 
 static FILE *trace_pc, *trace_irq, *trace_io, *trace_code;
 static const char *survey_split_name;   /* --survey: the state that starts phase 1 */
+static const char *budget_split_name;   /* --budget: the same, for the CPU budget */
 
 /* Last value written to each chip register, indexed by the register's base address - $D000 after
    folding its mirrors; -1 never written. */
@@ -419,6 +421,8 @@ static void reach(State *s, const char *why)
 	s->reached_frame = frame_no;
 	if (survey_split_name && strcmp(s->name, survey_split_name) == 0)
 		survey_split(frame_no);
+	if (budget_split_name && strcmp(s->name, budget_split_name) == 0)
+		budget_split(frame_no);
 	/* states that wait for this one count their pc executions from here */
 	for (i = 0; i < n_states; i++)
 		if (states[i].after == me)
@@ -546,6 +550,7 @@ static void insn_hook(void)
 	insn_count++;
 	pc_count[pc]++;
 	survey_insn(pc, op);
+	budget_insn(pc, op);
 	for (i = 0; i < len; i++)
 		ALLEYCAT_exec_map[(UWORD) (pc + i)] = 1;
 	if (trace_pc) {
@@ -565,6 +570,7 @@ static void irq_hook(int kind, UWORD pc)
 	static const char *names[] = {"nmi", "irq", "brk"};
 	static const UWORD vectors[] = {0xfffa, 0xfffe, 0xfffe};
 	survey_irq(kind, pc);
+	budget_irq(kind, pc);
 	if (trace_irq)
 		fprintf(trace_irq, "%s instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X vector=$%04X nmist=$%02X irqst=$%02X\n",
 		        names[kind], insn_count, frame_no, ANTIC_ypos, machine_cycle(), pc,
@@ -580,6 +586,7 @@ static void io_line(char rw, UWORD addr, UBYTE value)
 static void hw_read_hook(UWORD addr, UBYTE value)
 {
 	survey_hw(0, addr, value);
+	budget_hw(0, addr, value);
 	if (trace_io)
 		io_line('r', addr, value);
 }
@@ -588,6 +595,7 @@ static void hw_write_hook(UWORD addr, UBYTE value)
 {
 	int i;
 	survey_hw(1, addr, value);
+	budget_hw(1, addr, value);
 	if (addr >= 0xd000 && addr < 0xd800) {
 		/* GTIA repeats every $20 bytes, POKEY and ANTIC every $10, PIA every 4 */
 		static const unsigned mask[8] = {0x1f, 0xff, 0x0f, 0x03, 0x0f, 0xff, 0xff, 0xff};
@@ -626,14 +634,15 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code] [--survey SPLIT] [--config FILE]\n");
+	        "              [--trace pc,irq,io,code] [--survey SPLIT] [--config FILE]\n"
+	        "              [--budget SPLIT --budget-table FILE]\n");
 	exit(EXIT_USAGE);
 }
 
 int main(int argc, char **argv)
 {
 	const char *atr = NULL, *states_path = NULL, *stop = NULL, *input_path = NULL;
-	const char *video = "ntsc", *trace = "", *config = NULL;
+	const char *video = "ntsc", *trace = "", *config = NULL, *budget_table = NULL;
 	unsigned long seed = 0, max_frames = 6000;
 	char *a8argv[16];
 	int a8argc = 0, i, next_event = 0, rc;
@@ -653,6 +662,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(o, "--trace")) trace = argv[++i];
 		else if (!strcmp(o, "--config")) config = argv[++i];
 		else if (!strcmp(o, "--survey")) survey_split_name = argv[++i];
+		else if (!strcmp(o, "--budget")) budget_split_name = argv[++i];
+		else if (!strcmp(o, "--budget-table")) budget_table = argv[++i];
 		else if (!strcmp(o, "--seed")) { if (!parse_num(argv[++i], &seed)) usage(); }
 		else if (!strcmp(o, "--max-frames")) { if (!parse_num(argv[++i], &max_frames)) usage(); }
 		else usage();
@@ -686,6 +697,10 @@ int main(int argc, char **argv)
 		usage();
 	if (survey_split_name && find_state(survey_split_name) < 0)
 		die(EXIT_USAGE, "unknown survey split state %s (not in %s)", survey_split_name, states_path);
+	if (budget_split_name && find_state(budget_split_name) < 0)
+		die(EXIT_USAGE, "unknown budget split state %s (not in %s)", budget_split_name, states_path);
+	if (!budget_split_name != !budget_table)
+		usage();
 	if (input_path)
 		load_input(input_path);
 
@@ -708,6 +723,10 @@ int main(int argc, char **argv)
 	if (survey_split_name) {
 		survey_open(survey_split_name);
 		ALLEYCAT_dl_hook = survey_dl;
+	}
+	if (budget_split_name) {
+		budget_open(budget_table, budget_split_name);
+		ALLEYCAT_cycles_hook = budget_cycles;
 	}
 
 	/* Atari 800, 48 KB, built-in AltirraOS, no SIO patch (the OS's own SIO code runs), no host
@@ -750,6 +769,7 @@ int main(int argc, char **argv)
 			        frame_no, libatari800_error_message(), CPU_regPC);
 		}
 		survey_frame(frame_no);
+		budget_frame(frame_no);
 		for (i = 0; i < n_states; i++)
 			if (states[i].frame_pending && --states[i].frame_pending == 0)
 				write_frame(&states[i]);
@@ -768,6 +788,11 @@ int main(int argc, char **argv)
 	if (survey_split_name) {
 		f = open_out(out_dir, "survey.txt", "w");
 		survey_close(f);
+		fclose(f);
+	}
+	if (budget_split_name) {
+		f = open_out(out_dir, "budget.txt", "w");
+		budget_close(f);
 		fclose(f);
 	}
 

@@ -15,13 +15,41 @@ the owner when the work reaches them; until then the stated default applies.
 | O8 | Release | As in the other ports: no original asset or byte-derived data ships. The executable loads the user's own ATR from disk, checks it by SHA-256 through AmigaDOS before taking over the machine (DOS error 20 otherwise), and builds the guest memory from it at run time. Only translated code ships, so the translator never copies the original's data (tables, graphics, text, sound data) into its output. WHDLoad installation copies the user's ATR | decided |
 | O9 | Atari OS character set | May ship in the executable, as in Rescue on Fractalus. It is the only exception to O8's audit. Any other Atari OS ROM data the game turns out to read is a new decision | decided |
 
-## Feasibility risk to measure first (INFERRED)
+## Feasibility
 
-A 1.79 MHz 6502 averages roughly 0.5–0.6 million instructions per second, less the cycles ANTIC
-steals. If each translated 6502 instruction costs about 40 68000 cycles, a 7.09 MHz 68000 runs
-about 0.18 million per second. So the port is fast enough only if the original leaves most of
-its frame idle. Before the translator backend exists, measure the original's busy share per
-frame under atari800 (open work).
+**The original's load** is MEASURED in the [source inventory](source-inventory.md) ("CPU
+budget", `make budget`).
+
+- **The game is paced by main-loop passes, not by frames.** Its routines count passes, and a
+  delay loop of `$9800` turns ends each pass. So its speed is whatever rate the CPU runs passes
+  at. A translated port runs at the speed of its translated code, unless the runtime paces the
+  passes (O6).
+- **Busy share** (the CPU's cycles outside idle code, over the cycles ANTIC DMA leaves): NTSC
+  alley 66.7% (p95 72.8%), rooms 73.9% (p95 78.7%). The title and attract mode are 100%: a
+  polling loop whose passes time the attract mode.
+- **Work instructions per frame** (game, VBI, DLI and OS code, idle code excluded): alley
+  3,163, rooms 3,674, title 5,492. The most in any frame is 8,853.
+- **Instruction mix:** 3.60 cycles per instruction; JSR and RTS are 13.3% of the instructions
+  and 22% of the cycles.
+
+**The estimate** (INFERRED from those figures). At the original's NTSC pass rate, the 68000
+must run this many guest instructions a second:
+
+| Screen | Guest instructions a second | 68000 cycles per guest instruction, if all 7.09 MHz goes to translated code |
+|---|---|---|
+| alley | 189,500 | 37 |
+| rooms | 220,000 | 32 |
+| title | 329,000 | 22 |
+
+- **Not yet counted:** the runtime (the presenter, sprites, collisions, audio, the OS
+  services) and the chip bus contention, both still unmeasured.
+- **At the 40 cycles per instruction assumed earlier**, the alley would run at most 94% of
+  NTSC speed, rooms 81% and the title 54%, before the runtime.
+- **On a PAL Atari**, the alley's passes run 21% faster than on NTSC on these tapes, because
+  the CPU gets more cycles a second.
+- **So the port is feasible only if** the lowering averages well under 30 68000 cycles per
+  guest instruction, or the owner accepts a slower speed (O6).
+- **Checkpoint:** item 13 replaces this estimate with the static cost of the actual lowering.
 
 Two consequences of the 68000 shape the memory contract: a word access at an odd address
 faults, so the x86 ports' byte-reversed guest RAM with native little-endian words cannot be

@@ -1,9 +1,9 @@
 # The external surface of the original (docs/external-surface.md): every chip register, OS ROM
-# entry, OS RAM variable, ROM data block and interrupt source the survey sees on the tapes,
-# with its runtime owner, a surface of docs/architecture.md, or "guest" (plain guest memory,
-# no runtime service), or "question" (raised to the owner, with a note). `make survey` checks
-# that every item seen has a row and every row is seen. Tab-separated: kind, address or
-# range, name, owner, note.
+# entry, OS RAM variable, game code run in OS RAM, ROM data block and interrupt source the
+# survey sees on the tapes, with its runtime owner, a surface of docs/architecture.md, or
+# "guest" (plain guest memory, no runtime service), or "question" (raised to the owner, with
+# a note). `make survey` checks that every item seen has a row and every row is seen.
+# Tab-separated: kind, address or range, name, owner, note.
 # kind	address	name	owner	note
 interrupt	$005F	VBI	Interrupt delivery	every frame at line 248; the OS dispatch, then the game's deferred VBI (VVBLKD)
 interrupt	$009F	DLI	Interrupt delivery	the game's DLIs through VDSLST, six handlers
@@ -60,6 +60,7 @@ os-ram	$0010	POKMSK	OS services	the game's IRQ mask shadow
 os-ram	$0012-$0014	RTCLOK	OS services	the OS VBI counts it; the game reads, saves and restores it
 os-ram	$004D	ATRACT	OS services	the game resets it; the pause sets $7C, so the OS attract colours run
 os-ram	$0054	ROWCRS	guest	the mover stores $60, the game reads it
+os-code	$0054	ROWCRS	guest	the game's JMP $0054 at $6B5F runs the mover's $60 there as an RTS
 os-ram	$0058-$0059	SAVMSC	ATR load and SIO	the boot loader marks the OS screen
 os-ram	$0200-$0201	VDSLST	Interrupt delivery	six DLI handlers
 os-ram	$0206	VBREAK	OS services	read as an OS-revision check: only three NOPs depend on it

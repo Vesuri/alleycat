@@ -9,7 +9,8 @@ enters and the OS RAM it touches, every chip register with its values, sites, co
 scanlines, the display lists ANTIC fetched, decimal mode, undocumented opcodes and writes to
 code. Phase 0 is the boot (before the game's entry at $932D), phase 1 the game.
 
---check FILE: every surface item seen (chip register, OS ROM entry, OS RAM variable) must have
+--check FILE: every surface item seen (chip register, OS ROM entry, OS RAM variable, game code
+run in OS RAM, ROM data block, interrupt source) must have
 a row in FILE whose owner is a runtime surface of docs/architecture.md, or the owner
 "question" with a note; and the survey's self-checks (operand decoding against the chip hooks
 and the RAM writer, interrupt-context matching) must be clean. Exit 1 otherwise.
@@ -612,6 +613,9 @@ def check(s, surface_path):
             seen.add(('rom-data', a & 0xFC00, 'ROM block'))
         elif k == 'xfer' and not x.startswith('int') and pc < 0xC000 <= a:
             seen.add(('os-entry', a, OS_VECTORS.get(a, '-')))
+    for (p, c, pc), n in s.exec.items():
+        if p == 1 and pc < 0x480:
+            seen.add(('os-code', pc, os_ram_name(pc)))
     for (p, c, line, st), n in s.entries.items():
         if c == 'irq':
             for bit in range(8):

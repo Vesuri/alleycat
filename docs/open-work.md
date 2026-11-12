@@ -10,16 +10,6 @@ plays from the title through its screens, with joystick and sound. All guest cod
 generated, the lockstep is clean at the reference milestones, and the speed is measured
 (item 24). Phases 7 and 8 follow it.
 
-## Phase 1: Atari reference loop
-
-6. **CPU budget.**
-   - The busy share per frame: cycles outside identified idle loops, over the cycles left
-     after ANTIC DMA, per tape, PAL and NTSC.
-   - The instruction mix and the instructions per frame.
-   - Accept: MEASURED in `docs/source-inventory.md`, the feasibility estimate in
-     [design](design.md) updated with them, and O5–O7 raised with the owner with these
-     figures.
-
 ## Phase 2: static and live map
 
 7. **Decoder, image and CFG.**
@@ -28,7 +18,8 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
      surface](external-surface.md)) and `cfg` (recursive
      descent from `annotations/entries.csv`).
    - Seeds: boot `$0706`, init `$0714`, `$0400`, `$932D`, the four deferred VBIs and six DLI
-     handlers the survey found, and the indirect and RTS-dispatch targets.
+     handlers the survey found, and the indirect and RTS-dispatch targets. `$0054`, the RTS
+     the mover leaves in ROWCRS, is code: `JMP $0054` at `$6B5F` runs it.
    - Two resident images: the boot loader, and the game after the move.
    - Accept:
      - `make map` writes the annotations.
@@ -72,6 +63,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - Predicted 68000 cycles per frame: the reference's instruction counts per tape times the
       static cost of their lowering, plus the runtime estimate. Compare with the 141,876-cycle
       PAL frame.
+    - The game is paced by main-loop passes ([source inventory](source-inventory.md), "CPU
+      budget"). So the figure that matters is the work per pass at the pass rate O6 sets,
+      not the work per frame.
     - Accept: the figures are recorded. If a tape is over budget, raise it with the owner
       before phase 5: translator optimisations, HLE rows, or O6.
 14. **Whole program on the host.**

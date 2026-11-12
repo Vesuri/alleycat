@@ -36,7 +36,10 @@ pixels per colour clock:
   bitplanes, through a 256-entry word table.
 - A normal-width player (8 colour clocks) becomes exactly one 16-pixel Amiga sprite.
 
-The original is NTSC (O6): at 50 Hz a VBI-paced game runs as on a PAL Atari.
+The original is NTSC (O6). It is paced by main-loop passes in CPU time, and only its sound,
+RTCLOK and one collision read follow the VBI ([source inventory](source-inventory.md), "CPU
+budget"). So at 50 Hz the VBI-paced part runs as on a PAL Atari, and the passes run as fast as
+the translated code, unless the runtime paces them.
 
 ## Runtime surfaces
 

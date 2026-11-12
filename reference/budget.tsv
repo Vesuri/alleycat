@@ -1,0 +1,18 @@
+# The game's idle code and main-loop heads, for refrun --budget (docs/source-inventory.md,
+# "CPU budget"). Ranges are inclusive 6502 addresses of whole instructions.
+#   wait   a loop that exits on outside state; a JSR from it makes its callee wait too
+#   delay  a loop that counts a register down
+#   pass   the head of a main loop: its executions per frame are the passes
+# The exit conditions are DERIVED from the code; that idle code stores nothing is MEASURED
+# (budget.txt has no idle-store record).
+# kind	range	name	exit
+wait	$55CF-$55D2	wait_rtclok_x	CPX RTCLOK+2 ($14): the OS VBI advances it
+wait	$733F-$7342	wait_rtclok	CMP RTCLOK+2 ($14): the OS VBI advances it
+wait	$72C2-$72C8	pause_wait	CH ($02FC) = $21: the keyboard IRQ writes it
+wait	$7491-$7497	console_release_wait	CONSOL (through $7486) = 7: no console key held
+delay	$1E41-$1E43	room_delay	DEX/BPL from 4 x $9800 less a per-room bias
+delay	$55FE-$5604	alley_delay	DEX/BNE from $9800, testing VCOUNT = $41 on each turn
+delay	$560C-$560E	alley_delay_count	DEX/BNE, the same loop's count
+pass	$55E3	alley_pass	-
+pass	$1E31	room_pass	-
+pass	$5726	title_pass	-

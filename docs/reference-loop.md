@@ -29,6 +29,8 @@ The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOK
 | RAM writer | the same inline function; `CPU_NMI` and `CPUCHECKIRQ` | every RAM store records the storing instruction's PC, or a marker for an interrupt entry push |
 | display list | `ANTIC_Frame`, after each display-list fetch | every instruction ANTIC fetches: its address, the instruction and its operand |
 | RANDOM seed | `POKEY_Initialise` | replaces the host-time seed |
+| cycles | `CPU_GO`, after each instruction | the cycles `CPU_GO` charged the instruction (`ANTIC_xpos` after minus before) |
+| CPU cycle counters | `CPU_GO` entry and return | `ALLEYCAT_go_cycles` sums every call's `ANTIC_xpos` advance, and `ALLEYCAT_wsync_cycles` the part that resumes a WSYNC halt |
 
 Rescue on Fractalus drove atari800 through its FIFO monitor and captured states by hand
 ([donors](donors.md)); refrun links the emulator as a library instead, so every stop is a
@@ -57,7 +59,7 @@ reaches guest state. `make test-ref` checks the result.
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N] [--trace pc,irq,io,code]
-       [--survey SPLIT]
+       [--survey SPLIT] [--budget SPLIT --budget-table FILE]
 ```
 
 `tools/atari800/ref_run.sh OUTDIR STOPS INPUT [refrun options]` adds the ATR check, the fresh
@@ -66,6 +68,13 @@ copy, the states file and the config (`-` for no input).
 `--survey SPLIT` (`tools/atari800/survey.c`) writes `OUTDIR/survey.txt`, the external-surface
 survey of the whole run. Records before the state SPLIT is reached are phase 0, the rest
 phase 1. [External surface](external-surface.md) describes it, and `tools/survey.py` reads it.
+
+`--budget SPLIT --budget-table FILE` (`tools/atari800/budget.c`) writes `OUTDIR/budget.txt`, the
+CPU budget of every frame. FILE gives the idle code and the main-loop heads
+(`reference/budget.tsv`); phases are as for `--survey`. The [source
+inventory](source-inventory.md) ("CPU budget") describes it, and `tools/budget.py` reads it.
+`make budget` (`tools/budget.sh`) runs every tape with it in NTSC and PAL, with its self-checks
+and controls.
 
 ### States (`reference/states.txt`)
 
@@ -129,6 +138,7 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST |
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
+| (`--budget`) | `budget.txt` | per frame: machine cycles, the CPU's cycles, the carry past the frame's end, NMIs, IRQs, DMACTL seen, cycles and instructions per class, main-loop passes; then the instruction mix per phase and class, and any self-check record |
 | (`--survey`) | `survey.txt` | one record per line: executed PCs per interrupt context, memory operands in OS RAM and ROM, chip accesses with their values and scanlines, OS transfers, decimal mode, code writes, the RAM read before it is written, and each distinct display list ANTIC fetched in a frame |
 
 The line is ANTIC's scanline; the machine cycle is the colour-clock cycle within it

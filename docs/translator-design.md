@@ -20,7 +20,7 @@ Until then an open section is a proposal, and its numbers are not measured.
 | T2 | Data: no guest data in the output | decided (O8, O9) | — |
 | T3 | Tooling and generated files | decided (G1, donor practice) | — |
 | T4 | Registers | open | item 11: register pressure in the lowering, the cycle table |
-| T5 | Memory and addressing | open | item 11: the addressing-mode mix (item 6), the cycle table |
+| T5 | Memory and addressing | open | item 11: the cycle table; the addressing-mode mix is MEASURED ([source inventory](source-inventory.md)) |
 | T6 | Flags | open | item 11: flag demand over the CFG (item 7) |
 | T7 | Decimal mode | open | item 11; the SED sites are MEASURED ([external surface](external-surface.md)) |
 | T8 | Chip registers and the OS | open | item 11; the registers, OS entries and pointer accesses are MEASURED ([external surface](external-surface.md)) |
@@ -98,6 +98,9 @@ Proposal:
 - The guest memory is a byte-exact little-endian 64 KB image in Fast or Chip RAM (O5),
   built at run time from the user's ATR by the translated boot (O8). Guest RAM diffs
   directly against atari800 captures.
+- The game's work instructions by addressing mode, MEASURED ([source inventory](source-inventory.md),
+  "CPU budget"): absolute 34.1%, relative 19.6%, implied 17.6%, immediate 15.0%, `abs,X`
+  6.1%, zero page 4.4%, `(zp),Y` 1.7%, `abs,Y` 1.2%, `(abs)` 0.4%, `zp,X` under 0.1%.
 - Zero page and absolute: `d16(a6)` with displacement `address − $8000`.
 - Indexed `abs,X` / `abs,Y`: the 68000 has only an 8-bit displacement with an index, so
   the address is formed. Proposal: `lea (abs−$8000,a6),a0` and `(0,a0,d1.w)` where
@@ -183,6 +186,8 @@ must compare whole frames, which RoF measured at several frames' time (lesson 52
 
 ### T10 Calls and returns (open)
 
+- JSR and RTS are 13.3% of the game's work instructions and 22% of its cycles (MEASURED,
+  [source inventory](source-inventory.md)), so their lowering weighs heavily on speed.
 - The guest stack stays byte-exact.
 - JSR pushes the guest return address − 1 (high byte first) and makes a native `jsr`.
 - RTS pulls the two bytes, adds 1 and compares the address with the return site's; on a

@@ -4,8 +4,8 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: phase 1
-(the reference loop runs the original to its first playable screen). Read
+product, and the original running under atari800 is the ground truth. Current scope: phase 2
+(the static and live map); phase 1, the reference loop, is done. Read
 `docs/open-work.md` first.
 
 ## Rules
@@ -120,5 +120,6 @@ run `make share`); this repository keeps what is specific to Alley Cat.
 its header, boot record and load stream. `make atari800` builds the patched reference,
 `make ref-boot` runs the boot tape, `make ref-tapes` every tape, and `make test-ref` checks the
 reference loop.
-`make test-image` proves the runtime image against the reference, and `make survey` surveys
-the external surface over every tape and checks its owners.
+`make test-image` proves the runtime image against the reference, `make survey` surveys the
+external surface over every tape and checks its owners, and `make budget` measures the CPU
+budget per frame over every tape in NTSC and PAL.

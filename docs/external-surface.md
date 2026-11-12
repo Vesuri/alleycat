@@ -49,7 +49,7 @@ The game uses very little of the OS, all of it while the game runs:
 | **Shadows written** | SDMCTL, SDLSTL/H, GPRIOR, CHBAS, PCOLR0–3, COLOR0–4 (also from the game's VBI), POKMSK, SRTIMR, ATRACT, RTCLOK and CH |
 | **Shadows read** | STICK0 and STRIG0 (never the chips' PORTA or TRIG0); CH; RTCLOK, also in the game's VBI |
 | **ATRACT** | the game clears ATRACT to keep the OS's attract colours off. The pause sets it to `$7C`, so 973 frames later the OS VBI starts the attract colour cycling, and the picture changes (keys tape, state `attract-colours`) |
-| **Plain RAM in OS space** | the game keeps variables in the screen editor's TABMAP (`$02A3–$02A8`: lives `$02A5`, room `$02A7`). `$0300–$037F` hold the mover's `$80` fill and `$0400–$0449` the mover itself. ROWCRS (`$54`) keeps the mover's `$60`, which the game copies into its code at `$3B72` as an RTS opcode |
+| **Plain RAM in OS space** | the game keeps variables in the screen editor's TABMAP (`$02A3–$02A8`: lives `$02A5`, room `$02A7`). `$0300–$037F` hold the mover's `$80` fill and `$0400–$0449` the mover itself. ROWCRS (`$54`) keeps the mover's `$60`. The game copies it into its code at `$3B72` as an RTS opcode, and runs it in place: `JMP $0054` at `$6B5F` returns through it (the only game code outside its image) |
 
 **OS RAM the game reads before writing.** These come from the OS cold start, so the runtime
 has to provide them. They are listed by who last wrote them before `$932D`:
@@ -188,28 +188,33 @@ They run a few times per run.
   - in the VBI;
   - in main code on lines 0–3, 149 and 257–265;
   - by SETVBV (a read).
-- **VCOUNT:** read by main code at `$55FE` (a wait) and `$38CB` (the Oops! colours), with
-  values `$00–$9B` (lines 0–311 over NTSC and PAL).
-- **The PAL register** (`$D014`) is never read by the game or the OS. So the game cannot tell
-  PAL from NTSC: on a PAL machine it runs its 60 Hz logic at 50 Hz (O6). The same chip-read
-  hook sees TRIG0–3, CONSOL and the collision registers.
+- **VCOUNT:** read by main code at `$55FE` (the alley's delay loop, which acts at VCOUNT
+  `$41`) and `$38CB` (the Oops! colours), with values `$00–$9B` (lines 0–311 over NTSC and
+  PAL).
+- **The PAL register** (`$D014`) is never read by the game or the OS, so the game cannot tell
+  PAL from NTSC. The same chip-read hook sees TRIG0–3, CONSOL and the collision registers.
+- **Pacing:** the game is paced by main-loop passes in CPU time, with a delay loop of `$9800`
+  turns. Only the sound, RTCLOK and the collision read follow the VBI. So on a PAL Atari its
+  logic runs at the rate of the CPU's free cycles, faster than on NTSC on the tapes, and its
+  sound at 50 Hz ([source inventory](source-inventory.md), "CPU budget").
 
 ## Access volume
 
 Over the 23,789 game frames of all runs, there are 11.3 million chip accesses, 475 a frame on
-average. The waits dominate them:
+average. The polling and delay loops dominate them:
 
 | Register | Accesses | Per frame | Most in a frame | Where |
 |---|---|---|---|---|
-| VCOUNT read | 4,266,459 | 179 | — | the busy wait at `$55FE`, and the Oops! colour loop |
+| VCOUNT read | 4,266,459 | 179 | — | the alley's delay loop at `$55FE`, and the Oops! colour loop |
 | CONSOL write and read | 1,830,403 and 1,806,614 | 77 and 76 | 819 (writes) | the title's START poll at `$7488–$748B` |
 | COLPF2 write | 511,244 | 22 | 1,110 | the Oops! loops; the DLIs |
 | NMIST read | 387,696 | 16 | — | the OS NMI dispatch |
 | COLPM2, WSYNC, COLPF3, HPOSP2 write | 178,000–202,000 each | 8 | 23–24 | the DLIs |
 | RANDOM read | 136,577 | 6 | — | 91 sites |
 
-Every other register takes fewer than 7 accesses a frame on average. Item 6 separates the
-waits from the busy share.
+Every other register takes fewer than 7 accesses a frame on average. The VCOUNT reads are the
+alley's delay loop; the CONSOL accesses are the title's polling loop ([source
+inventory](source-inventory.md), "CPU budget").
 
 ## CPU
 
@@ -266,4 +271,4 @@ architecture's runtime surfaces follow it. Lines are Atari scanlines.
 | RANDOM, read anywhere | the 17-bit polynomial stepped by elapsed time. Replay builds replay the reference values | `rof_pokey_random`, a 17-bit LFSR |
 | WSYNC and VCOUNT | WSYNC: a wait for the next line (VHPOSR), or nothing where the write after it becomes a copper MOVE. VCOUNT: VPOSR mapped to the Atari line, halved | WSYNC dropped; VCOUNT = beam line / 2 |
 | Joystick, trigger, CONSOL through the OS VBI | the OS VBI service fills STICK0 and STRIG0 from JOY1DAT and CIA-A PRA, and F1–F3 give CONSOL | `pollJoystick`, CONSOL on F1–F3; the shadows never filled |
-| The 60 Hz VBI pacing; the PAL register unread | the VBI at 50 Hz runs the game at 5/6 of its NTSC speed, as on a PAL Atari (O6, item 6) | PAL only |
+| Pacing by main-loop passes in CPU time (a delay loop per pass), the sound by the VBI; the PAL register unread | the VBI at 50 Hz paces the sound as on a PAL Atari. The passes run at the speed of the translated code unless the runtime paces them by guest cycles at the delay loops (O6) | PAL only |
