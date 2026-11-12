@@ -48,7 +48,49 @@ def main(argv):
     flags, boot_sectors, load, init = struct.unpack_from('<BBHH', body, 0)
     print(f'boot record flags ${flags:02X}, {boot_sectors} sectors loaded at ${load:04X}, '
           f'init ${init:04X}, run at ${load + 6:04X}')
+    binary_load_stream(body[boot_sectors * 128:], boot_sectors + 1)
     return 0
+
+
+def binary_load_stream(stream, first_sector):
+    """Print the Atari DOS binary-load segments read from the sectors after the boot record.
+
+    A parse of the file, not of what the loader does: the segment that runs past the end of
+    the disk is reported, and which segments the boot loader really applies is for the
+    reference to prove (docs/source-inventory.md).
+    """
+    if stream[:2] != b'\xff\xff':
+        print(f'sector {first_sector}  no $FFFF binary-load header')
+        return
+    pos, segments, overrun = 0, [], None
+    while pos + 4 <= len(stream):
+        start = stream[pos] | stream[pos + 1] << 8
+        if start == 0xFFFF:
+            pos += 2
+            continue
+        end = stream[pos + 2] | stream[pos + 3] << 8
+        if end < start or pos + 4 + end - start + 1 > len(stream):
+            overrun = (pos, start, end)
+            break
+        segments.append((start, end, stream[pos + 4:pos + 5 + end - start]))
+        pos += 5 + end - start
+    print(f'sector {first_sector}  binary-load stream: {len(segments)} segments within the disk, '
+          f'{sum(e - s + 1 for s, e, _ in segments)} bytes, ending at stream byte {pos} of {len(stream)}')
+    for name, vector in (('RUNAD', 0x02E0), ('INITAD', 0x02E2)):
+        for start, end, data in segments:
+            if start <= vector and vector + 1 <= end:
+                value = data[vector - start] | data[vector + 1 - start] << 8
+                print(f'            {name} ${value:04X} (segment ${start:04X}-${end:04X})')
+    for start, end, _ in segments:
+        if start < 0x1000:
+            print(f'            low-memory segment ${start:04X}-${end:04X}')
+    high = [(s, e) for s, e, _ in segments if s >= 0x1000]
+    if high:
+        print(f'            other segments span ${min(s for s, _ in high):04X}-'
+              f'${max(e for _, e in high):04X}')
+    if overrun:
+        at, start, end = overrun
+        print(f'            header at stream byte {at} (${start:04X}-${end:04X}) runs past the disk')
 
 
 if __name__ == '__main__':

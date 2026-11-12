@@ -15,13 +15,26 @@ MEASURED (`make inspect`):
   66,048 bytes, twice the body; readers must use the body length.
 - Boot record: flags `$00`, 3 boot sectors loaded at `$0700`, init `$0714`, boot code run at
   `$0706`.
-- Sector 4 begins with `$FF $FF` followed by segment headers (`$02C4–$02C8`, `$BE54–$BF18`, …):
-  an Atari DOS binary-load stream.
+- Sectors 4–258 (32,640 bytes) hold an Atari DOS binary-load stream: 155 segments (31,970
+  bytes) lie within the disk and end at stream byte 32,594. The 46 bytes after them parse as
+  a header for `$A5D2–$DD01`, which runs past the end of the disk. There is no INITAD; RUNAD is
+  `$0400`. Low-memory segments: `$02C4–$02C8` (twice), `$0230–$0231`, `$0400–$0449`,
+  `$02E0–$02E1`. The rest span `$1F00–$BFFF`.
 
-DERIVED, to be proved by the reference (open work): the three boot sectors are a k-file loader
-that reads that binary-load stream from sector 4 onwards, applying INITAD/RUNAD as DOS would.
-The program that executes is the loaded image, not the file: disassemble the RAM captured at
-the game's entry, not a parse of the stream alone.
+DERIVED from the stream bytes, to be proved by the reference (open work):
+
+- The three boot sectors are a k-file loader. It reads the stream from sector 4 onwards and
+  applies RUNAD as DOS would. How it ends the stream (a sector count, or the 46 trailing
+  bytes) is unknown.
+- A loading screen comes first. COLOR0–4 are cleared, a display list at `$BE54` (blank
+  lines, ANTIC mode 8 with LMS `$BECB`, then mode 2 and mode 7 lines, JVB) is installed
+  through SDLSTL `$0230`, and the colours are set again.
+- RUNAD `$0400` copies pages `$1F–$A3` down to `$1B–$9F`. It then sets PMBASE `$A0`, GRACTL
+  `$03` and SDMCTL `$3E` (players and missiles, single-line resolution) and SKCTL `$03`,
+  and jumps to `$932D`.
+- So the program that executes is the relocated image, not the file. Disassemble the RAM
+  captured at the game's entry, not a parse of the stream alone. Two resident images run:
+  the boot loader (with the `$0400` mover) and the game after the move.
 
 ## Machine and services
 
