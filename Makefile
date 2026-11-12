@@ -7,7 +7,7 @@ REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
-        static-map-check oracle test-oracle
+        static-map-check oracle test-oracle test-6502
 
 all: inspect
 
@@ -75,3 +75,9 @@ $(ORACLE): $(REFRUN) tools/oracle/build.sh $(wildcard tools/oracle/*.c tools/ora
 
 test-oracle: $(ORACLE)
 	bash tools/oracle/check.sh
+
+# The 6502 semantics differential: translator/ir.py, sem.py and interp.py against the host 6502
+# core, instruction by instruction and on short blocks of the images, with sabotage plants
+# (docs/cpu-oracle.md); reports in tmp/6502/.
+test-6502: $(ORACLE) $(ATR)
+	bash tools/test_6502.sh

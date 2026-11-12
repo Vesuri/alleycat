@@ -10,17 +10,6 @@ plays from the title through its screens, with joystick and sound. All guest cod
 generated, the lockstep is clean at the reference milestones, and the speed is measured
 (item 24). Phases 7 and 8 follow it.
 
-## Phase 3: 6502 semantics
-
-9. **IR, semantics and interpreter.**
-   - `ir`, `sem` and `interp` for every opcode the game executes.
-   - `make test-6502` runs randomized and boundary cases against the oracle (`make oracle`,
-     [6502 oracle](cpu-oracle.md)): page wraps, `JMP ($xxFF)`, zero-page wrap, BCD with valid
-     and invalid digits, BRK. A pointer at `$00FF` is compared under the oracle's modelled
-     zp-pointer-wrap deviation.
-   - Accept: the instruction and short-block differentials are clean, and every sabotage
-     plant is caught.
-
 ## Phase 4: 68000 backend
 
 10. **Prove the host 68000 core.**

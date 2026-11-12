@@ -3,7 +3,7 @@
 The host 6502 core that every semantics test runs against: atari800's own `cpu.c`, the code
 the reference runs, built as a host library. `make oracle` builds it, and `make test-oracle`
 runs its one-time cross-check against perfect6502 and Klaus Dormann's tests as a gate, with
-controls.
+controls. `make test-6502` checks the translator's IR semantics against it.
 
 ## The core
 
@@ -17,7 +17,7 @@ configure run. The flags are the reference's, so the oracle runs the same code a
   reaches.
 
 The products, in `build/oracle/`:
-- `liba8cpu.a` and `liba8cpu.dylib`, the latter for ctypes (item 9);
+- `liba8cpu.a` and `liba8cpu.dylib`, the latter for ctypes (the semantics differential);
 - `cross`, the differential;
 - `klaus`, the test runner.
 
@@ -119,7 +119,7 @@ and no traced opcode write makes an indirect instruction. The control `zp-wrap` 
 `(zp),Y` as a pointer at `$00FF`, and the check must then fail on all 101 of them.
 
 So the translator follows the 6502 (T5), and the reference never shows the difference.
-The semantics differential (item 9) applies the same model to its `(zp,X)` and `(zp),Y` cases
+The semantics differential below applies the same model to its `(zp,X)` and `(zp),Y` cases
 at `$00FF`.
 
 ## Results
@@ -140,3 +140,62 @@ come from the oracle.
 |---|---|---|---|
 | `cmp-c` | CMP #imm with A equal to the operand clears C | fails | the functional test fails |
 | `bcd-v` | decimal ADC inverts V | fails | the decimal test fails |
+
+## The semantics differential
+
+`make test-6502` (`tools/test_6502.sh`, reports in `tmp/6502/`) checks the translator's
+semantics, `translator/sem.py` lifted to the IR of `translator/ir.py` and run by
+`translator/interp.py`, against the core ([translator design](translator-design.md), "IR and
+semantics"). `tests/m6502_diff.py` runs each case from the same state on both sides: random
+A, X, Y, S and P, a random 64 KB, the code at a random address in `$0200–$EFFF`.
+
+| Corpus | Cases |
+|---|---|
+| `forms` | 200 random cases for each of the decoder's 153 opcodes |
+| `boundary` | 40 cases for each opcode under each boundary variant of its mode (lesson 40): the `page`, `nopage`, `zpwrap`, `ptrwrap`, `indwrap`, `stackwrap`, `bcd`, `taken` and `equal` variants of the cross-check, plus `wrap16` (`abs,X`, `abs,Y` and `(zp),Y` past `$FFFF`), `izxwrap` (the `(zp,X)` sum past `$FF`), `back` and `nottaken` (branches); `bcd` and `equal` set memory operands too |
+| `bcd` | ADC #imm and SBC #imm in decimal mode over all 256 × 256 operands and both carries |
+| `blocks` | every run of 2–8 static instructions of the boot and game images, from each instruction start to the first transfer (a branch, JMP, JSR, RTS, RTI or BRK), from a random state with the run's bytes from the image |
+
+The comparison:
+- A, X, Y, S, the PC and P's N, V, D, I, Z and C;
+- all 64 KB of memory;
+- **the accesses**, through the core's hardware stop (`a8_hardware`). In every instruction
+  case, one address the interpreter did not touch is marked, and the core must not stop.
+  Where the interpreter made a data access at `$0200` or above, one of them is marked in a
+  second run, and the core must stop there with the same read or written value. The core
+  checks every access of an absolute, indexed or indirect operand there; its zero-page, stack,
+  `JMP (abs)` and vector reads bypass the check, so those are left out.
+
+The zp-pointer-wrap deviation is modelled as in the cross-check: a mismatch counts as the
+deviation only if the interpreter, rerun with `$0000` holding `$0100`'s byte, then agrees
+everywhere except `$0000`, and every one of the 16 indirect opcodes must reproduce it. A block
+that met it would fail, and none does: the game's `(zp),Y` operands are never `$FF`.
+
+**Not tested:** an instruction across `$FFFF`. The core reads such an operand past the end of
+its memory; guest code runs below `$C000`.
+
+MEASURED (`make test-6502`):
+
+| Corpus | Result |
+|---|---|
+| `forms` | 30,600 cases, 12,471 access probes, no mismatch; 11 zp-pointer-wrap |
+| `boundary` | 8,480 cases, 3,604 access probes, no mismatch; 600 zp-pointer-wrap, reproduced on 16 of 16 indirect opcodes |
+| `bcd` | 262,144 cases, no mismatch |
+| `blocks` | 7,454 runs, 35,327 instructions, no mismatch |
+
+**Plants** (`tests/m6502_sabotage.py`): each puts one fault into the semantics, the
+interpreter or the decoder, and must fail the corpus named with it on a small run (20
+`forms` cases per opcode, 10 `boundary` cases per variant, every fifth `bcd` operand, 1,500
+blocks). The unplanted small runs must be clean first. All 22 are caught:
+
+| Plant | Corpus |
+|---|---|
+| ADC ignores the carry in | `forms`, and again `blocks` |
+| SBC sets V from C; BIT takes V from bit 5 | `forms` |
+| CMP of equal values clears C | `boundary` |
+| decimal ADC without the low-digit adjustment; decimal SBC without the high-digit adjustment; decimal ADC takes N and V from the adjusted sum | `bcd` |
+| `JMP ($xxFF)` carries into the high byte; `zp,X` and `zp,Y` wrap at 16 bits; a pull at S = `$FF` reads `$0200` | `boundary` |
+| `abs,X` and `abs,Y` wrap within the page | `forms`, and again `blocks` |
+| every indexed access makes a dummy read of the uncorrected address (seen only by the access probes) | `boundary` |
+| the `(zp)` pointer follows the core's deviation (caught by the reproduction check: 0 of 16) | `boundary` |
+| BRK pushes the address + 1; RTS does not add 1; ROR ignores the carry; LAX leaves X; PHP pushes B clear; TXS sets N and Z; branch offsets are unsigned (the decoder) | `forms` |

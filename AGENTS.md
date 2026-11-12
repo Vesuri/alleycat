@@ -4,9 +4,9 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: phase 3
-(6502 semantics); phases 1 and 2, the reference loop and the static and live map, are done. Read
-`docs/open-work.md` first.
+product, and the original running under atari800 is the ground truth. Current scope: phase 4
+(68000 backend); phases 1–3, the reference loop, the static and live map and the 6502
+semantics, are done. Read `docs/open-work.md` first.
 
 ## Rules
 
@@ -104,7 +104,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/external-surface.md` | what the original uses of the OS, the chips and the CPU, each item's runtime owner, and the Amiga mapping |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 | `docs/static-map.md` | the static and live map: the images, the descent, the annotations, indirect transfers and code writes |
-| `docs/cpu-oracle.md` | the host 6502 oracle: atari800's core as a library, its cross-check and its one deviation |
+| `docs/cpu-oracle.md` | the host 6502 oracle: atari800's core as a library, its cross-check, its one deviation, and the semantics differential against it |
 
 ## Shared environment and knowledge
 
@@ -128,3 +128,5 @@ budget per frame over every tape in NTSC and PAL. `make map` writes the static m
 generated annotations and rough names, and `make static-map-check` checks the map against
 the traces of every tape. `make oracle` builds the host 6502 oracle (atari800's core), and
 `make test-oracle` cross-checks it against perfect6502 and Klaus Dormann's tests.
+`make test-6502` checks the IR semantics (`translator/ir.py`, `sem.py`, `interp.py`) against
+the oracle, with its sabotage plants.

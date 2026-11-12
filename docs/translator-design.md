@@ -1,16 +1,16 @@
 # Translator design
 
 The translator, runtime and test contract. The decoder, the images and the CFG are built
-([static map](static-map.md)), and so is the host 6502 oracle ([6502 oracle](cpu-oracle.md));
-the rest is not. The structure follows
+([static map](static-map.md)), and so are the host 6502 oracle and the IR semantics checked
+against it ([6502 oracle](cpu-oracle.md)); the rest is not. The structure follows
 Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
 `manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
 written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
 and the numbered lessons are in [translation lessons](translation-lessons.md); the running
 port and the runtime surfaces in [architecture](architecture.md).
 
-A contract is **decided** when an owner decision ([design](design.md)) or the target forces
-it, and **open** otherwise. Open item 11 settles every open contract before mass generation
+A contract is **decided** when an owner decision ([design](design.md)), the target or the
+measurement its row names settles it, and **open** otherwise. Open item 11 settles every open contract before mass generation
 (lesson 50), each with the measurement or proof behind it, and rewrites its section here.
 Until then an open section is a proposal, and its numbers are not measured.
 
@@ -31,7 +31,7 @@ Until then an open section is a proposal, and its numbers are not measured.
 | T11 | Indirect transfers | open | item 11; the indirect sites and targets are MEASURED ([static map](static-map.md)) |
 | T12 | Self-modifying code | open | item 11; the code writes are MEASURED and classified ([static map](static-map.md)) |
 | T13 | Interrupts | open | item 11: what the handlers touch; the handlers are MEASURED ([external surface](external-surface.md), [static map](static-map.md)) |
-| T14 | Undocumented opcodes and BRK | open | item 9: LAX semantics against the oracle; the opcodes are MEASURED ([external surface](external-surface.md)) |
+| T14 | Undocumented opcodes and BRK | decided (MEASURED: LAX against the oracle, `make test-6502`) | — |
 | T15 | HLE | decided (G3) | — |
 
 Secret Weapons of the Luftwaffe's decisions, and where each went:
@@ -267,13 +267,15 @@ MEASURED and classified by the map ([static map](static-map.md),
 - Open: the recorded point. atari800 delivers an NMI between two instructions; the
   harness needs the PC and its visit count, not a per-instruction hook (lesson 56).
 
-### T14 Undocumented opcodes and BRK (open)
+### T14 Undocumented opcodes and BRK (decided)
 
 The decoder covers the 151 documented opcodes, plus the two undocumented ones the survey
-found in executed code: LAX abs (`$AF`, 26 sites) and LAX abs,Y (`$BF`, 7 sites). Their
-semantics come from the oracle. Any other undocumented opcode in executed code fails
-generation. BRK pushes the address + 2 and P with B set and goes through the IRQ vector;
-no BRK runs, so BRK is a loud stop.
+found in executed code: LAX abs (`$AF`, 26 sites) and LAX abs,Y (`$BF`, 7 sites). LAX loads
+the operand into A and X and sets N and Z from it, like LDA and LDX at once; MEASURED equal to
+the oracle over every case of `make test-6502` ([6502 oracle](cpu-oracle.md)). Any other
+undocumented opcode in executed code fails generation. BRK pushes the address + 2 and P with B
+set, sets I and goes through the IRQ vector; the IR and the interpreter model it, and the
+differential checks it. No BRK runs, so the lowering makes BRK a loud stop.
 
 ### T15 HLE (decided)
 
@@ -282,10 +284,29 @@ row authorized by the owner. At the range's first instruction `jsr rt_hle_<servi
 callers stay generated. The first rows O6 calls for are the pass pacing at the delay loops
 (open work, item 16); each still needs its own authorization.
 
+## IR and semantics
+
+`translator/sem.py` lifts each decoded instruction to a list of IR ops (`translator/ir.py`),
+the donor's IR shape with 6502 contents:
+- temporaries of 1, 8 or 16 bits; the guest registers A, X, Y and S; the flags N, V, D, I, Z
+  and C (B and bit 5 exist only in a pushed P);
+- value ops (`load`, the arithmetic, `zext`/`trunc`, compares, `select`) and the NMOS decimal
+  results `dadd` and `dsub`;
+- effects (`put`, `setflag`, `store`) and `flags kind`: the flags each kind writes are a
+  table (`FLAG_KINDS`), for the flag demand of the lowering (T6);
+- local control (`label`, `goto`, `br`) and the exits `jump`, `call`, `ret`, `rti` and `brk`;
+  the stack traffic of calls, returns and BRK is explicit ops.
+
+ADC and SBC branch on D at run time; the lowering fixes D statically (T6, T7). The NMOS 6502
+defines every flag it writes, decimal mode included, so no flag is undefined and none is
+masked (lesson 38). `translator/interp.py` runs the IR on a flat 64 KB and records every
+access. `make test-6502` checks it against the host 6502 core ([6502
+oracle](cpu-oracle.md)).
+
 ## Components
 
-Built: `image`, `decode`, `cfg`, the map (`map`, `names`) and the host 6502 oracle. The rest
-is to be built in phases 3–4 ([open work](open-work.md) items 9–14). Copied where
+Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`
+and `interp`. The rest is to be built in phase 4 ([open work](open-work.md) items 10–14). Copied where
 [donors](donors.md) says the donor module is neutral; the rest is new.
 
 | Module | Role | Source |
@@ -295,8 +316,8 @@ is to be built in phases 3–4 ([open work](open-work.md) items 9–14). Copied 
 | `tools/oracle/` | built: the host 6502 oracle, atari800's `cpu.c` as `liba8cpu` ([6502 oracle](cpu-oracle.md)) | atari800; the perfect6502 driver from perfect6502 |
 | `translator/cfg.py` | built: recursive descent from `annotations/` seeds, per resident image | donor framework, new 6502 edges |
 | `translator/map.py`, `names.py` | built: `make map` and `make static-map-check` ([static map](static-map.md)), rough names | the donor's `tools/sweep.py` and `tools/code_writes.py` roles, new code |
-| `translator/ir.py`, `sem.py` | IR ops; lifting of every decoded instruction | `ir` from the donor; `sem` new |
-| `translator/interp.py` | host IR interpreter (the semantics under test) | donor structure, new 6502 state |
+| `translator/ir.py`, `sem.py` | built: IR ops; lifting of every decoded instruction | `ir` from the donor, 6502 contents; `sem` new on the donor's builder |
+| `translator/interp.py` | built: host IR interpreter (the semantics under test) | donor structure, new 6502 state |
 | `translator/flags.py` | flag demand and CCR reuse, carry polarity (T6) | donor framework |
 | `translator/lower.py` | one instruction → 68000 text under T4–T9 | new |
 | `translator/emit.py` | program mode: leaders, labels, transfers, calls (T10), dispatch (T11), `program.s` | donor framework |
@@ -326,7 +347,7 @@ settled.
 | Target | What | Oracle |
 |---|---|---|
 | `make test-oracle` | the host 6502 core against perfect6502 over the decoder's opcodes, and Klaus Dormann's functional and decimal tests on it, with controls ([6502 oracle](cpu-oracle.md)) | perfect6502, Klaus Dormann's tests |
-| `make test-6502` | the IR interpreter, instruction by instruction and on short blocks: random and boundary states (lesson 40) | the host 6502 core (`make oracle`) |
+| `make test-6502` | the IR interpreter, instruction by instruction (random, boundary and every decimal ADC/SBC immediate) and on the images' short blocks, with access probes and its sabotage plants ([6502 oracle](cpu-oracle.md)) | the host 6502 core (`make oracle`) |
 | `make test-m68k` | each lowered instruction and short block in test mode (every exit through a stub, all flags live) | the host 6502 core, against the host 68000 core with the odd-address check (item 10) |
 | `make test-blocks` | the generated program as emitted, from executed leaders to the first transfer, random states; the call and return protocol | the same |
 | `make test-sabotage` | plants in every oracle above, each must fail (lesson 41) | — |
