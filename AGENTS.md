@@ -56,6 +56,7 @@ only (the original pinned and inspected, plan written). Read `docs/open-work.md`
 |---|---|
 | `docs/open-work.md` | always first: the work queue |
 | `docs/design.md` | owner decisions, the target, the feasibility risk |
+| `docs/architecture.md` | the target shape: runtime surfaces and their donors, contract proposals, validation layers |
 | `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe; the 6502-specific contract questions |
 | `docs/phases.md` | before committing work of a new phase |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
