@@ -98,20 +98,5 @@ Revs, another AmigaXDev port, carries perfect6502 and the 6502 test suites under
 `tools/b2/submodules/`. Pin it by commit in `manifest/` when the oracle cross-check copies
 from it.
 
-What changes for the 6502 (to settle in Alley Cat's translator design before generation):
-
-- **Decoder and semantics** are new: 151 documented 6502 opcodes (and any undocumented ones the
-  game executes, found by trace), the decimal flag (SED/CLD and BCD `ADC`/`SBC`), `BRK`, and
-  the page-wrap of `JMP ($xxFF)` and zero-page indexing.
-- **Oracle**: Unicorn has no 6502. The instruction and block differentials need an independent
-  6502 core on the host (for example atari800's CPU core built as a library); choose and pin
-  it.
-- **Register contract**: A, X, Y and S fit in 68000 data registers; NZ from the last result,
-  C in the X flag or a register, V and D materialised only where read.
-- **Memory contract**: a 64 KB guest image, with `$D000–$D7FF` and the OS ROM as runtime
-  surfaces. The 68000 faults on odd-address word access, so `(zp),Y` and `JMP (abs)` read
-  their little-endian pointers as two bytes unless a proof shows alignment.
-- **Interrupts**: VBI and DLI are the original's asynchronous state; deliver them as the x86
-  ports deliver their timer interrupt (`docs/irq-plan.md` there).
-- **Backend**: 68000, not 68020: no `.l` multiply/divide, no scaled index, no bitfields,
-  no 32-bit branch displacements.
+What changes for the 6502 and the 68000 is in [translator design](translator-design.md)
+(T1–T15, with SWOTL's decisions mapped onto them) and [donor changes](donor-changes.md).

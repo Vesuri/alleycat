@@ -1,0 +1,269 @@
+# Translator design
+
+The translator, runtime and test contract. Nothing is built yet. The structure follows
+Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
+`manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
+written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
+and the numbered lessons are in [translation lessons](translation-lessons.md); the running
+port and the runtime surfaces in [architecture](architecture.md).
+
+A contract is **decided** when an owner decision ([design](design.md)) or the target forces
+it, and **open** otherwise. Open item 11 settles every open contract before mass generation
+(lesson 50), each with the measurement or proof behind it, and rewrites its section here.
+Until then an open section is a proposal, and its numbers are not measured.
+
+## Contracts
+
+| # | Contract | Status | Settled by |
+|---|---|---|---|
+| T1 | Target: plain 68000 | decided (O2) | — |
+| T2 | Data: no guest data in the output | decided (O8, O9) | — |
+| T3 | Tooling and generated files | decided (G1, donor practice) | — |
+| T4 | Registers | open | item 11: register pressure in the lowering, the cycle table |
+| T5 | Memory and addressing | open | item 11: the addressing-mode mix (item 6), the cycle table |
+| T6 | Flags | open | item 11: flag demand over the CFG (item 7) |
+| T7 | Decimal mode | open | survey item 5: whether and where the game runs SED |
+| T8 | Chip registers and the OS | open | survey item 5 |
+| T9 | Display stores | open | survey item 5: display, character-set and PM ranges |
+| T10 | Calls and returns | open | the map (item 7): stack idioms in the game |
+| T11 | Indirect transfers | open | the map (item 7) |
+| T12 | Self-modifying code | open | the map (item 7): the code-write classes |
+| T13 | Interrupts | open | the map (item 7) and the survey: the handlers and what they touch |
+| T14 | Undocumented opcodes and BRK | open | survey item 5 |
+| T15 | HLE | decided (G3) | — |
+
+Secret Weapons of the Luftwaffe's decisions, and where each went:
+
+| SWOTL | Alley Cat |
+|---|---|
+| D1 memory and calls | T5, T10 |
+| D2 overlays | no overlays: two resident images, boot and game (lesson 17), both translated |
+| D4 registers | T4 |
+| D6 flags | T6 |
+| D7 indirect transfers | T11 |
+| D8 interrupts | T13 |
+| D9 display | T9 and the presenter ([architecture](architecture.md)) |
+| D10 sound | the POKEY runtime surface; no guest sound driver to translate separately |
+| D11 strings | none: the 6502 has no string instructions |
+| D15 memory | O5 |
+| D16 self-modified code | T12 |
+
+### T1 Target (decided)
+
+Plain 68000 (O2). vasm assembles generated code with `-m68000`, so a 68020 form (`bfins`,
+scaled index, `.l` branches, 32-bit multiply and divide, `extb`) fails the build. A word
+or long access at an odd address faults on the A500; the host 68000 core faults on it too
+(item 10).
+
+### T2 Data (decided)
+
+The translator never copies the original's bytes into its output (O8): no table, graphic,
+text or sound data is folded into 68000 code or data. Immediates and absolute addresses
+of the guest instructions are part of the translation. Read-only guest tables are read
+from guest memory at run time. The Atari OS character set may ship (O9). The release
+audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
+
+### T3 Tooling and generated files (decided)
+
+- Translator in Python 3.11, as the donors. Offline, so its speed is irrelevant.
+- Generated files: `build/gen/<image>.s`, `support.s`, `program.s` (equates, runtime
+  references, the dispatch table). Header: the SHA-256 of the translator sources, the
+  annotations and the input image (G1, `make gen-check`).
+- One assembly unit: `vasm -Felf` for the host core, `-Fhunk` for the Amiga.
+- `make gen` prints the coverage (G6), the HLE table (G3) and the audits (spills,
+  full-flag materialisations, dispatcher exits, loud-stop sites) against
+  `tests/audit.csv`.
+
+### T4 Registers (open)
+
+Proposal:
+
+| 68000 | Guest | Rule |
+|---|---|---|
+| d0 | A | low byte; upper bytes undefined |
+| d1, d2 | X, Y | zero-extended words, so they index as `.w` directly |
+| a4 | S | `base + $0101 + S`: push is `move.b dn,-(a4)`, pull `move.b (a4)+,dn` |
+| a6 | guest memory | `base + $8000`: every zero-page and absolute operand is a `d16(a6)` |
+| d6, d7, a0, a1 | scratch | computed addresses, pointer assembly, flag work |
+| a7 | native stack | `jsr`/`rts` only |
+| d3–d5, a2, a3, a5 | free | for the flag carrier, T6, and run-local reuse |
+
+- A stack wrap out of page 1 (a push at S = `$00`, a pull at `$FF`) leaves `a4` outside
+  the page. Proposal: the lowering checks nothing inline; a host monitor and a sync-build
+  check catch it as a loud stop. Open: whether the game wraps S (the map).
+- TSX/TXS convert between `a4` and X with one subtraction or `lea`.
+
+### T5 Memory and addressing (open)
+
+- The guest memory is a byte-exact little-endian 64 KB image in Fast or Chip RAM (O5),
+  built at run time from the user's ATR by the translated boot (O8). Guest RAM diffs
+  directly against atari800 captures.
+- Zero page and absolute: `d16(a6)` with displacement `address − $8000`.
+- Indexed `abs,X` / `abs,Y`: the 68000 has only an 8-bit displacement with an index, so
+  the address is formed. Proposal: `lea (abs−$8000,a6),a0` and `(0,a0,d1.w)` where
+  `abs ≤ $FF00` (no 16-bit wrap possible); otherwise the word sum `abs − $8000 + X` in
+  d7 and `(0,a6,d7.w)`, which wraps at 16 bits exactly.
+- `zp,X` and `zp,Y` wrap within page zero. Proposal: an exact byte sum in d7 unless a
+  value-range proof shows `zp + X ≤ $FF`.
+- `(zp),Y` and `(zp,X)`: the pointer is two bytes, and zero-page pointers sit at odd
+  addresses, so they are read as bytes and assembled (`move.b`, `lsl.w #8`, `move.b`),
+  or as `move.w` plus `rol.w #8` where the pointer address is proved even. The pointer
+  wraps within page zero at `$FF`. Open: the cheapest exact form per site, from the cycle
+  table (item 12).
+- `JMP ($xxFF)` reads its high byte from `$xx00`, as the NMOS 6502 does.
+- No guest word is ever accessed as a native word unless its alignment is proved (lesson
+  42; T1).
+- Proposal: stores to constant addresses outside the chip and display ranges need no
+  check (AmigaXDev m68k optimisation §9). Indexed and indirect stores that may reach the
+  chip page, ROM or display ranges are classified by T8 and T9.
+
+### T6 Flags (open)
+
+- N and Z: read from the CCR where the setter's 68000 instruction leaves them with 6502
+  meaning and nothing between clobbers them; otherwise materialised.
+- C: proposal: carried in the 68000 X bit with a polarity tracked statically along the
+  CFG. `addx` and `subx` give ADC and SBC directly (SBC borrows on clear C, so X holds
+  the inverted carry after it). CMP, CPX and CPY set C but not X on the 68000, so the
+  tracked state also records whether the carry is in X, in C, or in a register, and with
+  which polarity. Leaders and calls fix one canonical form.
+- V: materialised only where read (BVC, BVS, PHP, BRK, an NMI entry).
+- I: a state byte; it masks POKEY IRQs only (T13).
+- D: tracked statically from SED and CLD (T7). PLP and RTI restore it dynamically; a P
+  value that sets D where the static state says clear is a loud stop.
+- B and bit 5: only in pushed images (PHP, BRK), as the 6502 writes them.
+- Flag demand and liveness are global (donor `flags`); routine exits are all-live unless
+  proved otherwise (lesson 29). PHP and PLP materialise and restore the full P.
+
+### T7 Decimal mode (open)
+
+If the game runs SED, decimal ADC and SBC lower to `abcd`/`sbcd` with the NMOS 6502's
+carry and its documented N, V and Z behaviour where they are read (masked where not,
+lesson 38). Invalid BCD digits follow the oracle exactly. If the survey finds no SED, a
+decimal-mode ADC or SBC is a loud stop.
+
+### T8 Chip registers and the OS (open)
+
+- An absolute access to `$D000–$D7FF` lowers to a direct runtime entry for that register,
+  read and write named separately (`gtia_r_m0pf`, `gtia_w_hposp0`): many registers read
+  back something else than was written. The guest memory bytes of the chip page are
+  never used.
+- An indexed or indirect access that may reach the chip page is range-checked, with a
+  loud stop on an unproved hit.
+- WSYNC and VCOUNT are timing surfaces: their entries depend on T13 and the survey.
+- OS ROM (`$C000–$CFFF`, `$D800–$FFFF`): an executed OS address is a runtime service named
+  by its entry (`os_siov`, `os_setvbv`, `os_xitvbv`), each from the survey. A store into
+  ROM is a loud stop unless the survey shows the game relies on it doing nothing. Reads of
+  ROM data are surface items (the font, O9).
+- OS RAM (page 2 shadows, RTCLOK, vectors) is plain guest memory, written by the
+  runtime's OS services as the reference OS writes it.
+
+### T9 Display stores (open)
+
+A store that may hit display, character-set or PM memory (ranges in `annotations/` from
+the survey) marks the presenter's dirty lines, at the store's width; runs mark once.
+Constant-address stores outside the ranges carry no mark. Without marks the presenter
+must compare whole frames, which RoF measured at several frames' time (lesson 52).
+
+### T10 Calls and returns (open)
+
+- The guest stack stays byte-exact.
+- JSR pushes the guest return address − 1 (high byte first) and makes a native `jsr`.
+- RTS pulls the two bytes, adds 1 and compares the address with the return site's; on a
+  match it continues there with a native `rts`, otherwise it dispatches through the
+  table (T11), which also serves the RTS-dispatch idiom (push an address, RTS).
+- Open: how the native stack is reconciled when the guest drops a return (PLA PLA, or
+  TXS) and returns to an outer caller. The map counts these idioms first.
+- RTI pulls P and the address and dispatches unless the site is the interrupted one
+  (T13).
+
+### T11 Indirect transfers (open)
+
+`JMP (abs)` and RTS dispatch: a compare chain over the traced targets
+(`annotations/indirect.csv`), then the dispatch table in `program.s` (guest address and
+resident image → label), with a loud stop on a miss. Targets inside a self-modified region
+are range-checked (lesson 57).
+
+### T12 Self-modifying code (open)
+
+Every code write is classified by the map (lesson 21): operand, opcode, branch, call or
+extent.
+
+- Operand patch: the instruction reads its operand bytes from guest memory at run time.
+  The code itself stays translated.
+- A patched branch or call target: an explicit target set, checked at generation time
+  (lesson 23), each patched value dispatching to its own label; another value stops.
+- Opcode patch: a loud stop until it has a design (SWOTL's cell walk with exact
+  invalidation is the precedent).
+
+### T13 Interrupts (open)
+
+- VBI and DLI are NMIs: SEI does not mask them. POKEY IRQs (keyboard, timers) respect I.
+- Production: the translated handler runs from the Amiga interrupt (VERTB for the VBI, a
+  copper interrupt for a DLI) on the guest stack below the interrupted S, as the 6502
+  pushes the address and P; the interrupted 68000 registers are saved and restored.
+- A generation-time proof of each handler's footprint (memory, chip registers, I and D,
+  register transparency) classifies every main-code access as disjoint, masked, sync or
+  monitored; a guest instruction lowered to several 68000 instructions that meets the
+  footprint lowers to a single memory-touching instruction or fails generation. A host
+  monitor checks every access (SWOTL `docs/irq-plan.md`).
+- Sync points exist only in the test harness: host and replay runs take the reference's
+  NMIs at its recorded points.
+- Open: the recorded point. atari800 delivers an NMI between two instructions; the
+  harness needs the PC and its visit count, not a per-instruction hook (lesson 56).
+
+### T14 Undocumented opcodes and BRK (open)
+
+The decoder covers the 151 documented opcodes. An undocumented opcode the survey finds in
+executed code gets semantics against the oracle; any other one in executed code fails
+generation. BRK pushes the address + 2 and P with B set and goes through the IRQ vector;
+unless the survey finds it, BRK is a loud stop.
+
+### T15 HLE (decided)
+
+`annotations/hle.csv` (G3): guest range, service, reason, oracle. Empty by default; each
+row authorized by the owner. At the range's first instruction `jsr rt_hle_<service>`;
+callers stay generated.
+
+## Components
+
+To be built in phases 2–4 ([open work](open-work.md) items 7–14). Copied where
+[donors](donors.md) says the donor module is neutral; the rest is new.
+
+| Module | Role | Source |
+|---|---|---|
+| `translator/image.py` | the proved boot and game images (item 3), annotations, run-time bytes of self-modified regions | new, on the donor's structure |
+| `translator/decode.py` | table-driven 6502 decoder | new |
+| `translator/cfg.py` | recursive descent from `annotations/` seeds, per resident image | donor framework, new 6502 edges |
+| `translator/ir.py`, `sem.py` | IR ops; lifting of every decoded instruction | `ir` from the donor; `sem` new |
+| `translator/interp.py` | host IR interpreter (the semantics under test) | donor structure, new 6502 state |
+| `translator/flags.py` | flag demand and CCR reuse, carry polarity (T6) | donor framework |
+| `translator/lower.py` | one instruction → 68000 text under T4–T9 | new |
+| `translator/emit.py` | program mode: leaders, labels, transfers, calls (T10), dispatch (T11), `program.s` | donor framework |
+| `translator/smc.py` | T12 forms | new |
+| `translator/irq.py` | the T13 footprint proof | donor structure, new analysis |
+| `translator/gen.py`, `check.py` | `make gen`, coverage, G1 header and regeneration check, G2 lint | donor |
+| `translator/compute.py` | `kind=compute` HLE rows, if any are authorized | donor |
+| `src/runtime/` | OS services, SIO from the ATR, chip models, interrupt delivery | RoF for the chip models ([donors](donors.md)); the rest new |
+| `tests/` | the oracles below | donor harness structure |
+
+## Annotations (`annotations/`, CSV)
+
+`entries.csv` (seeds: boot and game entries, vectors), `indirect.csv` (site → targets,
+written by `make map`), `tables.csv` (jump and RTS-dispatch tables sized by evidence),
+`os.csv` (OS entries the game calls: name, class, evidence), `display.csv` (T9 ranges),
+`self-modifying.csv` (T12 sites and classes), `hle.csv` (T15). The interrupt proof adds
+its bounds and sync files when T13 is settled.
+
+## Tests
+
+| Target | What | Oracle |
+|---|---|---|
+| `make test-6502` | the IR interpreter, instruction by instruction and on short blocks: random and boundary states (lesson 40) | the host 6502 core (item 8) |
+| `make test-m68k` | each lowered instruction and short block in test mode (every exit through a stub, all flags live) | the host 6502 core, against the host 68000 core with the odd-address check (item 10) |
+| `make test-blocks` | the generated program as emitted, from executed leaders to the first transfer, random states; the call and return protocol | the same |
+| `make test-sabotage` | plants in every oracle above, each must fail (lesson 41) | — |
+| `make test-guards` | G1 and G2 plants | — |
+| `make test-host` | the whole program and a runtime stub on the host 68000 core, with the reference's I/O reads and NMIs replayed; registers and RAM at every NMI and named state | atari800 tapes (item 4) |
+| `make test-amiga` | replay builds on the FS-UAE A500 model: RAM at the named states, decoded bitplanes and sprites | atari800 tapes and crops |
+
+Every comparison counts its cases; zero cases fails (lesson 36).

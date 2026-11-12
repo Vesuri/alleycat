@@ -1,27 +1,14 @@
 # Open work
 
-The only work queue, in order. Remove an item in the commit that completes it. Each item
-serves the gate of the phase it is filed under ([phases](phases.md)). The design it builds
-toward is in [architecture](architecture.md).
+The only work queue, in order. Remove an item in the commit that completes it; the other
+items keep their numbers. Each item serves the gate of the phase it is filed under
+([phases](phases.md)). The design it builds toward is in [architecture](architecture.md),
+the translator's contracts in [translator design](translator-design.md).
 
 **First version:** the game boots from the user's ATR on the FS-UAE A500 model (1 MB) and
 plays from the title through its screens, with joystick and sound. All guest code is
 generated, the lockstep is clean at the reference milestones, and the speed is measured
 (item 24). Phases 7 and 8 follow it.
-
-## Setup
-
-1. **Copy the translator method.**
-   - Take Secret Weapons of the Luftwaffe's standing rules and guardrails G1–G8,
-     `translator-design.md` and `translation-lessons.md` from the pinned commit, after X-Wing's
-     `docs/port-plan.md` ("What SWOTL's history says to do differently").
-   - Rewrite every x86 statement for the 6502 and the 68000, starting from the contract
-     proposals in [architecture](architecture.md). Mark what is not settled.
-   - Accept:
-     - `AGENTS.md` carries the rules.
-     - `docs/translator-design.md` states the register, memory, flag, call, SMC and interrupt
-       contracts, each as open or decided.
-     - `docs/donor-changes.md` lists what was copied.
 
 ## Phase 1: Atari reference loop
 

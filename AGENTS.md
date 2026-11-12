@@ -5,7 +5,8 @@ translated offline to 68000 assembly with a static translator built on Secret We
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
 product, and the original running under atari800 is the ground truth. Current scope: setup
-only (the original pinned and inspected, plan written). Read `docs/open-work.md` first.
+(the original pinned and inspected, the plan and the translator method written). Read
+`docs/open-work.md` first.
 
 ## Rules
 
@@ -20,18 +21,6 @@ only (the original pinned and inspected, plan written). Read `docs/open-work.md`
 - The original under atari800 is the ground truth. Preserve the original's decisions;
   implement the services it calls. Unknown opcodes, control flow, code writes, chip or OS
   accesses and interrupts are named loud stops, never guessed successes.
-- Guest code reaches the Amiga only as translator output. Never hand-port a guest routine to
-  C or assembly, never edit generated files, never fix output by hand: fix the translator or
-  `annotations/` and regenerate. Hand-written code is the runtime only (Atari chip models,
-  OS services, interrupt delivery, display, audio, input), named by surface item, never by
-  guest address. A native replacement of a guest routine needs an HLE table entry with a
-  reason and an oracle.
-- Phase gates in `docs/phases.md` are hard. A milestone counts only if its pixels come from
-  generated code.
-- Correctness needs tests against the original and positive completion signals: 6502
-  semantics against the pinned host 6502 core, generated 68000 code on a host 68000 core,
-  the whole game in lockstep with atari800. Never compare the port with itself. A timeout or
-  an unreached probe is not a pass; negative observations need controls.
 - No performance claims without matched-workload measurements.
 - Never kill emulators or debuggers by process name (`pkill atari800`, `pkill fs-uae`,
   `pkill gdb`); other projects run them. Kill only this project's recorded PIDs. Never edit
@@ -50,14 +39,65 @@ only (the original pinned and inspected, plan written). Read `docs/open-work.md`
   INFERRED.
 - Owner decisions live in `docs/design.md` and change only with owner authorization.
 
+## Translator rules
+
+Copied from Secret Weapons of the Luftwaffe's standing rules at the commit pinned in
+`manifest/donors.tsv` ([donor changes](docs/donor-changes.md)). Guardrails G1–G8 and the
+numbered lessons: `docs/translation-lessons.md`.
+
+- Guest code reaches the Amiga only as translator output. Never hand-port a guest routine to
+  C or assembly, never edit generated files, never fix output by hand: fix the translator or
+  `annotations/` and regenerate. Hand-written code is the runtime only (Atari chip models,
+  OS services, interrupt delivery, display, audio, input), named by surface item, never by
+  guest address. A native replacement of a guest routine needs an HLE table entry with a
+  reason and an oracle.
+- Phase gates in `docs/phases.md` are hard. A milestone counts only if its pixels come from
+  generated code.
+- Correctness needs tests against the original and positive completion signals: 6502
+  semantics against the pinned host 6502 core, generated 68000 code on a host 68000 core,
+  the whole game in lockstep with atari800. Never compare the port with itself. A timeout or
+  an unreached probe is not a pass; negative observations need controls.
+- Generation fails rather than emitting a plausible stub: an unknown opcode, OS entry or
+  chip register, an annotation that is not an instruction start, an unresolved target.
+- Settle a contract in `docs/translator-design.md` before code depends on it; a contract
+  marked open is a proposal, not a decision.
+- Reusable scripts live in `tools/` and are named in the doc that uses them. The method
+  behind every committed number is in a committed tool or its commit message. A script
+  stays in `tmp/` only if nothing committed names or relies on it.
+- Reuse what the sibling ports learned: it is merged in AmigaXDev's docs; do not
+  re-derive it.
+
+## Validation scope
+
+Copied from Secret Weapons of the Luftwaffe, as above.
+
+- Run only the gates relevant to the changed code and its affected callers, consumers and
+  shared contracts. State the selected checks and why before running them.
+- Translator or shared runtime changes: the affected differential, guard and sabotage
+  tests and the relevant host and replay tapes. Broaden when shared memory, flags, control
+  flow, interrupts or other cross-cutting contracts change.
+- Chip-model changes: that model against atari800 on the same guest state, and the
+  target checks that show its output.
+- Audio-only changes: the POKEY divider and distortion checks against atari800 and their
+  sabotage. Build and smoke the Amiga image for platform changes. Do not rerun translator
+  or whole-game suites for isolated audio synthesis.
+- Docs-only changes: consistency and diff checks. Build and release changes: the affected
+  builds, image audits and launch and package checks.
+- Keep every selected check, oracle and tolerance. Scope by dependencies, never by
+  whether a test passes. Run the full gate suite only when the impact spans its suites or
+  the owner asks. Green results for unchanged inputs stand.
+
 ## Docs
 
 | Doc | Read it when |
 |---|---|
 | `docs/open-work.md` | always first: the work queue |
 | `docs/design.md` | owner decisions, the target, the feasibility risk |
-| `docs/architecture.md` | the target shape: runtime surfaces and their donors, contract proposals, validation layers |
-| `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe; the 6502-specific contract questions |
+| `docs/architecture.md` | the target shape: runtime surfaces and their donors, validation layers |
+| `docs/translator-design.md` | translator, runtime or test contract: T1–T15, each decided or open |
+| `docs/translation-lessons.md` | building any translator part: guardrails G1–G8 and the numbered lessons |
+| `docs/donor-changes.md` | copying from a donor: what was copied and changed |
+| `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe: what each donor offers |
 | `docs/phases.md` | before committing work of a new phase |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 

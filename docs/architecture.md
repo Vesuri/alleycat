@@ -1,9 +1,7 @@
 # Architecture
 
 The shape the port is built to. It is INFERRED except where marked, and it narrows as the
-open work measures the original. The translator's contracts are settled in
-`docs/translator-design.md`; the proposals below are its starting point. The owner decisions
-are in [design.md](design.md).
+open work measures the original. The owner decisions are in [design.md](design.md).
 
 ## The running port
 
@@ -59,54 +57,11 @@ Calls from translated code into the runtime go to direct entry points per regist
 service, not through a generic bus or virtual dispatch. Rescue on Fractalus measured that
 path as too slow.
 
-## Translator contract proposals
+## Translator contracts
 
-To be settled in `docs/translator-design.md` before mass generation. SWOTL's late change of
-its memory contract re-plumbed its whole harness.
-
-- **Registers:**
-  - A in a data register.
-  - X and Y as zero-extended words, so they index directly.
-  - S as an address register pointing into page 1 (guest base + `$0101` + S), so a push is
-    `move.b dn,-(an)`. A stack wrap out of page 1 is a monitored loud stop.
-- **Memory:**
-  - One base register biased by `$8000`, so every absolute and zero-page operand is a 16-bit
-    displacement. A second, unbiased register serves indexed and indirect forms.
-  - 16-bit guest pointers are read as two bytes: zero-page pointers sit at odd addresses.
-  - The page wraps of `(zp),Y`, `(zp,X)`, `zp,X` and `JMP ($xxFF)` are exact.
-- **Flags:**
-  - N and Z come from the last result in the CCR where they can.
-  - C lives in the 68000 X bit with a statically tracked polarity, because a 6502 carry after
-    SBC or CMP is the inverse of a 68000 borrow. CMP sets C but not X, so the tracked state
-    also says where the carry is.
-  - V and D are materialised only where read.
-  - D is tracked statically (SED/CLD). Decimal ADC/SBC lowers to `abcd`/`sbcd` plus the NMOS
-    flag rules if the game uses them, and is a loud stop otherwise.
-- **Hardware page:**
-  - Absolute accesses to `$D000–$D7FF` lower to the runtime entry for that register.
-  - An indirect access that may reach the hardware page is range-checked, with a loud stop on
-    an unproved hit.
-  - Reads of the OS ROM area are surface items.
-- **Display stores:** a store that may hit display, character-set or PM memory (ranges from
-  the survey, in `annotations/`) marks the presenter's dirty lines. Without it, the presenter
-  must compare whole frames, which Rescue on Fractalus measured at several frames' time.
-- **Calls:**
-  - JSR pushes the guest return bytes and makes a native `jsr`.
-  - RTS pops and checks them against the expected return, and dispatches otherwise (the
-    RTS-dispatch idiom).
-  - `JMP (abs)` is a compare chain over the traced targets, then a dispatch table with a
-    loud stop on a miss.
-- **Self-modifying code:** an operand patch lowers to a run-time read of the operand bytes
-  from guest memory. An opcode patch is a loud stop until it has a design.
-- **Interrupts:**
-  - VBI and DLI are NMIs, which SEI does not mask; POKEY IRQs respect I.
-  - They are delivered asynchronously from Amiga interrupts, below the guest S, with a
-    generation-time proof of each handler's footprint and a host monitor (SWOTL
-    `docs/irq-plan.md`).
-- **Data (O8):** read-only guest tables are never folded into 68000 code or data. The release
-  audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
-- **Target:** plain 68000. vasm assembles generated code with `-m68000`, so a 68020 form fails
-  the build.
+The register, memory, flag, call, indirect-transfer, self-modifying-code and interrupt
+contracts are T1–T15 in [translator design](translator-design.md), each decided or open.
+The guardrails are G1–G8 in [translation lessons](translation-lessons.md).
 
 ## Validation layers
 
