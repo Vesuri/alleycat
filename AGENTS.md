@@ -94,7 +94,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/open-work.md` | always first: the work queue |
 | `docs/design.md` | owner decisions, the target, the feasibility risk |
 | `docs/architecture.md` | the target shape: runtime surfaces and their donors, validation layers |
-| `docs/translator-design.md` | translator, runtime or test contract: T1–T15, each decided or open |
+| `docs/translator-design.md` | translator, runtime or test contract: T1–T15, all decided, and the measurements behind them |
 | `docs/translation-lessons.md` | building any translator part: guardrails G1–G8 and the numbered lessons |
 | `docs/donor-changes.md` | copying from a donor: what was copied and changed |
 | `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe: what each donor offers |
@@ -132,4 +132,6 @@ the traces of every tape. `make oracle` builds the host 6502 oracle (atari800's 
 `make test-6502` checks the IR semantics (`translator/ir.py`, `sem.py`, `interp.py`) against
 the oracle, with its sabotage plants.
 `make test-m68k-core` proves the host 68000 core (`tests/m68k_core.py`): odd-address faults,
-68000 instructions only, exceptions.
+68000 instructions only, exceptions. `make contracts` measures what the translator contracts
+rest on (`tools/contracts.py`): stack depth, flag liveness, decimal mode, addressing and the
+handlers' footprint.

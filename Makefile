@@ -7,7 +7,8 @@ REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
-        static-map-check oracle test-oracle test-6502 test-m68k-core
+        static-map-check oracle test-oracle test-6502 test-m68k-core \
+        contracts
 
 all: inspect
 
@@ -87,3 +88,9 @@ test-6502: $(ORACLE) $(ATR)
 # tmp/m68k-core/.
 test-m68k-core:
 	python3 tests/m68k_core_check.py --tmp tmp/m68k-core
+
+# The measurements behind the translator contracts (docs/translator-design.md): stack depth,
+# flag liveness, decimal mode, addressing, the handlers' footprint; on the map's runs, which it
+# makes if they are missing. Report in tmp/contracts/.
+contracts: $(REFRUN) $(ATR)
+	bash tools/contracts.sh

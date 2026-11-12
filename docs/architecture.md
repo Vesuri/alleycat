@@ -69,7 +69,7 @@ path as too slow.
 ## Translator contracts
 
 The register, memory, flag, call, indirect-transfer, self-modifying-code and interrupt
-contracts are T1–T15 in [translator design](translator-design.md), each decided or open.
+contracts are T1–T15 in [translator design](translator-design.md), all decided.
 The guardrails are G1–G8 in [translation lessons](translation-lessons.md).
 
 ## Validation layers

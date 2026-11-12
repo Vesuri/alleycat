@@ -12,8 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 4: 68000 backend
 
-11. **Settle the contracts** in `docs/translator-design.md`, before mass generation. Accept:
-    every contract decided, each with the measurement or proof behind it.
 12. **Lowering and program emission.**
     - `lower`, `flags` (carry polarity), `emit` (leaders, the JSR/RTS protocol, compare chains
       and the dispatch table), `smc` (operand reads), `irq` (the VBI/DLI footprint proof),
