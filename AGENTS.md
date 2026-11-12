@@ -105,6 +105,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 | `docs/static-map.md` | the static and live map: the images, the descent, the annotations, indirect transfers and code writes |
 | `docs/cpu-oracle.md` | the host 6502 oracle: atari800's core as a library, its cross-check, its one deviation, and the semantics differential against it |
+| `docs/m68k-core.md` | the host 68000 core: Unicorn's M68000 model, the 68000 checks it lacks, and their proof |
 
 ## Shared environment and knowledge
 
@@ -130,3 +131,5 @@ the traces of every tape. `make oracle` builds the host 6502 oracle (atari800's 
 `make test-oracle` cross-checks it against perfect6502 and Klaus Dormann's tests.
 `make test-6502` checks the IR semantics (`translator/ir.py`, `sem.py`, `interp.py`) against
 the oracle, with its sabotage plants.
+`make test-m68k-core` proves the host 68000 core (`tests/m68k_core.py`): odd-address faults,
+68000 instructions only, exceptions.

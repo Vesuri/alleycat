@@ -1,0 +1,4 @@
+# name	location (AmigaXDev make setup and make unicorn; the shared Python)	version	sha256 (docs/m68k-core.md)
+vasm	~/.local/vasmm68k_mot	vasm 1.9, M68k backend 2.5, motorola syntax 3.15d	414b5a8a3c6ee7cd6c9a648536c3099c2819fc8782fb283f8c8d02cc05e8c11c
+unicorn	$AMIGA_UNICORN/lib/libunicorn.2.dylib	2.1.4 with the arm64 constant-subtract fix	1e28afc524c5401f417caef0047e9b032f37035366d2d1cfa84bb0106899e048
+capstone	capstone/lib/libcapstone.dylib (Python package)	5.0.7	7a379c419496cdc98d098fa356a1e9b4fdb90f4c325b4d98e60042ab3d8216b0

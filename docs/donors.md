@@ -79,7 +79,8 @@ What the pinned commits show (read 2026-11-12):
   frameworks of `cfg`, `flags` and `emit`, the annotation handling and the test harness's
   structure. `decode`, `sem`, `interp`, `lower`, `support` and the analysis in `irq` are x86.
 - **Host 68000 core:** Unicorn (`$AMIGA_UNICORN`) through ctypes, set to M68020. Its M68000
-  model exists too.
+  model exists too, but it neither faults on odd-address access nor rejects 68020
+  instructions; Alley Cat adds both checks ([host 68000 core](m68k-core.md)).
 - **Test and run shape:**
   - The test targets are `make test-x86`, `test-m68k`, `test-blocks`, `test-sabotage`,
     `test-host` and `test-amiga`.

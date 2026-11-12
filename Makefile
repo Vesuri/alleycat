@@ -7,7 +7,7 @@ REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
-        static-map-check oracle test-oracle test-6502
+        static-map-check oracle test-oracle test-6502 test-m68k-core
 
 all: inspect
 
@@ -81,3 +81,9 @@ test-oracle: $(ORACLE)
 # (docs/cpu-oracle.md); reports in tmp/6502/.
 test-6502: $(ORACLE) $(ATR)
 	bash tools/test_6502.sh
+
+# The host 68000 core: Unicorn's M68000 model with the 68000's odd-address, instruction and
+# exception checks, proved by its controls and plants (docs/m68k-core.md); work files in
+# tmp/m68k-core/.
+test-m68k-core:
+	python3 tests/m68k_core_check.py --tmp tmp/m68k-core

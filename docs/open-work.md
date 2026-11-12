@@ -12,11 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 4: 68000 backend
 
-10. **Prove the host 68000 core.**
-    - Unicorn's M68000 model (`$AMIGA_UNICORN`, as in the donors) with a memory hook that
-      fails any odd-address word or long access.
-    - vasm `-m68000` for generated code.
-    - Accept: a plant with an odd-address `move.w` and one with `bfins` both fail.
 11. **Settle the contracts** in `docs/translator-design.md`, before mass generation. Accept:
     every contract decided, each with the measurement or proof behind it.
 12. **Lowering and program emission.**

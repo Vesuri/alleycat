@@ -1,8 +1,9 @@
 # Translator design
 
 The translator, runtime and test contract. The decoder, the images and the CFG are built
-([static map](static-map.md)), and so are the host 6502 oracle and the IR semantics checked
-against it ([6502 oracle](cpu-oracle.md)); the rest is not. The structure follows
+([static map](static-map.md)), and so are the host 6502 oracle, the IR semantics checked
+against it ([6502 oracle](cpu-oracle.md)) and the host 68000 core ([host 68000
+core](m68k-core.md)); the rest is not. The structure follows
 Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
 `manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
 written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
@@ -54,8 +55,8 @@ Secret Weapons of the Luftwaffe's decisions, and where each went:
 
 Plain 68000 (O2). vasm assembles generated code with `-m68000`, so a 68020 form (`bfins`,
 scaled index, `.l` branches, 32-bit multiply and divide, `extb`) fails the build. A word
-or long access at an odd address faults on the A500; the host 68000 core faults on it too
-(item 10).
+or long access at an odd address faults on the A500; the host 68000 core faults on it too,
+and rejects any instruction a 68000 does not run ([host 68000 core](m68k-core.md)).
 
 ### T2 Data (decided)
 
@@ -305,8 +306,9 @@ oracle](cpu-oracle.md)).
 
 ## Components
 
-Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`
-and `interp`. The rest is to be built in phase 4 ([open work](open-work.md) items 10–14). Copied where
+Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`,
+`interp` and the host 68000 core. The rest is to be built in phase 4 ([open work](open-work.md)
+items 11–14). Copied where
 [donors](donors.md) says the donor module is neutral; the rest is new.
 
 | Module | Role | Source |
@@ -318,6 +320,7 @@ and `interp`. The rest is to be built in phase 4 ([open work](open-work.md) item
 | `translator/map.py`, `names.py` | built: `make map` and `make static-map-check` ([static map](static-map.md)), rough names | the donor's `tools/sweep.py` and `tools/code_writes.py` roles, new code |
 | `translator/ir.py`, `sem.py` | built: IR ops; lifting of every decoded instruction | `ir` from the donor, 6502 contents; `sem` new on the donor's builder |
 | `translator/interp.py` | built: host IR interpreter (the semantics under test) | donor structure, new 6502 state |
+| `tests/m68k_core.py`, `uc.py` | built: the host 68000 core, Unicorn's M68000 model with the odd-address, instruction and exception checks, and `assemble` (vasm `-m68000`) ([host 68000 core](m68k-core.md)) | `uc.py` copied from the donor; the core new on its `M68k` class |
 | `translator/flags.py` | flag demand and CCR reuse, carry polarity (T6) | donor framework |
 | `translator/lower.py` | one instruction → 68000 text under T4–T9 | new |
 | `translator/emit.py` | program mode: leaders, labels, transfers, calls (T10), dispatch (T11), `program.s` | donor framework |
@@ -348,7 +351,8 @@ settled.
 |---|---|---|
 | `make test-oracle` | the host 6502 core against perfect6502 over the decoder's opcodes, and Klaus Dormann's functional and decimal tests on it, with controls ([6502 oracle](cpu-oracle.md)) | perfect6502, Klaus Dormann's tests |
 | `make test-6502` | the IR interpreter, instruction by instruction (random, boundary and every decimal ADC/SBC immediate) and on the images' short blocks, with access probes and its sabotage plants ([6502 oracle](cpu-oracle.md)) | the host 6502 core (`make oracle`) |
-| `make test-m68k` | each lowered instruction and short block in test mode (every exit through a stub, all flags live) | the host 6502 core, against the host 68000 core with the odd-address check (item 10) |
+| `make test-m68k-core` | the host 68000 core: bare-model controls, 68000 controls and plants for odd addresses, 68020 forms, CPU directives and exceptions ([host 68000 core](m68k-core.md)) | the 68000's address-error and instruction rules |
+| `make test-m68k` | each lowered instruction and short block in test mode (every exit through a stub, all flags live) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
 | `make test-blocks` | the generated program as emitted, from executed leaders to the first transfer, random states; the call and return protocol | the same |
 | `make test-sabotage` | plants in every oracle above, each must fail (lesson 41) | — |
 | `make test-guards` | G1 and G2 plants | — |
