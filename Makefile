@@ -3,7 +3,10 @@ ATR_NAME := Alley_Cat_1983_Synapse_Software_US_k_file.atr
 ATR      := ref/$(ATR_NAME)
 ATR_URL  := https://archive.org/download/a8b_Alley_Cat_1983_Synapse_Software_US_k_file/$(ATR_NAME)
 
-.PHONY: all fetch inspect
+REFRUN   := build/atari800/refrun
+REF_BOOT_STATES := loading-screen,game-entry,title,play
+
+.PHONY: all fetch inspect atari800 ref-boot test-ref
 
 all: inspect
 
@@ -16,3 +19,17 @@ $(ATR):
 
 inspect: $(ATR)
 	python3 tools/inspect_atr.py "$(ATR)"
+
+# The patched atari800 (libatari800) and its driver, refrun (docs/reference-loop.md).
+atari800: $(REFRUN)
+$(REFRUN): tools/atari800/build.sh tools/atari800/refrun.c tools/atari800/patches/ORDER \
+           $(wildcard tools/atari800/patches/*.patch) manifest/tools.tsv
+	bash tools/atari800/build.sh
+
+# Boot to the first playable screen; dumps in tmp/ref/boot/<state>/.
+ref-boot: $(REFRUN) $(ATR)
+	bash tools/atari800/ref_run.sh tmp/ref/boot $(REF_BOOT_STATES) reference/input/boot.txt
+
+# The reference loop's acceptance checks: reproducibility, input control, unknown state, PAL.
+test-ref: $(REFRUN) $(ATR)
+	bash tools/atari800/test_refrun.sh

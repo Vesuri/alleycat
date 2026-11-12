@@ -1,0 +1,9 @@
+# Named states of the reference runs (docs/reference-loop.md). Evidence: MEASURED by refrun on
+# the pinned ATR, NTSC; the PCs are guest addresses in the game image after the $0400 move.
+# name           kind  args          prerequisite
+loading-dl       ram   $0231 = $BE                    # SDLSTL high byte: the loading display list at $BE54
+loading-colours  ram   $02C4 != $00  after=loading-dl # COLOR0 set again after the DL
+loading-screen   write $D403 = $BE   after=loading-colours # the OS VBI gives ANTIC the loading DL (after SIO's critical section)
+game-entry       pc    $932D                          # the $0400 mover's jump into the game
+title            pc    $748B         after=game-entry # the title's console-key poll loop starts
+play             pc    $6B73         after=title      # the alley's per-frame collision read: the first playable frame

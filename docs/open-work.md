@@ -12,36 +12,22 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 1: Atari reference loop
 
-2. **Instrumented atari800.**
-   - Pin the atari800 7.2.1 source by SHA-256 in `manifest/`. Keep in-repo patches in
-     `tools/atari800/patches/` with an `ORDER` file. A make target builds it into `build/`.
-   - Run modes: headless, a disposable copy of the ATR, built-in AltirraOS (O7), PAL and NTSC.
-   - Input: a script by frame for joystick, trigger, console keys and keyboard.
-   - Stops: at named states (PC hit count, frame, RAM predicate), each with a distinct exit
-     reason.
-   - Dumps: 64 KB RAM, the CPU registers, the chip write latches and the frame.
-   - Traces: executed PCs with cycles, NMI and IRQ entries with the retired instruction
-     count, every I/O read with its value, I/O writes with line and cycle, and writes to
-     executed bytes.
-   - Starting points: Rescue on Fractalus's FIFO-monitor practice and `atari-dl-analyzer`
-     ([donors](donors.md)).
-   - Accept:
-     - `make ref-boot` stops reproducibly at the loading screen, the first `$932D`, the title
-       and the first playable screen.
-     - Two runs give byte-identical dumps, and a changed input script changes them (control).
-     - An unknown state name fails.
 3. **Prove the runtime image.**
    - Read the boot sectors and settle how the loader ends the stream
      ([source inventory](source-inventory.md)).
    - Apply the loader's semantics and the `$0400` copy independently of atari800.
-   - Accept: the result equals the reference RAM at the first `$932D`, except for named
-     OS-written ranges, each with a reason.
-4. **Reference tapes.** Fixed input scripts with named milestones:
-   - boot to title, and the attract mode;
-   - the first screen, and each kind of screen the cat reaches;
+   - Accept: the result equals the `game-entry` dump of `make ref-boot`
+     ([reference loop](reference-loop.md)), except for named OS-written ranges, each with a
+     reason.
+4. **Reference tapes.** Input scripts in `reference/input/` with named states in
+   `reference/states.txt`, beyond the boot tape (`make ref-boot`, to the first playable
+   frame):
+   - the attract mode;
+   - each kind of screen the cat reaches from the alley;
    - losing a life, and game over.
 
-   Accept: listed in `docs/reference-loop.md`, and each reproduces its dumps.
+   Accept: listed in [reference loop](reference-loop.md), and `make test-ref` checks that
+   each reproduces its dumps.
 5. **External-surface survey** (`docs/external-surface.md`), MEASURED over the tapes:
    - **OS:** the OS ROM addresses executed and the vectors set; OS RAM variables read.
    - **Chips:** every chip register read and written, with its sites.
@@ -80,8 +66,8 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 ## Phase 3: 6502 semantics
 
 8. **The host 6502 oracle.**
-   - Build atari800's CPU core from the item 2 source as a host library, so the oracle is the
-     reference's own core.
+   - Build atari800's CPU core from the pinned source (`manifest/tools.tsv`, as `make
+     atari800` does) as a host library, so the oracle is the reference's own core.
    - Cross-check it once against perfect6502 and Klaus Dormann's tests (pinned from Revs,
      [donors](donors.md)) on every opcode the game executes, decimal mode included.
    - Accept: a make target builds it, and a sabotage (one wrong flag) makes the differential

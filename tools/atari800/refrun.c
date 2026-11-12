@@ -1,0 +1,754 @@
+/* refrun: the Alley Cat reference run on libatari800 with the in-repo patches.
+ *
+ * Boots an ATR headless, applies a scripted input per frame, stops at named states and dumps
+ * them, and optionally traces execution, interrupts, chip accesses and writes to executed
+ * bytes. docs/reference-loop.md describes the options, file formats and exit codes.
+ */
+#include "config.h"
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "atari.h"
+#include "antic.h"
+#include "colours.h"
+#include "cpu.h"
+#include "gtia.h"
+#include "memory.h"
+#include "pia.h"
+#include "pokey.h"
+#include "screen.h"
+#include "libatari800/libatari800.h"
+
+#ifndef ALLEYCAT_HOOKS
+#error "build with -DALLEYCAT_HOOKS against the patched atari800 (tools/atari800/build.sh)"
+#endif
+
+/* Exit codes: each stop reason is distinct. */
+enum {
+	EXIT_OK = 0,        /* every requested state reached */
+	EXIT_LIMIT = 2,     /* the frame limit came first */
+	EXIT_USAGE = 3,     /* bad arguments, an unknown state name, a bad states file */
+	EXIT_EMULATOR = 4,  /* emulator start failed, CPU crash (CIM) or BRK */
+	EXIT_INPUT = 5,     /* bad input script */
+	EXIT_IO = 6         /* cannot write the output */
+};
+
+#define MAX_STATES 64
+#define MAX_EVENTS 4096
+
+typedef struct {
+	char name[64];
+	char kind[8];        /* pc, frame, ram, write */
+	unsigned addr;       /* pc address, ram address, chip address */
+	unsigned long count; /* pc: the nth execution; frame: the frame number */
+	char op[3];          /* ram: "=", "!=", "&" (any bit of value set); write: "=" */
+	unsigned value;
+	int after;           /* index of a state that must be reached first, or -1 */
+	/* run state */
+	int requested;
+	int reached;
+	unsigned long base;  /* pc executions counted when the prerequisite was reached */
+	int frame_pending;   /* frames to complete before its frame image is written */
+	unsigned long reached_frame;
+} State;
+
+typedef struct {
+	unsigned long frame;   /* absolute, or the offset from the reference state */
+	int ref;               /* index of the state the frame counts from, or -1 */
+	char control[16];
+	char value[32];
+	int line;
+} Event;
+
+static State states[MAX_STATES];
+static int n_states;
+static Event events[MAX_EVENTS];
+static int n_events;
+
+static const char *out_dir;
+static unsigned long long insn_count;   /* retired instructions so far */
+static unsigned long frame_no;          /* frames emulated so far */
+static UWORD cur_pc;
+static unsigned long pc_count[65536];
+static int requested_left;
+static int crashed;
+static int write_hit = -1;   /* a write state whose write happened in this instruction */
+
+static FILE *trace_pc, *trace_irq, *trace_io, *trace_code;
+
+/* Last value written to each chip register, indexed by the register's base address - $D000 after
+   folding its mirrors; -1 never written. */
+static int wr_latch[0x800];
+
+static void die(int code, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	fprintf(stderr, "refrun: ");
+	vfprintf(stderr, fmt, ap);
+	fprintf(stderr, "\n");
+	va_end(ap);
+	exit(code);
+}
+
+/* ---- parsing ---- */
+
+static int parse_num(const char *s, unsigned long *v)
+{
+	char *end;
+	int base = 10;
+	if (*s == '$') { s++; base = 16; }
+	else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { s += 2; base = 16; }
+	if (!*s)
+		return 0;
+	errno = 0;
+	*v = strtoul(s, &end, base);
+	return errno == 0 && *end == 0;
+}
+
+static int find_state(const char *name)
+{
+	int i;
+	for (i = 0; i < n_states; i++)
+		if (strcmp(states[i].name, name) == 0)
+			return i;
+	return -1;
+}
+
+/* Fields are separated by whitespace; '#' starts a comment. */
+static int split(char *line, char **f, int max)
+{
+	int n = 0;
+	char *p = strchr(line, '#');
+	if (p)
+		*p = 0;
+	p = strtok(line, " \t\r\n");
+	while (p && n < max) {
+		f[n++] = p;
+		p = strtok(NULL, " \t\r\n");
+	}
+	return n;
+}
+
+/* States file: name kind args... [after=NAME]
+ *   pc ADDR [N]          the Nth execution of ADDR (default 1), counted after the prerequisite
+ *   frame N              the start of frame N
+ *   ram ADDR OP VALUE    before the first instruction at which the byte satisfies OP VALUE
+ *   write ADDR = VALUE   before the instruction after the CPU writes VALUE to chip address ADDR */
+static void load_states(const char *path)
+{
+	char line[512];
+	int lineno = 0;
+	FILE *f = fopen(path, "r");
+	if (!f)
+		die(EXIT_USAGE, "cannot open states file %s", path);
+	while (fgets(line, sizeof line, f)) {
+		char *fld[8];
+		int n, nargs;
+		unsigned long v;
+		State *s;
+		lineno++;
+		n = split(line, fld, 8);
+		if (n == 0)
+			continue;
+		if (n_states == MAX_STATES)
+			die(EXIT_USAGE, "%s:%d: too many states", path, lineno);
+		s = &states[n_states];
+		memset(s, 0, sizeof *s);
+		s->after = -1;
+		if (n < 3 || strlen(fld[0]) >= sizeof s->name)
+			die(EXIT_USAGE, "%s:%d: expected: name kind args", path, lineno);
+		if (find_state(fld[0]) >= 0)
+			die(EXIT_USAGE, "%s:%d: state %s defined twice", path, lineno, fld[0]);
+		strcpy(s->name, fld[0]);
+		nargs = n;
+		if (strncmp(fld[n - 1], "after=", 6) == 0) {
+			s->after = find_state(fld[n - 1] + 6);
+			if (s->after < 0)
+				die(EXIT_USAGE, "%s:%d: after=%s is not an earlier state", path, lineno, fld[n - 1] + 6);
+			nargs--;
+		}
+		if (strcmp(fld[1], "pc") == 0 && (nargs == 3 || nargs == 4)) {
+			if (!parse_num(fld[2], &v) || v > 0xffff)
+				die(EXIT_USAGE, "%s:%d: bad address %s", path, lineno, fld[2]);
+			s->addr = v;
+			s->count = 1;
+			if (nargs == 4 && (!parse_num(fld[3], &s->count) || s->count == 0))
+				die(EXIT_USAGE, "%s:%d: bad count %s", path, lineno, fld[3]);
+		}
+		else if (strcmp(fld[1], "frame") == 0 && nargs == 3) {
+			if (!parse_num(fld[2], &s->count))
+				die(EXIT_USAGE, "%s:%d: bad frame %s", path, lineno, fld[2]);
+		}
+		else if (strcmp(fld[1], "ram") == 0 && nargs == 5) {
+			if (!parse_num(fld[2], &v) || v > 0xffff)
+				die(EXIT_USAGE, "%s:%d: bad address %s", path, lineno, fld[2]);
+			s->addr = v;
+			if (strcmp(fld[3], "=") && strcmp(fld[3], "!=") && strcmp(fld[3], "&"))
+				die(EXIT_USAGE, "%s:%d: operator must be =, != or &", path, lineno);
+			strcpy(s->op, fld[3]);
+			if (!parse_num(fld[4], &v) || v > 0xff)
+				die(EXIT_USAGE, "%s:%d: bad value %s", path, lineno, fld[4]);
+			s->value = v;
+		}
+		else if (strcmp(fld[1], "write") == 0 && nargs == 5) {
+			if (!parse_num(fld[2], &v) || v < 0xd000 || v > 0xd7ff)
+				die(EXIT_USAGE, "%s:%d: bad chip address %s", path, lineno, fld[2]);
+			s->addr = v;
+			if (strcmp(fld[3], "="))
+				die(EXIT_USAGE, "%s:%d: write takes =", path, lineno);
+			strcpy(s->op, fld[3]);
+			if (!parse_num(fld[4], &v) || v > 0xff)
+				die(EXIT_USAGE, "%s:%d: bad value %s", path, lineno, fld[4]);
+			s->value = v;
+		}
+		else
+			die(EXIT_USAGE, "%s:%d: unknown state kind or arguments", path, lineno);
+		strcpy(s->kind, fld[1]);
+		n_states++;
+	}
+	fclose(f);
+}
+
+/* Input script: WHEN CONTROL VALUE; a control keeps its value until changed. WHEN is a frame
+ * number, or STATE+N: N frames after the frame in which STATE (from the states file) was
+ * reached. Events apply in file order; a later event waits for an earlier one.
+ *   joy0 centre|up|down|left|right|upleft|upright|downleft|downright
+ *   trig0 down|up     start|select|option down|up
+ *   key none|AKEY code (hex $xx: the atari800 key code, held while set)
+ *   shift down|up     control down|up */
+static void load_input(const char *path)
+{
+	char line[512];
+	int lineno = 0;
+	unsigned long last = 0;
+	FILE *f = fopen(path, "r");
+	if (!f)
+		die(EXIT_INPUT, "cannot open input script %s", path);
+	while (fgets(line, sizeof line, f)) {
+		char *fld[4];
+		int n;
+		Event *e;
+		lineno++;
+		n = split(line, fld, 4);
+		if (n == 0)
+			continue;
+		if (n != 3)
+			die(EXIT_INPUT, "%s:%d: expected: frame control value", path, lineno);
+		if (n_events == MAX_EVENTS)
+			die(EXIT_INPUT, "%s:%d: too many events", path, lineno);
+		e = &events[n_events];
+		e->ref = -1;
+		{
+			char *plus = strchr(fld[0], '+');
+			if (plus) {
+				*plus = 0;
+				e->ref = find_state(fld[0]);
+				if (e->ref < 0)
+					die(EXIT_INPUT, "%s:%d: unknown state %s", path, lineno, fld[0]);
+				if (!parse_num(plus + 1, &e->frame))
+					die(EXIT_INPUT, "%s:%d: bad offset %s", path, lineno, plus + 1);
+			}
+			else {
+				if (!parse_num(fld[0], &e->frame))
+					die(EXIT_INPUT, "%s:%d: bad frame %s", path, lineno, fld[0]);
+				if (e->frame < last)
+					die(EXIT_INPUT, "%s:%d: frames must not decrease", path, lineno);
+				last = e->frame;
+			}
+		}
+		if (strlen(fld[1]) >= sizeof e->control || strlen(fld[2]) >= sizeof e->value)
+			die(EXIT_INPUT, "%s:%d: field too long", path, lineno);
+		strcpy(e->control, fld[1]);
+		strcpy(e->value, fld[2]);
+		e->line = lineno;
+		n_events++;
+	}
+	fclose(f);
+}
+
+/* The frame an event applies in, or -1 while its reference state is not reached. */
+static long event_due(const Event *e)
+{
+	if (e->ref < 0)
+		return (long) e->frame;
+	if (!states[e->ref].reached)
+		return -1;
+	return (long) (states[e->ref].reached_frame + e->frame);
+}
+
+static int updown(const Event *e)
+{
+	if (strcmp(e->value, "down") == 0)
+		return 1;
+	if (strcmp(e->value, "up") == 0)
+		return 0;
+	die(EXIT_INPUT, "input line %d: %s takes down or up", e->line, e->control);
+	return 0;
+}
+
+static void apply_event(input_template_t *in, const Event *e)
+{
+	static const struct { const char *name; int bits; } dirs[] = {
+		{"centre", 0}, {"up", 1}, {"down", 2}, {"left", 4}, {"right", 8},
+		{"upleft", 5}, {"upright", 9}, {"downleft", 6}, {"downright", 10}
+	};
+	unsigned i;
+	unsigned long v;
+	if (strcmp(e->control, "joy0") == 0) {
+		for (i = 0; i < sizeof dirs / sizeof dirs[0]; i++)
+			if (strcmp(e->value, dirs[i].name) == 0) {
+				in->joy0 = dirs[i].bits;
+				return;
+			}
+		die(EXIT_INPUT, "input line %d: unknown direction %s", e->line, e->value);
+	}
+	else if (strcmp(e->control, "trig0") == 0)
+		in->trig0 = updown(e);
+	else if (strcmp(e->control, "start") == 0)
+		in->start = updown(e);
+	else if (strcmp(e->control, "select") == 0)
+		in->select = updown(e);
+	else if (strcmp(e->control, "option") == 0)
+		in->option = updown(e);
+	else if (strcmp(e->control, "shift") == 0)
+		in->shift = updown(e);
+	else if (strcmp(e->control, "control") == 0)
+		in->control = updown(e);
+	else if (strcmp(e->control, "key") == 0) {
+		if (strcmp(e->value, "none") == 0)
+			in->keycode = 0;
+		else if (parse_num(e->value, &v) && v > 0 && v < 0x100)
+			in->keycode = v;
+		else
+			die(EXIT_INPUT, "input line %d: key takes none or a code", e->line);
+	}
+	else
+		die(EXIT_INPUT, "input line %d: unknown control %s", e->line, e->control);
+}
+
+/* ---- output ---- */
+
+static void mkdir_p(const char *path)
+{
+	char buf[1024];
+	char *p;
+	snprintf(buf, sizeof buf, "%s", path);
+	for (p = buf + 1; *p; p++)
+		if (*p == '/') {
+			*p = 0;
+			mkdir(buf, 0777);
+			*p = '/';
+		}
+	if (mkdir(buf, 0777) != 0 && errno != EEXIST)
+		die(EXIT_IO, "cannot create %s", path);
+}
+
+static FILE *open_out(const char *dir, const char *name, const char *mode)
+{
+	char path[1024];
+	FILE *f;
+	snprintf(path, sizeof path, "%s/%s", dir, name);
+	f = fopen(path, mode);
+	if (!f)
+		die(EXIT_IO, "cannot write %s", path);
+	return f;
+}
+
+static int machine_cycle(void)
+{
+	return ANTIC_XPOS;
+}
+
+static void write_latches(FILE *f)
+{
+	static const struct { const char *chip; unsigned base, count; } chips[] = {
+		{"gtia", 0xd000, 0x20}, {"pokey", 0xd200, 0x10}, {"pia", 0xd300, 0x04}, {"antic", 0xd400, 0x10}
+	};
+	unsigned c, r;
+	fprintf(f, "# last value written per register over all its mirrors; -- never written\n");
+	for (c = 0; c < sizeof chips / sizeof chips[0]; c++) {
+		for (r = 0; r < chips[c].count; r++) {
+			int v = wr_latch[chips[c].base + r - 0xd000];
+			if (v >= 0)
+				fprintf(f, "%s $%04X $%02X\n", chips[c].chip, chips[c].base + r, v);
+			else
+				fprintf(f, "%s $%04X --\n", chips[c].chip, chips[c].base + r);
+		}
+	}
+}
+
+static void write_live(FILE *f)
+{
+	int i;
+	fprintf(f, "# emulator state at the stop (not write latches)\n");
+	fprintf(f, "antic dlist_counter $%04X\nantic nmist $%02X\nantic ypos %d\n",
+	        ANTIC_dlist, ANTIC_NMIST, ANTIC_ypos);
+	fprintf(f, "gtia collisions M0PL..M3PL $%02X $%02X $%02X $%02X\n",
+	        GTIA_M0PL, GTIA_M1PL, GTIA_M2PL, GTIA_M3PL);
+	fprintf(f, "gtia collisions P0PL..P3PL $%02X $%02X $%02X $%02X\n",
+	        GTIA_P0PL, GTIA_P1PL, GTIA_P2PL, GTIA_P3PL);
+	fprintf(f, "pokey irqst $%02X irqen $%02X skctl $%02X audctl $%02X\n",
+	        POKEY_IRQST, POKEY_IRQEN, POKEY_SKCTL, POKEY_AUDCTL[0]);
+	for (i = 0; i < 4; i++)
+		fprintf(f, "pokey audf%d $%02X audc%d $%02X\n", i + 1, POKEY_AUDF[i], i + 1, POKEY_AUDC[i]);
+	fprintf(f, "pia pactl $%02X pbctl $%02X porta $%02X portb $%02X\n",
+	        PIA_PACTL, PIA_PBCTL, PIA_PORTA, PIA_PORTB);
+}
+
+static void state_dir(const State *s, char *buf, size_t n)
+{
+	snprintf(buf, n, "%s/%s", out_dir, s->name);
+}
+
+static void reach(State *s, const char *why)
+{
+	char dir[1024];
+	FILE *f;
+	int i, me = (int) (s - states);
+	s->reached = 1;
+	s->reached_frame = frame_no;
+	/* states that wait for this one count their pc executions from here */
+	for (i = 0; i < n_states; i++)
+		if (states[i].after == me)
+			states[i].base = pc_count[states[i].addr];
+	if (!s->requested)
+		return;
+	state_dir(s, dir, sizeof dir);
+	mkdir_p(dir);
+	f = open_out(dir, "ram.bin", "wb");
+	if (fwrite(MEMORY_mem, 1, 0x10000, f) != 0x10000)
+		die(EXIT_IO, "short write in %s", dir);
+	fclose(f);
+	f = open_out(dir, "cpu.txt", "w");
+	fprintf(f, "PC $%04X\nA $%02X\nX $%02X\nY $%02X\nS $%02X\nP $%02X\n",
+	        CPU_regPC, CPU_regA, CPU_regX, CPU_regY, CPU_regS, CPU_regP);
+	fclose(f);
+	f = open_out(dir, "chips.txt", "w");
+	write_latches(f);
+	write_live(f);
+	fclose(f);
+	f = open_out(dir, "info.txt", "w");
+	fprintf(f, "state %s\nreason %s\nframe %lu\nline %d\ncycle %d\ninstructions %llu\n",
+	        s->name, why, frame_no, ANTIC_ypos, machine_cycle(), insn_count);
+	fclose(f);
+	/* a frame state is reached before its frame is drawn; any other mid-frame, so its image is
+	   the next frame, the first drawn wholly after it */
+	s->frame_pending = s->kind[0] == 'f' ? 1 : 2;
+	printf("refrun: stop %s reason=%s frame=%lu line=%d cycle=%d instructions=%llu pc=$%04X\n",
+	       s->name, why, frame_no, ANTIC_ypos, machine_cycle(), insn_count, CPU_regPC);
+	requested_left--;
+}
+
+/* The first frame drawn wholly after the state: 384x240 PPM. */
+static void write_frame(const State *s)
+{
+	char dir[1024];
+	const UBYTE *src = (const UBYTE *) Screen_atari;
+	int i;
+	FILE *f;
+	state_dir(s, dir, sizeof dir);
+	f = open_out(dir, "frame.ppm", "wb");
+	fprintf(f, "P6\n%d %d\n255\n", Screen_WIDTH, Screen_HEIGHT);
+	for (i = 0; i < Screen_WIDTH * Screen_HEIGHT; i++) {
+		int c = Colours_table[src[i]];
+		fputc((c >> 16) & 0xff, f);
+		fputc((c >> 8) & 0xff, f);
+		fputc(c & 0xff, f);
+	}
+	fclose(f);
+}
+
+/* ---- hooks ---- */
+
+/* NMOS 6502 instruction length, undocumented opcodes included. */
+static int insn_length(UBYTE op)
+{
+	int c = op & 0x1f;
+	switch (c) {
+	case 0x00:
+		return op == 0x20 ? 3 : (op == 0x00 || op == 0x40 || op == 0x60) ? 1 : 2;
+	case 0x02:
+		return (op == 0x82 || op == 0xa2 || op == 0xc2 || op == 0xe2) ? 2 : 1;
+	case 0x12: case 0x08: case 0x0a: case 0x18: case 0x1a:
+		return 1;
+	case 0x19: case 0x1b: case 0x0c: case 0x0d: case 0x0e: case 0x0f:
+	case 0x1c: case 0x1d: case 0x1e: case 0x1f:
+		return 3;
+	default:
+		return 2;
+	}
+}
+
+static int ram_true(const State *s)
+{
+	UBYTE b = MEMORY_mem[s->addr];
+	if (s->op[0] == '=')
+		return b == s->value;
+	if (s->op[0] == '!')
+		return b != s->value;
+	return (b & s->value) != 0;
+}
+
+/* A state is armed once its prerequisite is reached. */
+static int armed(const State *s)
+{
+	return !s->reached && (s->after < 0 || states[s->after].reached);
+}
+
+static void check_insn_states(void)
+{
+	int i;
+	if (write_hit >= 0) {
+		State *w = &states[write_hit];
+		write_hit = -1;
+		reach(w, "write");
+	}
+	for (i = 0; i < n_states; i++) {
+		State *s = &states[i];
+		if (!armed(s))
+			continue;
+		if (s->kind[0] == 'p') {
+			if (cur_pc == s->addr && pc_count[cur_pc] - s->base == s->count)
+				reach(s, "pc");
+		}
+		else if (s->kind[0] == 'r') {
+			if (ram_true(s))
+				reach(s, "ram");
+		}
+	}
+}
+
+static void put_u16(FILE *f, unsigned v) { fputc(v & 0xff, f); fputc((v >> 8) & 0xff, f); }
+static void put_u32(FILE *f, unsigned long v) { put_u16(f, v & 0xffff); put_u16(f, (v >> 16) & 0xffff); }
+
+static void insn_hook(void)
+{
+	UWORD pc = CPU_regPC;
+	UBYTE op = MEMORY_mem[pc];
+	int len = insn_length(op), i;
+	cur_pc = pc;
+	insn_count++;
+	pc_count[pc]++;
+	for (i = 0; i < len; i++)
+		ALLEYCAT_exec_map[(UWORD) (pc + i)] = 1;
+	if (trace_pc) {
+		/* 12 bytes: frame u32, line u16, machine cycle u16, pc u16, opcode u8, pad u8 */
+		put_u32(trace_pc, frame_no);
+		put_u16(trace_pc, ANTIC_ypos);
+		put_u16(trace_pc, machine_cycle());
+		put_u16(trace_pc, pc);
+		fputc(op, trace_pc);
+		fputc(0, trace_pc);
+	}
+	check_insn_states();
+}
+
+static void irq_hook(int kind, UWORD pc)
+{
+	static const char *names[] = {"nmi", "irq", "brk"};
+	static const UWORD vectors[] = {0xfffa, 0xfffe, 0xfffe};
+	if (trace_irq)
+		fprintf(trace_irq, "%s instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X vector=$%04X nmist=$%02X irqst=$%02X\n",
+		        names[kind], insn_count, frame_no, ANTIC_ypos, machine_cycle(), pc,
+		        MEMORY_mem[vectors[kind]] | (MEMORY_mem[vectors[kind] + 1] << 8), ANTIC_NMIST, POKEY_IRQST);
+}
+
+static void io_line(char rw, UWORD addr, UBYTE value)
+{
+	fprintf(trace_io, "%c instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X addr=$%04X value=$%02X\n",
+	        rw, insn_count, frame_no, ANTIC_ypos, machine_cycle(), cur_pc, addr, value);
+}
+
+static void hw_read_hook(UWORD addr, UBYTE value)
+{
+	if (trace_io)
+		io_line('r', addr, value);
+}
+
+static void hw_write_hook(UWORD addr, UBYTE value)
+{
+	int i;
+	if (addr >= 0xd000 && addr < 0xd800) {
+		/* GTIA repeats every $20 bytes, POKEY and ANTIC every $10, PIA every 4 */
+		static const unsigned mask[8] = {0x1f, 0xff, 0x0f, 0x03, 0x0f, 0xff, 0xff, 0xff};
+		unsigned page = addr & 0xff00;
+		wr_latch[page + (addr & mask[(page >> 8) & 7]) - 0xd000] = value;
+	}
+	for (i = 0; i < n_states && write_hit < 0; i++)
+		if (states[i].kind[0] == 'w' && armed(&states[i]) && states[i].addr == addr
+		    && states[i].value == value)
+			write_hit = i;
+	if (trace_io)
+		io_line('w', addr, value);
+}
+
+static void code_write_hook(UWORD addr, UBYTE old, UBYTE value)
+{
+	if (trace_code)
+		fprintf(trace_code, "codewrite instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X addr=$%04X old=$%02X new=$%02X\n",
+		        insn_count, frame_no, ANTIC_ypos, machine_cycle(), cur_pc, addr, old, value);
+}
+
+static int images_pending(void)
+{
+	int i;
+	for (i = 0; i < n_states; i++)
+		if (states[i].frame_pending)
+			return 1;
+	return 0;
+}
+
+/* ---- main ---- */
+
+static void usage(void)
+{
+	fprintf(stderr,
+	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
+	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
+	        "              [--trace pc,irq,io,code] [--config FILE]\n");
+	exit(EXIT_USAGE);
+}
+
+int main(int argc, char **argv)
+{
+	const char *atr = NULL, *states_path = NULL, *stop = NULL, *input_path = NULL;
+	const char *video = "ntsc", *trace = "", *config = NULL;
+	unsigned long seed = 0, max_frames = 6000;
+	char *a8argv[16];
+	int a8argc = 0, i, next_event = 0, rc;
+	input_template_t input;
+	FILE *f;
+
+	for (i = 1; i < argc; i++) {
+		const char *o = argv[i];
+		if (i + 1 >= argc)
+			usage();
+		if (!strcmp(o, "--atr")) atr = argv[++i];
+		else if (!strcmp(o, "--out")) out_dir = argv[++i];
+		else if (!strcmp(o, "--states")) states_path = argv[++i];
+		else if (!strcmp(o, "--stop")) stop = argv[++i];
+		else if (!strcmp(o, "--input")) input_path = argv[++i];
+		else if (!strcmp(o, "--video")) video = argv[++i];
+		else if (!strcmp(o, "--trace")) trace = argv[++i];
+		else if (!strcmp(o, "--config")) config = argv[++i];
+		else if (!strcmp(o, "--seed")) { if (!parse_num(argv[++i], &seed)) usage(); }
+		else if (!strcmp(o, "--max-frames")) { if (!parse_num(argv[++i], &max_frames)) usage(); }
+		else usage();
+	}
+	if (!atr || !out_dir || !states_path || !stop || !config)
+		usage();
+	if (strcmp(video, "ntsc") && strcmp(video, "pal"))
+		usage();
+	{
+		/* atari800 falls back to the user's own config when the file is missing */
+		struct stat st;
+		if (stat(config, &st) != 0 || !S_ISREG(st.st_mode))
+			die(EXIT_USAGE, "config file %s does not exist", config);
+	}
+
+	load_states(states_path);
+	{
+		char buf[1024], *p;
+		snprintf(buf, sizeof buf, "%s", stop);
+		for (p = strtok(buf, ","); p; p = strtok(NULL, ",")) {
+			int k = find_state(p);
+			if (k < 0)
+				die(EXIT_USAGE, "unknown state %s (not in %s)", p, states_path);
+			if (!states[k].requested) {
+				states[k].requested = 1;
+				requested_left++;
+			}
+		}
+	}
+	if (requested_left == 0)
+		usage();
+	if (input_path)
+		load_input(input_path);
+
+	mkdir_p(out_dir);
+	if (strstr(trace, "pc")) trace_pc = open_out(out_dir, "trace-pc.bin", "wb");
+	if (strstr(trace, "irq")) trace_irq = open_out(out_dir, "irq.log", "w");
+	if (strstr(trace, "io")) trace_io = open_out(out_dir, "io.log", "w");
+	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
+	for (i = 0; i < 0x800; i++)
+		wr_latch[i] = -1;
+
+	ALLEYCAT_random_seed = (int) (seed % 0x7fffffff);
+	ALLEYCAT_insn_hook = insn_hook;
+	ALLEYCAT_irq_hook = irq_hook;
+	ALLEYCAT_hw_read_hook = hw_read_hook;
+	ALLEYCAT_hw_write_hook = hw_write_hook;
+	ALLEYCAT_code_write_hook = code_write_hook;
+
+	/* Atari 800, 48 KB, built-in AltirraOS, no SIO patch (the OS's own SIO code runs), no host
+	   clock; an empty config so no user setting applies. */
+	a8argv[a8argc++] = "atari800";
+	a8argv[a8argc++] = "-config";
+	a8argv[a8argc++] = (char *) config;
+	a8argv[a8argc++] = "-atari";
+	a8argv[a8argc++] = "-800-rev";
+	a8argv[a8argc++] = "altirra";
+	a8argv[a8argc++] = strcmp(video, "pal") ? "-ntsc" : "-pal";
+	a8argv[a8argc++] = "-nopatch";
+	a8argv[a8argc++] = "-nortime";
+	a8argv[a8argc++] = (char *) atr;
+	a8argv[a8argc] = NULL;
+	libatari800_continue_emulation_on_brk(0);
+	if (!libatari800_init(a8argc, a8argv))
+		die(EXIT_EMULATOR, "libatari800_init failed");
+	libatari800_clear_input_array(&input);
+
+	f = open_out(out_dir, "run.txt", "w");
+	fprintf(f, "atari800 7.2.1 libatari800, patched (tools/atari800/patches)\n"
+	           "machine 800 48K, os altirra, video %s, sio patch off, seed %lu\n", video, seed);
+	fclose(f);
+
+	for (frame_no = 0; frame_no < max_frames && (requested_left > 0 || images_pending()); frame_no++) {
+		for (i = 0; i < n_states; i++)
+			if (states[i].kind[0] == 'f' && armed(&states[i]) && states[i].count == frame_no)
+				reach(&states[i], "frame");
+		while (next_event < n_events) {
+			long due = event_due(&events[next_event]);
+			if (due < 0 || (unsigned long) due > frame_no)
+				break;
+			apply_event(&input, &events[next_event++]);
+		}
+		rc = libatari800_next_frame(&input);
+		if (!rc && libatari800_error_code != LIBATARI800_DLIST_ERROR) {
+			crashed = 1;
+			fprintf(stderr, "refrun: emulator stop at frame %lu: %s (pc=$%04X)\n",
+			        frame_no, libatari800_error_message(), CPU_regPC);
+		}
+		for (i = 0; i < n_states; i++)
+			if (states[i].frame_pending && --states[i].frame_pending == 0)
+				write_frame(&states[i]);
+		if (crashed)
+			break;
+	}
+
+	f = open_out(out_dir, "coverage.bin", "wb");
+	for (i = 0; i < 0x10000; i++)
+		put_u32(f, pc_count[i]);
+	fclose(f);
+	if (trace_pc) fclose(trace_pc);
+	if (trace_irq) fclose(trace_irq);
+	if (trace_io) fclose(trace_io);
+	if (trace_code) fclose(trace_code);
+
+	if (crashed)
+		return EXIT_EMULATOR;
+	if (requested_left > 0) {
+		for (i = 0; i < n_states; i++)
+			if (states[i].requested && !states[i].reached)
+				fprintf(stderr, "refrun: state %s not reached in %lu frames\n", states[i].name, max_frames);
+		printf("refrun: result limit\n");
+		return EXIT_LIMIT;
+	}
+	printf("refrun: result ok frames=%lu instructions=%llu\n", frame_no, insn_count);
+	return EXIT_OK;
+}

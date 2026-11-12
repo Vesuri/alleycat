@@ -46,5 +46,6 @@ DERIVED from the stream bytes, to be proved by the reference (open work):
 
 ## Reference emulator
 
-atari800 7.2.1 (installed by AmigaXDev's `make brew-extras`; `atari800 -v`). The configuration
-used for captures is recorded in the reference-loop doc when it exists.
+atari800 7.2.1, built from the pinned source with the in-repo patches as `refrun` (`make
+atari800`): an Atari 800 with 48 KB and AltirraOS, NTSC, the OS's own SIO. The configuration,
+the named states and the measured boot timing are in [reference loop](reference-loop.md).

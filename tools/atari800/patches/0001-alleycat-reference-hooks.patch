@@ -1,0 +1,184 @@
+--- a/src/cpu.c
++++ b/src/cpu.c
+@@ -370,6 +370,25 @@
+ 
+ #endif /* FALCON_CPUASM */
+ 
++#ifdef ALLEYCAT_HOOKS
++void (*ALLEYCAT_insn_hook)(void) = NULL;
++void (*ALLEYCAT_irq_hook)(int kind, UWORD pc) = NULL;
++void (*ALLEYCAT_hw_read_hook)(UWORD addr, UBYTE value) = NULL;
++void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value) = NULL;
++void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value) = NULL;
++UBYTE ALLEYCAT_exec_map[65536];
++int ALLEYCAT_random_seed = -1;
++
++void ALLEYCAT_CodeWrite(UWORD addr, UBYTE old, UBYTE value)
++{
++	if (ALLEYCAT_code_write_hook)
++		ALLEYCAT_code_write_hook(addr, old, value);
++}
++#define ALLEYCAT_IRQ_NOTE(kind, pc) if (ALLEYCAT_irq_hook) ALLEYCAT_irq_hook(kind, pc)
++#else
++#define ALLEYCAT_IRQ_NOTE(kind, pc)
++#endif
++
+ /* Triggers a Non-Maskable Interrupt */
+ void CPU_NMI(void)
+ {
+@@ -381,6 +400,7 @@
+ 	if(CPU_delayed_nmi > 0)
+ 		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
+ 
++	ALLEYCAT_IRQ_NOTE(0, CPU_regPC);
+ 	S = CPU_regS;
+ 	PHW(CPU_regPC);
+ 	PHPB0;
+@@ -403,6 +423,7 @@
+ /* Check pending IRQ, helps in (not only) Lucasfilm games */
+ #define CPUCHECKIRQ \
+ 	if (CPU_IRQ && !(CPU_regP & CPU_I_FLAG) && ANTIC_xpos < ANTIC_xpos_limit) { \
++		ALLEYCAT_IRQ_NOTE(1, GET_PC()); \
+ 		CPUCHECKIRQ_SAVE_S; \
+ 		PHPC; \
+ 		PHPB0; \
+@@ -695,6 +716,14 @@
+ 		MEMORY_mem[0x10000] = MEMORY_mem[0];
+ #endif
+ 
++#ifdef ALLEYCAT_HOOKS
++		if (ALLEYCAT_insn_hook) {
++			UPDATE_GLOBAL_REGS;
++			CPU_GetStatus();
++			ALLEYCAT_insn_hook();
++		}
++#endif
++
+ 		insn = GET_CODE_BYTE();
+ 
+ #ifdef MONITOR_BREAKPOINTS
+@@ -902,6 +931,7 @@
+ #endif
+ 
+ 	OPCODE(00)				/* BRK */
++		ALLEYCAT_IRQ_NOTE(2, (UWORD) (GET_PC() - 1));
+ #ifdef LIBATARI800
+ #ifdef HAVE_SETJMP
+ 		if (!libatari800_continue_on_brk)
+--- a/src/cpu.h
++++ b/src/cpu.h
+@@ -91,4 +91,22 @@
+ extern int CPU_instruction_count[256];
+ #endif
+ 
++#ifdef ALLEYCAT_HOOKS
++/* Alley Cat reference hooks (Alley Cat tools/atari800/patches). A NULL hook costs a test. */
++/* Before each instruction; CPU_regPC, A, X, Y, S and P are current. */
++extern void (*ALLEYCAT_insn_hook)(void);
++/* At interrupt entry, before the push: kind 0 NMI, 1 IRQ, 2 BRK; pc is the interrupted PC
++   (for BRK, the BRK's own address). */
++extern void (*ALLEYCAT_irq_hook)(int kind, UWORD pc);
++/* Hardware reads with side effects, and hardware writes, as the CPU makes them. */
++extern void (*ALLEYCAT_hw_read_hook)(UWORD addr, UBYTE value);
++extern void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value);
++/* A RAM write to a byte marked in ALLEYCAT_exec_map, before the store. */
++extern void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value);
++extern UBYTE ALLEYCAT_exec_map[65536];
++void ALLEYCAT_CodeWrite(UWORD addr, UBYTE old, UBYTE value);
++/* POKEY's initial RANDOM position; negative keeps the host-time seed. */
++extern int ALLEYCAT_random_seed;
++#endif
++
+ #endif /* CPU_H_ */
+--- a/src/memory.c
++++ b/src/memory.c
+@@ -1066,8 +1066,30 @@
+ }
+ 
+ #ifndef PAGED_MEM
++#ifdef ALLEYCAT_HOOKS
++static UBYTE hw_get_byte(UWORD addr, int no_side_effects);
++static void hw_put_byte(UWORD addr, UBYTE byte);
++
+ UBYTE MEMORY_HwGetByte(UWORD addr, int no_side_effects)
+ {
++	UBYTE byte = hw_get_byte(addr, no_side_effects);
++	if (!no_side_effects && ALLEYCAT_hw_read_hook)
++		ALLEYCAT_hw_read_hook(addr, byte);
++	return byte;
++}
++
++void MEMORY_HwPutByte(UWORD addr, UBYTE byte)
++{
++	if (ALLEYCAT_hw_write_hook)
++		ALLEYCAT_hw_write_hook(addr, byte);
++	hw_put_byte(addr, byte);
++}
++
++static UBYTE hw_get_byte(UWORD addr, int no_side_effects)
++#else
++UBYTE MEMORY_HwGetByte(UWORD addr, int no_side_effects)
++#endif
++{
+ 	UBYTE byte = 0xff;
+ 	switch (addr & 0xff00) {
+ 	case 0x4f00:
+@@ -1147,7 +1169,11 @@
+ 	return byte;
+ }
+ 
++#ifdef ALLEYCAT_HOOKS
++static void hw_put_byte(UWORD addr, UBYTE byte)
++#else
+ void MEMORY_HwPutByte(UWORD addr, UBYTE byte)
++#endif
+ {
+ 	switch (addr & 0xff00) {
+ 	case 0x4f00:
+--- a/src/memory.h
++++ b/src/memory.h
+@@ -37,6 +37,19 @@
+ 
+ extern UBYTE MEMORY_mem[65536 + 2];
+ 
++#ifdef ALLEYCAT_HOOKS
++#include "cpu.h"
++/* Every CPU store to RAM goes through this, so writes to executed bytes are seen. */
++static inline void ALLEYCAT_dPutByte(unsigned int addr, UBYTE byte)
++{
++	if (addr < 65536 && ALLEYCAT_exec_map[addr])
++		ALLEYCAT_CodeWrite((UWORD) addr, MEMORY_mem[addr], byte);
++	MEMORY_mem[addr] = byte;
++}
++#undef MEMORY_dPutByte
++#define MEMORY_dPutByte(x, y)			ALLEYCAT_dPutByte((x), (y))
++#endif
++
+ /* RAM size in kilobytes.
+    Valid values for Atari800_MACHINE_800 are: 16, 48, 52.
+    Valid values for Atari800_MACHINE_XLXE are: 16, 64, 128, 192, RAM_320_RAMBO,
+@@ -58,7 +71,11 @@
+ #define MEMORY_GetByte(addr)		(MEMORY_attrib[addr] == MEMORY_HARDWARE ? MEMORY_HwGetByte(addr, FALSE) : MEMORY_mem[addr])
+ /* Reads a byte from ADDR, but without any side effects. */
+ #define MEMORY_SafeGetByte(addr)		(MEMORY_attrib[addr] == MEMORY_HARDWARE ? MEMORY_HwGetByte(addr, TRUE) : MEMORY_mem[addr])
++#ifdef ALLEYCAT_HOOKS
++#define MEMORY_PutByte(addr, byte)	 do { if (MEMORY_attrib[addr] == MEMORY_RAM) ALLEYCAT_dPutByte((addr), (byte)); else if (MEMORY_attrib[addr] == MEMORY_HARDWARE) MEMORY_HwPutByte(addr, byte); } while (0)
++#else
+ #define MEMORY_PutByte(addr, byte)	 do { if (MEMORY_attrib[addr] == MEMORY_RAM) MEMORY_mem[addr] = byte; else if (MEMORY_attrib[addr] == MEMORY_HARDWARE) MEMORY_HwPutByte(addr, byte); } while (0)
++#endif
+ #define MEMORY_SetRAM(addr1, addr2) memset(MEMORY_attrib + (addr1), MEMORY_RAM, (addr2) - (addr1) + 1)
+ #define MEMORY_SetROM(addr1, addr2) memset(MEMORY_attrib + (addr1), MEMORY_ROM, (addr2) - (addr1) + 1)
+ #define MEMORY_SetHARDWARE(addr1, addr2) memset(MEMORY_attrib + (addr1), MEMORY_HARDWARE, (addr2) - (addr1) + 1)
+--- a/src/pokey.c
++++ b/src/pokey.c
+@@ -502,6 +502,10 @@
+ 		0;
+ #endif
+ 	}
++#ifdef ALLEYCAT_HOOKS
++	if (ALLEYCAT_random_seed >= 0)
++		random_scanline_counter = ALLEYCAT_random_seed % POKEY_POLY17_SIZE;
++#endif
+ #ifndef BASIC
+ 	if (INPUT_Recording()) {
+ 		INPUT_RecordInt(random_scanline_counter);

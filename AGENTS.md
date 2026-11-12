@@ -4,8 +4,8 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: setup
-(the original pinned and inspected, the plan and the translator method written). Read
+product, and the original running under atari800 is the ground truth. Current scope: phase 1
+(the reference loop runs the original to its first playable screen). Read
 `docs/open-work.md` first.
 
 ## Rules
@@ -99,6 +99,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/donor-changes.md` | copying from a donor: what was copied and changed |
 | `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe: what each donor offers |
 | `docs/phases.md` | before committing work of a new phase |
+| `docs/reference-loop.md` | running the original: refrun, its states, input scripts, dumps, traces and checks |
 | `docs/source-inventory.md` | the original's files, hashes, boot record and machine |
 
 ## Shared environment and knowledge
@@ -114,4 +115,5 @@ run `make share`); this repository keeps what is specific to Alley Cat.
 ## Build
 
 `make fetch` downloads the original into `ref/`; `make inspect` verifies its hash and prints
-its header and boot record.
+its header, boot record and load stream. `make atari800` builds the patched reference,
+`make ref-boot` runs the boot tape and `make test-ref` checks the reference loop.

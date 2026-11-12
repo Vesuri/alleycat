@@ -1,0 +1,160 @@
+# Reference loop
+
+The original under atari800 is the ground truth (AGENTS.md). `refrun` runs it headless and
+deterministically: it boots the user's ATR, applies a scripted input per frame, stops at named
+states and dumps them, and traces what the translator and the runtime need.
+
+## Build
+
+`make atari800` runs `tools/atari800/build.sh`:
+
+- It verifies the atari800 7.2.1 source tarball against `manifest/tools.tsv` (the same SHA-256
+  as Homebrew's formula) and extracts it into `build/atari800/`.
+- It applies the patches in `tools/atari800/patches/ORDER`, configures the `libatari800` target
+  with `--enable-newcycleexact` (the standard emulator's default; the library's is off), and
+  builds `libatari800.a` with `-DALLEYCAT_HOOKS`.
+- The configure script appends `-Werror`, which newer clang trips over (a `ULONG` macro
+  redefinition in `libatari800.h`), so `CFLAGS` is passed without it.
+- It links `tools/atari800/refrun.c` into `build/atari800/refrun` and writes
+  `build/atari800/refrun.cfg`.
+
+The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOKS`):
+
+| Hook | Where | Fires |
+|---|---|---|
+| instruction | `CPU_GO`, before each opcode fetch, registers flushed as the monitor's break does | every instruction |
+| interrupt | `CPU_NMI`, `CPUCHECKIRQ`, BRK | NMI, IRQ and BRK entry, before the push |
+| chip read and write | `MEMORY_HwGetByte` (reads with side effects only), `MEMORY_HwPutByte` | every CPU access to the hardware pages |
+| code write | `MEMORY_dPutByte`, `MEMORY_PutByte` (as inline functions) | a RAM store to a byte marked as executed |
+| RANDOM seed | `POKEY_Initialise` | replaces the host-time seed |
+
+Rescue on Fractalus drove atari800 through its FIFO monitor and captured states by hand
+([donors](donors.md)); refrun links the emulator as a library instead, so every stop is a
+predicate on the running machine.
+
+## Machine
+
+- Atari 800 with 48 KB (`-atari`), built-in AltirraOS (`-800-rev altirra`, O7), no cartridge.
+- NTSC by default, the original's (O6); `REF_VIDEO=pal` selects PAL.
+- `-nopatch`: the OS's own SIO code loads the disk at real serial timing, so the traces show
+  the OS SIO path the game's loader uses.
+- `-nortime`: no R-Time 8 cartridge, which would expose the host clock.
+- `refrun.cfg` holds only `SCREEN_SHOW_IO_ACTIVITY=0`, so no disk LED is drawn into the frame.
+  refrun refuses to start without a config file, because atari800 would then read the user's
+  `~/.atari800.cfg`.
+- The ATR is checked against `manifest/originals.sha256` and copied into the run's output
+  directory, which is recreated for every run; the emulator mounts the copy.
+
+Determinism: POKEY's RANDOM position is the only host-dependent state found in the source
+(`time(NULL)` in `POKEY_Initialise`). The seed is `--seed` (default 0). The ATX weak-sector
+`rand()` in `sio.c` does not apply to an ATR, and the sound dither in `mzpokeysnd.c` never
+reaches guest state. `make test-ref` checks the result.
+
+## refrun
+
+```text
+refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
+       [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N] [--trace pc,irq,io,code]
+```
+
+`tools/atari800/ref_run.sh OUTDIR STOPS INPUT [refrun options]` adds the ATR check, the fresh
+copy, the states file and the config (`-` for no input).
+
+### States (`reference/states.txt`)
+
+One state per line: `name kind args [after=NAME]`; `#` starts a comment.
+
+| Kind | Arguments | Reached |
+|---|---|---|
+| `pc` | `ADDR [N]` | before the Nth execution of ADDR (default 1), counted from the prerequisite |
+| `frame` | `N` | at the start of frame N |
+| `ram` | `ADDR OP VALUE`, OP `=`, `!=` or `&` | before the first instruction at which the byte satisfies it |
+| `write` | `ADDR = VALUE` | before the instruction after the CPU writes VALUE to that chip address |
+
+`after=NAME` arms a state only once NAME is reached; a `pc` count starts there. Every state
+in the file is tracked, so prerequisites and input can refer to it; only the `--stop` states
+are dumped. The run ends when every requested state is reached.
+
+### Input scripts (`reference/input/`)
+
+One event per line: `WHEN CONTROL VALUE`, applied at the start of a frame. A control keeps
+its value until changed. WHEN is a frame number or `STATE+N` (N frames after the frame in
+which STATE was reached); events apply in file order.
+
+| Control | Values |
+|---|---|
+| `joy0` | `centre`, `up`, `down`, `left`, `right`, `upleft`, `upright`, `downleft`, `downright` |
+| `trig0`, `start`, `select`, `option`, `shift`, `control` | `down`, `up` |
+| `key` | `none`, or an atari800 key code (`$xx`, `akey.h`), held while set |
+
+### Exit codes
+
+| Code | Reason |
+|---|---|
+| 0 | every requested state reached |
+| 2 | the frame limit came first (`--max-frames`, default 6000); the unreached states are listed |
+| 3 | bad arguments, an unknown state name, a bad states file, no config file |
+| 4 | the emulator failed to start, or stopped on a CPU crash or BRK |
+| 5 | bad input script |
+| 6 | the output cannot be written |
+
+Each reached state prints `refrun: stop NAME reason=KIND frame= line= cycle= instructions= pc=`.
+
+### Output
+
+Per requested state, in `OUTDIR/NAME/`:
+
+| File | Content |
+|---|---|
+| `ram.bin` | the 64 KB the CPU addresses, as `MEMORY_mem` holds it. `$D000–$D7FF` there are not the chip registers, and `$C000–$CFFF` is unmapped on the 800 |
+| `cpu.txt` | PC, A, X, Y, S, P at the stop, before the instruction at PC |
+| `chips.txt` | the last value the CPU wrote to each GTIA, POKEY, PIA and ANTIC register, over all its mirrors; then the emulator's live state (the display-list counter, NMIST, collisions, IRQST, AUDF/AUDC, PIA ports) |
+| `info.txt` | the state, the reason, frame, line, machine cycle and retired instruction count |
+| `frame.ppm` | the first frame drawn wholly after the state (a `frame` state: that frame), 384 × 240 |
+
+Per run, in `OUTDIR/`: `run.txt` (the configuration), `coverage.bin` (the execution count of
+every address, 65,536 little-endian u32), and the traces `--trace` selects:
+
+| Trace | File | Record |
+|---|---|---|
+| `pc` | `trace-pc.bin` | 12 bytes per instruction: frame u32, line u16, machine cycle u16, PC u16, opcode u8, 0 u8 (little-endian; about 146 MB to the play state) |
+| `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST |
+| `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
+| `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
+
+The line is ANTIC's scanline; the machine cycle is the colour-clock cycle within it
+(`ANTIC_XPOS`, 0–113), so cycles stolen by DMA are counted.
+
+## The boot tape
+
+`make ref-boot` runs `reference/input/boot.txt` (START 90 frames into the title) to the four
+boot states, with dumps in `tmp/ref/boot/`. MEASURED:
+
+| State | Definition | NTSC frame | PAL frame |
+|---|---|---|---|
+| `loading-screen` | the OS VBI writes DLISTH `$BE` (the loading display list at `$BE54`) after SDLSTL and COLOR0 are set | 60 | 51 |
+| `game-entry` | the first execution of `$932D` | 1302 | 1092 |
+| `title` | the first execution of `$748B`, the title's CONSOL poll loop, after `game-entry` | 1312 | 1101 |
+| `play` | the first execution of `$6B73`, the alley's per-frame P0PL read, after `title` | 1412 | 1200 |
+
+Also MEASURED on this tape (NTSC, to `play`):
+
+- The VBI writes the loading display list to ANTIC at frame 60, four frames after the loader
+  sets SDLSTL. The OS skips its shadow copies while SIO is critical.
+- 1,394 VBIs, 430 DLIs and 35,100 IRQs (the serial transfer); no BRK.
+- Six writes to executed bytes, all by game code once play starts: `$3C29–$3C2A` (from
+  `$3B4A`, `$3B4F`) and `$6FA7`, `$6FA8`, `$6FAC`, `$6FAD` (from `$6F91`–`$6F9E`).
+- The title loop runs at least 12,000 frames without input and never reaches `$6B73`.
+
+## Checks
+
+`make test-ref` (`tools/atari800/test_refrun.sh`):
+
+1. Two boot runs: the five dump files of each of the four states, and `coverage.bin`, are
+   byte-identical (21 files).
+2. Control: START 60 frames later changes the `play` dump, but not the `loading-screen` dump.
+3. Control: without input, `play` is not reached in 3,000 frames (exit 2).
+4. An unknown state name fails (exit 3).
+5. PAL reaches the four boot states.
+6. Control for 1: seed 1 changes the `play` dump, so the fixed seed is what makes the runs
+   repeat.

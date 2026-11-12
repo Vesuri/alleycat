@@ -1,0 +1,3 @@
+# Boot to the title, press START, reach the first playable screen (docs/reference-loop.md).
+title+90  start down
+title+94  start up
