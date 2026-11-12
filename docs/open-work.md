@@ -58,14 +58,15 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       `gen` (G1 hash header, G2 lint) and display-store marks.
     - A static 68000 cycle table per emitted instruction.
     - Accept: `make test-m68k` and `make test-blocks` are green against the oracle, the audits
-      pass, and `make gen` prints the HLE table (empty) and the coverage.
+      pass, and `make gen` prints the HLE table (only the pacing rows of item 16, once authorized)
+      and the coverage.
 13. **Feasibility checkpoint.**
     - Predicted 68000 cycles per frame: the reference's instruction counts per tape times the
       static cost of their lowering, plus the runtime estimate. Compare with the 141,876-cycle
       PAL frame.
     - The game is paced by main-loop passes ([source inventory](source-inventory.md), "CPU
-      budget"). So the figure that matters is the work per pass at the pass rate O6 sets,
-      not the work per frame.
+      budget"). So the figure that matters is the work per pass at the NTSC pass rate O6
+      sets, not the work per frame.
     - Accept: the figures are recorded. If a tape is over budget, raise it with the owner
       before phase 5: translator optimisations, HLE rows, or O6.
 14. **Whole program on the host.**
@@ -90,6 +91,14 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - The guest image, and the OS RAM the game reads before writing it ([external
       surface](external-surface.md)).
     - SIO served from the ATR, the OS VBI services, and the I/O entry points.
+    - **Pacing (O6):** passes at the original NTSC rate.
+      - Each translated block adds its static 6502 cycle count to a guest clock.
+      - At the alley and room delay loops (`$55FE`, `$1E41`) the runtime waits until the
+        guest clock reaches the NTSC time the pass would have taken (DMA included, from the
+        budget).
+      - The title loop (`$5726`) has no delay loop, so it needs the same wait at its pass head.
+      - These are HLE rows (T15), each with its owner authorization; the oracle is passes per
+        frame against `make budget`.
     - Accept: on the A500 model the translated boot runs to `$932D`, and the guest RAM there
       equals the reference capture (gdb probe).
 17. **Presenter for the loading screen and the title.**

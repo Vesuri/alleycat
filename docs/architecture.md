@@ -36,10 +36,10 @@ pixels per colour clock:
   bitplanes, through a 256-entry word table.
 - A normal-width player (8 colour clocks) becomes exactly one 16-pixel Amiga sprite.
 
-The original is NTSC (O6). It is paced by main-loop passes in CPU time, and only its sound,
-RTCLOK and one collision read follow the VBI ([source inventory](source-inventory.md), "CPU
-budget"). So at 50 Hz the VBI-paced part runs as on a PAL Atari, and the passes run as fast as
-the translated code, unless the runtime paces them.
+The original is NTSC. It is paced by main-loop passes in CPU time, and only its sound, RTCLOK
+and one collision read follow the VBI ([source inventory](source-inventory.md), "CPU budget").
+O6: the runtime paces the passes at the original NTSC rate by a guest cycle clock, waiting at
+the delay loops, and the VBI-paced part runs at 50 Hz as on a PAL Atari.
 
 ## Runtime surfaces
 
@@ -60,7 +60,7 @@ gives the reasoning per item and what Rescue on Fractalus did.
 | Collisions | a software model of the player-player and missile-player registers between HITCLR and the read, by scanline | new; neither donor models them | atari800's collision values on the same state |
 | POKEY audio | one Paula channel per POKEY channel, wavetables per distortion, writes applied per VBI; the 1.79 MHz clocks and the high-pass filters the game sets | Rescue on Fractalus `build_poly_tables` … `update_paula_channel`, `audioInit`, with its divider tests; the high-pass filters are new | atari800 `-pokeyrec` streams; divider tests against mzpokeysnd |
 | Input | JOY1DAT to PORTA, fire to TRIG0, F1–F3 to CONSOL, CIA-A keyboard to KBCODE (the space bar pauses) | Rescue on Fractalus `pollJoystick`, `keyboardHandler`, `kAtariKeys` | scripted input on both sides |
-| Timing and RANDOM | WSYNC as a wait for the next Amiga line, VCOUNT from VPOSR through the line mapping, RANDOM as the 17-bit polynomial stepped by elapsed cycles | Rescue on Fractalus `rof_beam_line`, `rof_pokey_random` | the reference's VCOUNT and RANDOM values, replayed in the replay builds |
+| Timing and RANDOM | pass pacing by a guest cycle clock (O6, HLE rows at the delay loops); WSYNC as a wait for the next Amiga line, VCOUNT from VPOSR through the line mapping, RANDOM as the 17-bit polynomial stepped by elapsed cycles | Rescue on Fractalus `rof_beam_line`, `rof_pokey_random` | the reference's VCOUNT and RANDOM values, replayed in the replay builds |
 
 Calls from translated code into the runtime go to direct entry points per register or
 service, not through a generic bus or virtual dispatch. Rescue on Fractalus measured that

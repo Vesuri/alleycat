@@ -9,9 +9,9 @@ the owner when the work reaches them; until then the stated default applies.
 | O2 | Target | Amiga 500: 68000 at 7.09 MHz, OCS, PAL | decided |
 | O3 | Approach | Offline static translation of the game's 6502 code to 68000 assembly, on the method of the Secret Weapons of the Luftwaffe, X-Wing and Wing Commander 2 translators. Not a transliteration to C (the Rescue on Fractalus method) | decided |
 | O4 | Atari custom chips | The models of ANTIC, GTIA, POKEY and PIA (display, colour, players/missiles, collisions, audio, input) come from Rescue on Fractalus ([donors](donors.md)) | decided |
-| O5 | Memory | Default: 512 KB Chip + 512 KB slow ("trapdoor") RAM, the common A500 | *open* |
-| O6 | Frame rate and speed | The original is NTSC (60 Hz). Default: game speed as on a PAL Atari, measured on the reference before anything is chosen | *open* |
-| O7 | Atari OS | Default: the reference runs under atari800's built-in AltirraOS; whether the game depends on Atari XL/400/800 OS ROM behaviour is measured first | *open* |
+| O5 | Memory | 512 KB Chip + 512 KB slow ("trapdoor") RAM, the common A500. The tapes execute 7,237 distinct game instructions; with the 64 KB guest image, the runtime and the chip buffers it should fit with room to spare (INFERRED; [source inventory](source-inventory.md), "CPU budget") | decided |
+| O6 | Frame rate and speed | The original is NTSC (60 Hz) and is paced by main-loop passes in CPU time, not by frames (MEASURED, "CPU budget"). The port runs the passes at the original NTSC rate: the runtime paces them by the original's cycle time, waiting at the delay loops, and the game runs slower only where the 68000 cannot keep up. The VBI, and with it the sound, runs at the Amiga's 50 Hz, as on a PAL Atari | decided |
+| O7 | Atari OS | The reference runs under atari800's built-in AltirraOS, and the runtime implements the OS services the game uses from its behaviour. MEASURED: the game's only revision-dependent read is VBREAK's low byte, which changes 6 cycles at two sites ([external surface](external-surface.md)) | decided |
 | O8 | Release | As in the other ports: no original asset or byte-derived data ships. The executable loads the user's own ATR from disk, checks it by SHA-256 through AmigaDOS before taking over the machine (DOS error 20 otherwise), and builds the guest memory from it at run time. Only translated code ships, so the translator never copies the original's data (tables, graphics, text, sound data) into its output. WHDLoad installation copies the user's ATR | decided |
 | O9 | Atari OS character set | May ship in the executable, as in Rescue on Fractalus. It is the only exception to O8's audit. Any other Atari OS ROM data the game turns out to read is a new decision | decided |
 
@@ -45,10 +45,8 @@ must run this many guest instructions a second:
   services) and the chip bus contention, both still unmeasured.
 - **At the 40 cycles per instruction assumed earlier**, the alley would run at most 94% of
   NTSC speed, rooms 81% and the title 54%, before the runtime.
-- **On a PAL Atari**, the alley's passes run 21% faster than on NTSC on these tapes, because
-  the CPU gets more cycles a second.
-- **So the port is feasible only if** the lowering averages well under 30 68000 cycles per
-  guest instruction, or the owner accepts a slower speed (O6).
+- **So the port reaches the NTSC pass rate O6 sets only if** the lowering averages well under
+  30 68000 cycles per guest instruction. Otherwise heavy frames run slower.
 - **Checkpoint:** item 13 replaces this estimate with the static cost of the actual lowering.
 
 Two consequences of the 68000 shape the memory contract: a word access at an odd address

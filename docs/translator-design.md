@@ -259,7 +259,8 @@ no BRK runs, so BRK is a loud stop.
 
 `annotations/hle.csv` (G3): guest range, service, reason, oracle. Empty by default; each
 row authorized by the owner. At the range's first instruction `jsr rt_hle_<service>`;
-callers stay generated.
+callers stay generated. The first rows O6 calls for are the pass pacing at the delay loops
+(open work, item 16); each still needs its own authorization.
 
 ## Components
 
