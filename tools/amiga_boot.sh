@@ -5,7 +5,8 @@
 #  2. The Amiga: amiga/diag_run.sh with amiga/boot.gdb, which dumps the guest memory and records
 #     the registers at both states (the first execution of $0706 and of $932D).
 #  3. tools/amiga_boot_check.py: both states recorded, RAM equal outside the named OS ranges,
-#     A, X, Y, S, D and I equal.
+#     A, X, Y, S, D and I equal; from game-entry to the next stop, RTCLOK advanced once per
+#     vertical blank.
 #  4. Controls: each sabotage of the Amiga side fails the check.
 # usage: amiga_boot.sh [OUTDIR]   (default tmp/amiga-boot, inside the repository; the probe's
 # deadline is BOOT_SECONDS, 120)
@@ -40,9 +41,9 @@ if python3 "$root/tools/amiga_boot_check.py" "$t/ref" "$t/amiga" "$log" > "$t/ch
 else
 	bad "the boot differs from the reference (see $t/check.log, $log)"
 fi
-grep -E "^(boot-loader|game-entry): (equal|[0-9]+ differences)" "$t/check.log" | sed 's/^/amiga-boot:      /'
+grep -E "^((boot-loader|game-entry): (equal|[0-9]+ differences)|run: )" "$t/check.log" | sed 's/^/amiga-boot:      /'
 
-for s in tabmap sector coldst x; do
+for s in tabmap sector coldst x vbi; do
 	python3 "$root/tools/amiga_boot_check.py" "$t/ref" "$t/amiga" "$log" --sabotage "$s" \
 		> "$t/sabotage-$s.log" 2>&1; rc=$?
 	if [ $rc -eq 1 ]; then
@@ -53,4 +54,4 @@ for s in tabmap sector coldst x; do
 done
 
 echo "amiga-boot: $pass passed, $fail failed"
-[ $fail -eq 0 ] && [ $pass -eq 5 ]
+[ $fail -eq 0 ] && [ $pass -eq 6 ]

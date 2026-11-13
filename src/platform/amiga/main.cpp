@@ -1,10 +1,12 @@
 // The Amiga program (docs/runtime.md): the user's ATR through DOS and its SHA-256 check (O8),
 // the guest memory and the OS's cold start, the takeover, then the translated boot from the
-// boot record's run address. Guest code leaves only through a named stop; the program then
-// gives the machine back and reports it.
+// boot record's run address. Guest code leaves only through a named stop, the user's quit
+// included (the left mouse button); the program then gives the machine back and reports it.
 //
-// Return codes: 20 when the ATR is missing or not the pinned disk, or the machine cannot be
-// taken; 10 after a stop.
+// The argument QUITAFTER=n quits at the n-th vertical blank, for the checks.
+//
+// Return codes: 0 after a quit; 20 when the ATR is missing or not the pinned disk, or the
+// machine cannot be taken; 10 after any other stop.
 
 #include <proto/dos.h>
 #include <proto/exec.h>
@@ -19,23 +21,6 @@ struct DosLibrary* DOSBase = 0;
 static const char* const kAtrName = "AlleyCat.atr";
 
 extern "C" int _start();
-
-// program.s's dispatch table: guest address, image, label.
-struct DispatchRow {
-    uint16_t address;
-    uint16_t image;
-    const void* label;
-} __attribute__((packed));
-extern "C" const DispatchRow dispatch_table[];
-extern "C" const uint16_t dispatch_count;
-
-const void* guestLabel(uint16_t address, GuestImage image)
-{
-    for (uint16_t i = 0; i < dispatch_count; i++)
-        if (dispatch_table[i].address == address && dispatch_table[i].image == image)
-            return dispatch_table[i].label;
-    return 0;
-}
 
 // ---- output ------------------------------------------------------------------------------
 static char s_line[160];
@@ -73,6 +58,7 @@ static const char* stopName(uint16_t kind)
     case kStopEntry: return "not built yet:";
     case kStopService: return "a service stopped:";
     case kStopAccess: return "no register:";
+    case kStopQuit: return "quit:";
     default: return "unknown";
     }
 }
@@ -90,7 +76,11 @@ static void report(uint16_t kind)
         outHex(rt_stop.guestAddr, 4);
     }
     if (rt_stop.nativePc) {
-        out(", called from .text+");
+        // A stop from the VBI records the instruction it interrupted, not a call.
+        const char* n = rt_stop.name ? rt_stop.name : "";
+        bool vbi = kind == kStopQuit || (n[0] == 't' && n[1] == 'h' && n[2] == 'e' &&
+                                         n[3] == ' ' && n[4] == 'V' && n[5] == 'B');
+        out(vbi ? ", interrupted at .text+" : ", called from .text+");
         outHex(rt_stop.nativePc - (uint32_t)&_start, 6);
     }
     flush();
@@ -106,6 +96,25 @@ static void report(uint16_t kind)
     out(" vblanks=");
     outHex(g_vbiCount, 8);
     flush();
+}
+
+// QUITAFTER=n in the command line, else 0.
+static uint32_t quitAfter()
+{
+    const char* a = (const char*)GetArgStr();
+    const char* key = "QUITAFTER=";
+    for (; a && *a; a++) {
+        int i = 0;
+        while (key[i] && a[i] == key[i])
+            i++;
+        if (key[i])
+            continue;
+        uint32_t n = 0;
+        for (a += i; *a >= '0' && *a <= '9'; a++)
+            n = n * 10 + (uint32_t)(*a - '0');
+        return n;
+    }
+    return 0;
 }
 
 static int fail(const char* a, const char* b = 0)
@@ -127,6 +136,7 @@ int main()
         return 20;
     int rc;
     const char* why = 0;
+    g_quitAfter = quitAfter();
     rt_guest = (uint8_t*)AllocMem(0x10000, MEMF_ANY | MEMF_CLEAR);
     if (!rt_guest)
         rc = fail("the guest memory does not fit");
@@ -148,7 +158,7 @@ int main()
             uint16_t kind = rt_run(label);
             handBack();
             report(kind);
-            rc = 10;
+            rc = kind == kStopQuit ? 0 : 10;
         }
     }
     atrFree(g_atr);

@@ -240,6 +240,9 @@ uint16_t osColdStart()
         rt_guest[a] = 0;
     coldStartConstants();
     uint16_t run = diskBoot();
+    // NMIEN: the VBI only. DERIVED: RTCLOK advances through the boot on the reference, and no
+    // DLI runs before the game sets NMIEN.
+    chipWrite(0xD40E, 0x40);
     // The registers the OS enters the boot record's code with (MEASURED at boot-loader).
     rt_cpu.a = 0x07;
     rt_cpu.x = 0xF9;
@@ -248,3 +251,7 @@ uint16_t osColdStart()
     rt_cpu.p = 0x30;
     return run;
 }
+
+// SETVBV from entries.s's os_setvbv, on its register block.
+extern "C" OsRegs rt_os_regs;
+extern "C" void rt_os_setvbv() { osSetvbv(rt_os_regs); }

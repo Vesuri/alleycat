@@ -146,8 +146,10 @@ in lockstep with every tape (`tools/host.sh`, `tests/m68k_host.py`), with the OS
 host 6502 core as the runtime stub, and its plants. `make feasibility` predicts the 68000
 load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
 (`tools/feasibility.py`).
+`make test-os` checks the runtime's OS VBI services (`src/runtime/vbi.cpp`) against the ROM on
+the host 6502 core (`tests/os_diff.py`), with its plants.
 `make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
 the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
-plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused) and the
-boot: the translated boot reaches `$932D` with the reference's RAM ([Amiga
-build](docs/amiga-build.md), [runtime](docs/runtime.md)).
+plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused), the
+quit, and the boot: the translated boot reaches `$932D` with the reference's RAM, and the VBI
+then advances RTCLOK ([Amiga build](docs/amiga-build.md), [runtime](docs/runtime.md)).

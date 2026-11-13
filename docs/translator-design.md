@@ -406,7 +406,11 @@ writes are MEASURED and classified ([static map](static-map.md),
   for a DLI.
 - The delivery saves the 68000 registers and the CCR, including X, so the interrupted carry and
   flags survive. It moves `a4` down 3 bytes for the frame, and runs the handler with the
-  interrupted D state byte and I set.
+  interrupted D state byte.
+  - A DLI starts with I set, as the 6502's NMI leaves it.
+  - The deferred VBI starts as the ROM leaves it at `JMP (VVBLKD)`. `a4` is 3 bytes lower
+    again, for the dispatch's A, X and Y. I is clear, from stage 2's CLI. MEASURED against the
+    ROM by `make test-os` ([runtime](runtime.md), "The VBI").
 - RTI and XITVBV return to the delivery, which restores what it saved.
 - **The frame bytes are not written exactly.** The delivery cannot know the guest PC at an
   arbitrary 68000 instruction, and it doesn't need to. DERIVED:
@@ -548,6 +552,7 @@ beyond the traced targets.
 | `make test-m68k` | each lowered instruction in test mode (forms, boundary, every decimal ADC/SBC immediate, masked shifts) and the images' short blocks; every exit through a stub, the live flags compared; with the lowering plants (`tests/m68k_sabotage.py`, lesson 41) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
 | `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks; with the program plants | the same |
 | `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
-| `make test-amiga` | the Amiga build on the FS-UAE A500 model: the link audit, the ATR refused unless it is the pinned one, and the translated boot from the boot record's entry to `$932D`, with the RAM and registers at both states, each with its controls ([runtime](runtime.md)) | atari800's boot-loader and game-entry dumps |
+| `make test-os` | the runtime's OS VBI services built for the host (`tests/os_diff.py`): random cases derived from every tape's named states, through the ROM and through the service on the same memory; RAM, chip accesses, the outcome, registers and flags; every ROM instruction of the VBI and SETVBV run; with its plants ([runtime](runtime.md)) | AltirraOS on the host 6502 core |
+| `make test-amiga` | the Amiga build on the FS-UAE A500 model: the link audit, the ATR refused unless it is the pinned one, the quit from the VBI, and the translated boot from the boot record's entry to `$932D`, with the RAM and registers at both states, then RTCLOK advancing once per vertical blank, each with its controls ([runtime](runtime.md)) | atari800's boot-loader and game-entry dumps |
 
 Every comparison counts its cases; zero cases fails (lesson 36).

@@ -8,7 +8,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts gen gen-check test-m68k test-blocks test-host amiga test-amiga
+        contracts gen gen-check test-m68k test-blocks test-host test-os amiga test-amiga
 
 all: inspect
 
@@ -123,12 +123,18 @@ test-blocks: $(REFRUN) $(ATR) $(ORACLE)
 test-host: $(REFRUN) $(ATR) $(ORACLE)
 	bash tools/host.sh
 
+# The runtime's OS VBI services (src/runtime/vbi.cpp, built for the host) against AltirraOS's ROM
+# on the host 6502 core, over cases derived from every tape's named states, with their plants
+# (docs/runtime.md, "The VBI"). Work in tmp/os/.
+test-os: $(REFRUN) $(ATR) $(ORACLE)
+	bash tools/os_check.sh
+
 # The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, the runtime (docs/runtime.md)
 # linked with make gen's program and the link audit. test-amiga checks the audit and the
 # runtime's chip tables against their plants, builds, then on the A500 setup: the launch checks
 # (a disk that is not the pinned ATR is refused with code 20; a plant returning 5, a truncated
-# executable) and the boot check (the translated boot reaches $932D with the reference's RAM,
-# with its controls). Work in tmp/link-audit/, tmp/amiga-quit/ and tmp/amiga-boot/.
+# executable, the quit from the VBI) and the boot check (the translated boot reaches $932D with
+# the reference's RAM, then RTCLOK advances once per vertical blank, with its controls). Work in tmp/link-audit/, tmp/amiga-quit/ and tmp/amiga-boot/.
 amiga: $(REFRUN) $(ATR)
 	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)

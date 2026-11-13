@@ -37,9 +37,13 @@ CXX_SRCS := \
     $(AMIGA_SRC)/GCCRuntime.cpp \
     $(AMIGA_SRC)/main.cpp \
     $(AMIGA_SRC)/Takeover.cpp \
+    $(AMIGA_SRC)/VbiDelivery.cpp \
     $(RUNTIME)/atr.cpp \
+    $(RUNTIME)/chips.cpp \
+    $(RUNTIME)/labels.cpp \
     $(RUNTIME)/os.cpp \
     $(RUNTIME)/sha256.cpp \
+    $(RUNTIME)/vbi.cpp \
     $(FRAMEWORK)/AmigaHardware.cpp \
     $(FRAMEWORK)/Bitmap.cpp \
     $(FRAMEWORK)/CopperList.cpp \

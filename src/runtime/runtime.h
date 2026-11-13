@@ -53,6 +53,7 @@ enum StopKind : uint16_t {
     kStopEntry,      // an entry point whose service or chip model is not built yet
     kStopService,    // a service met a request it does not implement (rt_stop.name says which)
     kStopAccess,     // an indexed or pointer access to no register of its direction, or to ROM
+    kStopQuit,       // the user quit (rt_stop.name says how)
 };
 struct StopRecord {
     uint16_t kind;
@@ -90,3 +91,28 @@ extern Atr g_atr;
 uint16_t osColdStart();
 // SIOV for a disk read (called by entries.s's os_siov). Returns DSTATS.
 extern "C" uint8_t rt_os_siov();
+
+// ---- the OS's VBI services (vbi.cpp) -----------------------------------------------------
+// Guest registers into or out of an OS service: A, X, Y and P (S stays the caller's).
+struct OsRegs {
+    uint8_t a, x, y, p;
+};
+struct VbiResult {
+    uint16_t handler;       // the deferred VBI's guest address (VVBLKD), or 0 for XITVBV
+    const char* stop;       // a request the service does not implement, else 0
+    OsRegs regs;            // the registers and flags the deferred VBI starts with
+};
+// The OS's VBI from the NMI dispatch to JMP (VVBLKD), with `in` the interrupted registers (of P,
+// only D and I matter). It returns instead of stopping: it runs in the interrupt (entries.s,
+// the delivery), which turns `stop` into a stop.
+void osVbi(const OsRegs& in, VbiResult& out);
+// SETVBV: A the vector's number (1-7), X its high byte, Y its low byte; returns the registers
+// and flags the ROM leaves.
+void osSetvbv(OsRegs& r);
+
+// ---- the chip registers the C services access (chips.cpp) ---------------------------------
+// A read of a register chipRead has no value for returns $FF and sets g_chipReadUnknown to its
+// address; the service's caller turns it into a stop.
+uint8_t chipRead(uint16_t address);
+void chipWrite(uint16_t address, uint8_t value);
+extern uint16_t g_chipReadUnknown;

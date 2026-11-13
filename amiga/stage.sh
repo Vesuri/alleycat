@@ -11,7 +11,7 @@
 # is "none" (no disk).
 #
 # dh0 boots: its startup-sequence enters dh1, runs the program with its output in dh1/out.txt
-# and writes its return code to dh1/quit.txt. `cd dh1:` and the bare name stay on separate
+# and ALLEYCAT_ARGS as its arguments, and writes its return code to dh1/quit.txt. `cd dh1:` and the bare name stay on separate
 # lines: the gdb stub's trigger matches the name the shell runs. FAILAT 21 lets the script
 # reach the echo after a failure.
 AMIGA_SETUP="${AMIGA_SETUP:-a500}"
@@ -30,7 +30,7 @@ DH1="$RUN/dh1"
 # The emulator and the Kickstart against their pins (manifest/amiga.tsv).
 bash ../tools/amiga_pins.sh run || exit 1
 mkdir -p "$DH0/s" "$DH1" "$RUN/state"
-printf 'failat 21\ncd dh1:\nAlleyCat >out.txt\necho >quit.txt "rc $RC"\n' > "$DH0/s/startup-sequence"
+printf 'failat 21\ncd dh1:\nAlleyCat >out.txt %s\necho >quit.txt "rc $RC"\n' "${ALLEYCAT_ARGS:-}" > "$DH0/s/startup-sequence"
 rm -f "$DH1/quit.txt" "$DH1/out.txt" "$DH1/AlleyCat.atr"
 cp -f "$EXE" "$DH1/AlleyCat"
 [ "$ATR" = none ] || cp -f "$ATR" "$DH1/AlleyCat.atr"

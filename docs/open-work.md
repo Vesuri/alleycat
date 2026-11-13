@@ -13,13 +13,10 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 ## Phase 5: first vertical slice on the Amiga
 
 16. **Runtime core.** The translated boot runs on the A500 model from the user's ATR to `$932D`,
-    and the guest RAM there equals the reference capture ([runtime](runtime.md), `make
-    test-amiga`). After `$932D` the game waits for RTCLOK (`$733D`). Remaining:
-    - VBI delivery from VERTB (T13), with the game's deferred VBI.
-    - The OS VBI services: stages 1 and 2, SETVBV and XITVBV. This includes CDTMV1, SIO's timeout,
-      which the cold start leaves counting and which calls CDTMA1 at zero.
+    and the guest RAM there equals the reference capture. The VBI, its OS services, SETVBV,
+    XITVBV and the quit are built ([runtime](runtime.md), `make test-os`, `make test-amiga`).
+    The game then runs to IRQEN at `$4CB7`. Remaining:
     - The I/O entry points the game reaches, which stop as not built yet.
-    - A way to quit from the running game.
     - **Pacing (O6):** passes at the original NTSC rate.
       - Each translated block adds its static 6502 cycle count to a guest clock.
       - At the alley and room delay loops (`$55FE`, `$1E41`) the runtime waits until the

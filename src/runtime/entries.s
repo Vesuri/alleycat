@@ -12,7 +12,7 @@
 	xdef	rt_stop_site,rt_stop_dispatch,rt_stop_ret,rt_stop_code,rt_stop_brk,rt_stop_service
 	xdef	os_siov,os_setvbv,os_xitvbv
 	xdef	rt_chip_rx,rt_chip_wx,rt_ind_r8,rt_ind_w8
-	xdef	rt_chip_latch
+	xdef	rt_chip_latch,rt_level3,rt_os_regs
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -120,7 +120,7 @@
 	xdef	pokey_w_skrest
 	xdef	pokey_w_stimer
 	xref	G_V,G_D,G_I
-	xref	rt_os_siov
+	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -135,6 +135,7 @@ STOP_BRK	equ	6
 STOP_ENTRY	equ	7
 STOP_SERVICE	equ	8
 STOP_ACCESS	equ	9
+STOP_QUIT	equ	10
 ; runtime.h StopRecord
 SR_KIND		equ	0
 SR_ADDR		equ	2
@@ -189,6 +190,7 @@ rt_run:
 .carry:	move.w	d6,ccr
 	moveq	#0,d6			; moveq keeps X
 	moveq	#0,d7
+	st	rt_vbi_on		; the VBI may run guest code from here (Scc keeps the CCR)
 	jsr	(a0)
 	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
 	move.w	#STOP_RETURNED,rt_stop+SR_KIND
@@ -250,7 +252,14 @@ rt_stop_service:
 	clr.w	rt_stop+SR_ADDR
 	move.l	(a7),rt_stop+SR_NATIVE
 	move.l	4(a7),rt_stop+SR_NAME
+	bra.s	stop_exit
+
+; A stop the VBI found (rt_level3): the interrupt returned here, in user mode, with the
+; interrupted registers. rt_stop already holds the kind, the name and the interrupted PC.
+stop_vbi:
+	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
 stop_exit:
+	sf	rt_vbi_on		; first: from here a4 and a6 stop being the guest's
 	movea.l	rt_exit_sp,a7
 	movem.l	(a7)+,d2-d7/a2-a6
 	moveq	#0,d0
@@ -266,7 +275,9 @@ stop_exit:
 ; A and X are kept; C and V are not passed (dead after the boot's only call site, T6).
 os_siov:
 	movem.l	d0-d1,-(a7)
+	move.w	#$4000,rt_intena	; no VBI in the C service: it may not hold a4 (T13)
 	jsr	rt_os_siov
+	move.w	#$c000,rt_intena
 	moveq	#0,d2
 	move.b	d0,d2
 	movem.l	(a7)+,d0-d1
@@ -275,8 +286,132 @@ os_siov:
 	move.b	d2,d4
 	rts
 
-	UNBUILT	os_setvbv
-	UNBUILT	os_xitvbv
+; SETVBV ($E45C): osSetvbv sets the vector, with the VBI masked so that it never sees half of
+; one (the OS waits for the line instead). A, X, Y, N, Z and C as the ROM leaves them; V, D and
+; I are kept, as its PHP and PLP keep them.
+os_setvbv:
+	lea	rt_os_regs,a0
+	move.b	d0,(a0)+
+	move.b	d1,(a0)+
+	move.b	d2,(a0)+
+	clr.b	(a0)
+	move.w	#$4000,rt_intena
+	jsr	rt_os_setvbv
+	move.w	#$c000,rt_intena
+	moveq	#0,d0
+	move.b	rt_os_regs+0,d0
+	moveq	#0,d1
+	move.b	rt_os_regs+1,d1
+	moveq	#0,d2
+	move.b	rt_os_regs+2,d2
+	addq.l	#2,a4			; the RTS
+	move.b	rt_os_regs+3,d7
+	move.b	d7,d3			; N
+	btst	#1,d7
+	seq	d4			; Z
+	lsr.b	#1,d7			; C into X, last
+	rts
+
+; XITVBV ($E462): the deferred VBI's exit. The OS pulls Y, X and A and returns from the
+; interrupt; the delivery restores the interrupted registers, flags and S, so this returns to
+; it. Only the delivery's frame may be on a7.
+os_xitvbv:
+	cmpa.l	rt_vbi_sp,a7
+	bne.s	.out
+	rts
+.out:	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
+	lea	stop_text0,a0
+	bra.w	stop_entry
+	section	.data,data
+stop_text0:	dc.b	"os_xitvbv outside the deferred VBI",0
+	even
+	section	.text,code
+
+; ---- the VBI (T13) -------------------------------------------------------------------------
+; The level-3 autovector while the machine is taken (Takeover.cpp). At VERTB, with guest code
+; running (rt_vbi_on), it runs the OS's VBI (rt_vbi_service, vbi.cpp) and the deferred VBI it
+; names, then returns to the interrupted instruction. It saves every register; the exception
+; frame keeps the SR, so the interrupted X, N and Z come back with RTE, and it restores G_V,
+; G_D and G_I as the RTI's P would. The deferred VBI runs with a4 moved down 6 bytes, for the
+; interrupt's frame and the NMI dispatch's A, X and Y, which are not written (T13). A stop from
+; the VBI returns from the interrupt into stop_vbi, but only into user mode: when the VBI
+; interrupted a lower-level interrupt, the stop waits for the next VBI.
+VB_SAVED	equ	15*4+3*2		; d0-a6 and G_V, G_D, G_I
+VB_A4		equ	3*2+12*4		; a4 in the saved registers
+rt_level3:
+	btst	#5,$dff01f		; INTREQR: VERTB
+	bne.s	.vertb
+	move.w	#$0050,$dff09c		; copper or blitter: neither is enabled; drop it
+	rte
+.vertb:	move.w	#$0020,$dff09c
+	addq.l	#1,g_vbiCount
+	tst.b	rt_vbi_on
+	beq.w	.rte
+	tst.b	rt_vbi_pend
+	bne.w	.pend
+	movem.l	d0-d7/a0-a6,-(a7)
+	move.b	G_V,-(a7)
+	move.b	G_D,-(a7)
+	move.b	G_I,-(a7)
+	lea	rt_vbi_in,a0
+	move.b	d0,(a0)+
+	move.b	d1,(a0)+
+	move.b	d2,(a0)+
+	moveq	#0,d7
+	tst.b	G_D
+	beq.s	.d
+	bset	#3,d7
+.d:	tst.b	G_I
+	beq.s	.i
+	bset	#2,d7
+.i:	move.b	d7,(a0)
+	jsr	rt_vbi_service
+	subq.l	#1,d0
+	bmi.s	.back
+	bne.s	.stop
+	movea.l	rt_guest,a6
+	adda.l	#$8000,a6
+	movea.l	VB_A4(a7),a4
+	subq.l	#6,a4
+	lea	rt_vbi_out,a0
+	movea.l	(a0)+,a1		; the label
+	moveq	#0,d0
+	move.b	(a0)+,d0
+	moveq	#0,d1
+	move.b	(a0)+,d1
+	moveq	#0,d2
+	move.b	(a0)+,d2
+	move.b	(a0),d7			; P
+	move.b	d7,d3			; N
+	btst	#1,d7
+	seq	d4			; Z
+	btst	#6,d7
+	sne	G_V
+	btst	#3,d7
+	sne	G_D
+	btst	#2,d7
+	sne	G_I
+	moveq	#0,d5
+	lea	-4(a7),a0
+	move.l	a0,rt_vbi_sp		; a7 in the handler: os_xitvbv checks it
+	lsr.b	#1,d7			; C into X, last
+	jsr	(a1)
+.back:	move.b	(a7)+,G_I
+	move.b	(a7)+,G_D
+	move.b	(a7)+,G_V
+	movem.l	(a7)+,d0-d7/a0-a6
+	tst.b	rt_vbi_pend
+	bne.s	.pend
+.rte:	rte
+.stop:	st	rt_vbi_pend
+	bra.s	.back
+.pend:	btst	#5,(a7)			; the frame's SR: S set means a lower interrupt
+	bne.s	.rte
+	move.l	2(a7),rt_stop+SR_NATIVE
+	move.l	#stop_vbi,2(a7)
+	sf	rt_vbi_pend
+	sf	rt_vbi_on
+	rte
 
 ; ---- the chip registers (T8) ---------------------------------------------------------------
 ; Indexed and pointer accesses: d6.w is the guest address. The page's descriptor gives the
@@ -579,6 +714,10 @@ rt_exit_sp:	ds.l	1		; a7 in rt_run, for the stops
 rt_native_top:	ds.l	1		; a7 for guest code after the handoff (T10)
 rt_stop:	ds.b	12+15*4		; runtime.h StopRecord
 rt_cpu:		ds.b	6		; runtime.h GuestCpu (a, x, y, s, p)
+rt_os_regs:	ds.b	4		; runtime.h OsRegs, for os_setvbv
+rt_vbi_sp:	ds.l	1		; a7 in the deferred VBI
+rt_vbi_on:	ds.b	1		; guest code runs: the VBI may run guest code
+rt_vbi_pend:	ds.b	1		; a stop from the VBI waits for user mode
 ; the last value written to each register, by its page offset: GTIA $00-$1F, POKEY $20-$2F,
 ; PIA $30-$33, ANTIC $40-$4F
 rt_chip_latch:	ds.b	$50

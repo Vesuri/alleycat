@@ -9,9 +9,10 @@
 #     not built (gtia_w_colbk, with A = $42) must get that stop with A in its record, give the
 #     machine back and return 10.
 #  4. The executable cut in half must fail to load (not rc 0, and not a timeout).
-# The build with the right disk runs the boot and then waits in the game for the VBI, which is not
-# built yet; tools/amiga_boot.sh checks that run. Each run has its own FSUAE_RUN under OUTDIR,
-# and only the emulator a run recorded is stopped.
+#  5. The quit: the build with QUITAFTER=100 quits from the VBI, during the boot, with "quit:" in
+#     its output and return code 0.
+# tools/amiga_boot.sh checks the run with the right disk. Each run has its own FSUAE_RUN under
+# OUTDIR, and only the emulator a run recorded is stopped.
 # usage: amiga_quit.sh [OUTDIR]   (default tmp/amiga-quit; the deadline is QUIT_SECONDS, 90)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -83,7 +84,7 @@ m68k-amiga-elf-gcc -m68000 -msoft-float -O2 -nostdlib -ffunction-sections -fno-r
 	-std=gnu++17 -fpermissive -Wno-write-strings $inc -c -o "$out/plants/stop.o" "$out/plants/stop.cpp" &&
 m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-sections,-Ttext=0 \
 	obj/GCCRuntime.o "$out/plants/stop.o" "$out/plants/stop_entry.o" obj/Takeover.o obj/entries.o \
-	obj/os.o obj/atr.o obj/sha256.o obj/AmigaHardware.o obj/CopperList.o obj/AmigaHardwareAssembler.o \
+	obj/os.o obj/vbi.o obj/chips.o obj/labels.o obj/VbiDelivery.o obj/atr.o obj/sha256.o obj/AmigaHardware.o obj/CopperList.o obj/AmigaHardwareAssembler.o \
 	obj/CopperListAssembler.o obj/Util.o obj/UtilAssembler.o obj/gcc8_c_support.o obj/gcc8_a_support.o \
 	../build/gen/program.o -o "$out/plants/stop.elf" &&
 elf2hunk "$out/plants/stop.elf" "$out/plants/stop" -s > /dev/null ||
@@ -100,13 +101,14 @@ d[16 + 127] ^= 0x01
 open(sys.argv[2], "wb").write(d)
 PY
 
-# run NAME EXE [ATR]: boot EXE through run.sh (with ATR as its disk, "none" for none); prints
-# what quit.txt says, or "timeout".
+# run NAME EXE [ATR]: boot EXE through run.sh (with ATR as its disk, "none" for none, and $ARGS
+# as its arguments); prints what quit.txt says, or "timeout".
+ARGS=""
 run() {
 	local name="$1" bin="$2" disk="${3:-}" dir="$out/$1" pid i
 	mkdir -p "$dir"
 	# FSUAE_RUN is relative to amiga/, where the launcher puts FS-UAE's base directory.
-	( export FSUAE_RUN="$rel/$1" ALLEYCAT_EXE="$bin" WINDOW=none WARP=1 SOUND=0
+	( export FSUAE_RUN="$rel/$1" ALLEYCAT_EXE="$bin" WINDOW=none WARP=1 SOUND=0 ALLEYCAT_ARGS="$ARGS"
 	  [ -n "$disk" ] && export ALLEYCAT_ATR="$disk"
 	  exec ./run.sh ) > "$dir/run.log" 2>&1 &
 	pid=$!
@@ -152,4 +154,6 @@ check changed "$exe" "rc 20" "$out/plants/changed.atr" "its SHA-256 differs"
 check rc5 "$out/plants/rc5" "rc 5"
 check stop "$out/plants/stop" "rc 10" "" "stop gtia_w_colbk A=\$42"
 check half "$out/plants/half" "!rc 0"
+ARGS="QUITAFTER=100"
+check quit "$exe" "rc 0" "" "quit: QUITAFTER"
 exit $fail

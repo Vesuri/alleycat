@@ -3,10 +3,11 @@
 The hand-written runtime the translated program runs on, on the Amiga. The translator's side of
 each contract is in [translator design](translator-design.md) (T4–T13), and the build is in [Amiga
 build](amiga-build.md). Built so far: the ATR, the guest memory, the OS's cold start and disk
-boot, SIOV, the stops, the takeover, and the chip registers the boot writes. With them the
-translated boot runs from the boot record's entry to the game's entry at `$932D`, and the guest
-RAM there equals the reference's (`make test-amiga`). After `$932D` the game waits for RTCLOK to
-change (`wait_frame` at `$733D`), which only the VBI does, and the VBI is not built yet.
+boot, SIOV, the stops, the takeover, the VBI with the OS's VBI services, SETVBV and XITVBV, the
+quit, and the chip registers the boot writes. With them the translated boot runs from the boot
+record's entry to the game's entry at `$932D`, and the guest RAM there equals the reference's
+(`make test-amiga`). The VBI then advances RTCLOK, so the game gets past `wait_frame` (`$733D`)
+and runs to the first chip register that is not built yet, IRQEN at `$4CB7`.
 
 ## Layout
 
@@ -14,12 +15,17 @@ change (`wait_frame` at `$733D`), which only the VBI does, and the VBI is not bu
 |---|---|
 | `src/platform/amiga/main.cpp` | the program: the ATR, the guest memory, the cold start, the takeover, the run, the report |
 | `src/platform/amiga/Takeover.cpp` | taking the machine and giving it back |
+| `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label |
 | `src/runtime/runtime.h` | the guest memory, the guest CPU at entry, the stop record, the services' declarations |
-| `src/runtime/entries.s` | every entry the generated program references: `rt_run`, the stops, the OS entries, the chip registers' entries and their indexed and pointer paths, `rt_intena` |
+| `src/runtime/entries.s` | every entry the generated program references: `rt_run`, the stops, the OS entries, the chip registers' entries and their indexed and pointer paths, `rt_intena`; and the level-3 autovector, `rt_level3` |
 | `src/runtime/atr.cpp`, `sha256.cpp` | the ATR through DOS and its SHA-256 check |
 | `src/runtime/os.cpp` | the OS's cold start, its disk boot, SIOV |
+| `src/runtime/vbi.cpp` | the OS's VBI services: the NMI dispatch of a VBI, stages 1 and 2, SETVBV |
+| `src/runtime/chips.cpp` | the chip registers as the C services see them |
+| `src/runtime/labels.cpp` | the program's labels by guest address (its dispatch table) |
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
+| `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
 
 ## The program
@@ -34,7 +40,12 @@ change (`wait_frame` at `$733D`), which only the VBI does, and the VBI is not bu
 4. **The takeover**, then `rt_run` from the boot record's run address, looked up in the
    program's dispatch table.
 5. Guest code leaves only through a stop. `main` then gives the machine back and prints the
-   stop, the guest registers and the vertical blanks counted, with return code 10.
+   stop, the guest registers and the vertical blanks counted. The return code is 0 after a
+   quit and 10 after any other stop.
+
+**Quitting.** The left mouse button quits: the VBI sees it and stops guest code (below). The
+argument `QUITAFTER=n` quits at the n-th vertical blank instead, for the checks; `amiga/run.sh`
+passes `ALLEYCAT_ARGS` as the arguments.
 
 ## Running guest code
 
@@ -51,11 +62,12 @@ rt_guest + $0101 + S`, C in X, N in `d3`, Z as `d4` (0 when Z is set), V, D and 
 | stop site, dispatch, return, code write, BRK | the generated program's `rt_stop_*` (T10–T14), with the guest address in `d7` |
 | not built yet | an entry whose service or chip model does not exist yet: its name and the 68000 address of the call |
 | no chip register | an indexed or pointer access to a chip-page address without a register in that direction, or a ROM access (T8) |
-| a service stopped | `rt_stop_service`, from C: a request the service does not implement |
+| a service stopped | `rt_stop_service`, from C: a request the service does not implement; or the VBI service, the same way |
+| quit | the VBI: the left mouse button, or `QUITAFTER` |
 | the entry returned | a native `rts` out of the entry label, which no guest code makes |
 
 The report gives a call's address as `.text+$offset`, which is its address in
-`amiga/out/AlleyCat.elf`. `make test-amiga`'s stop plant runs this path on the target: guest code
+`amiga/out/AlleyCat.elf`. For a stop from the VBI it gives the instruction the VBI interrupted. `make test-amiga`'s stop plant runs this path on the target: guest code
 calls an entry that is not built, and the record, the handback and the return code must follow
 ([Amiga build](amiga-build.md)).
 
@@ -79,16 +91,19 @@ code (O7), in two parts:
   and page one below S.
 - **The registers at the entry** are the reference's: A `$07`, X `$F9`, Y `$FF`, S `$FB`, P
   `$30`. They were the same with the variant disk.
+- **NMIEN** is `$40`, the VBI only. DERIVED: RTCLOK advances through the boot on the reference,
+  and no DLI runs before the game sets NMIEN.
 
-RTCLOK, ATRACT, CDTMV1 and page one below S stay as the cold start leaves them. The VBI and
-SIO's timeout move them on the reference, inside the named OS ranges of the [runtime
-image](runtime-image.md).
+From there the VBI moves RTCLOK, ATRACT and CDTMV1 on, as on the reference, but not in step
+with it: both stay inside the named OS ranges of the [runtime image](runtime-image.md).
 
 ## SIO
 
 `os_siov` (`entries.s`) arrives as the guest's `JSR $E459`. It calls `rt_os_siov` (`os.cpp`),
 pulls the return address the JSR pushed and returns natively, with Y = DSTATS and N and Z from
 it. A and X are kept. C and V are not passed: they are dead after the boot's only call site (T6).
+The VBI is masked during the C call, since C code need not keep `a4`, the guest's S, which the
+delivery reads. A masked VBI waits and runs after it.
 
 `rt_os_siov` serves a disk read from the ATR:
 
@@ -114,26 +129,112 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   constant address. The tables follow `chips.py` (`tools/runtime_entries_check.py`).
 - **Built:** the three writes the boot makes: PMBASE, GRACTL and SKCTL. They latch their
   value in `rt_chip_latch`, which the presenter and the serial model will read.
-- **Every other entry is a loud stop**, named "not built yet", as are SETVBV and XITVBV.
+- **Every other entry is a loud stop**, named "not built yet".
+- **The C services** (`chips.cpp`) write through the same latch. Their reads give a machine
+  with nothing plugged in and no key held: POT0–7 `$E4`, TRIG0–3 1, PORTA and PORTB `$FF`, the
+  light pen 0, SKSTAT `$FF` and NMIST `$5F`. MEASURED on the reference at game-entry, through
+  the shadows the VBI copies them to; NMIST at every VBI on the tapes. A read without a value
+  stops.
 - **A pointer access** in the chip page goes to the indexed path. Any other is a stop: a ROM
   read, since the font is not loaded yet, and a store into ROM.
 - **`rt_intena`** is the Amiga's INTENA (`$DFF09A`), an absolute symbol, for T13's masked
   shifts.
+
+## The VBI
+
+**The delivery** (T13). `rt_level3` (`entries.s`) owns the level-3 autovector while the machine
+is taken. At VERTB it clears the request and counts the vertical blank. While guest code runs
+(`rt_vbi_on`, set by `rt_run` just before the entry and cleared first thing on every stop's
+way out), it also:
+
+1. saves every register, and G_V, G_D and G_I. The exception frame keeps the SR, so the
+   interrupted X (the carry), N and Z come back with `rte`;
+2. calls `rt_vbi_service` (`VbiDelivery.cpp`) with the interrupted A, X, Y, D and I. It checks
+   the quit first; then, if NMIEN bit 6 is set, it runs the OS's VBI (`osVbi`);
+3. if the OS's VBI names a deferred VBI, runs its label, found in the program's dispatch table:
+   - with the registers and flags the ROM leaves at `JMP (VVBLKD)`, `a6` the guest, and `a4`
+     6 bytes below the interrupted S, for the 6502's frame and the dispatch's A, X and Y. Those
+     6 bytes are not written (T13);
+   - the handler returns natively, from its RTI or through `os_xitvbv`;
+4. restores everything, as the RTI's P and XITVBV's pulls would, and returns to the interrupted
+   instruction.
+
+The deferred VBI runs in supervisor mode at level 3, so no other VBI or level-2 interrupt runs
+inside it. A DLI would have to (the game's VBI can run into the next frame); that is the DLIs'
+work (open work).
+
+**A stop from the VBI**, a quit or a service stop, cannot leave from inside the interrupt. The
+delivery puts `stop_vbi` in the frame's PC and returns into it, in user mode with the
+interrupted registers, which go into the stop record. The interrupted PC goes in as the
+record's 68000 address. If the VBI interrupted a lower-level interrupt (supervisor mode), the
+stop waits for the next VBI.
+
+**The OS's VBI** (`vbi.cpp`, `osVbi`) does what AltirraOS does from the NMI dispatch to `JMP
+(VVBLKD)` (`$E891–$E8AB`, `$E71D–$E865`), on the guest memory and through `chipRead` and
+`chipWrite`:
+
+- **The dispatch:** NMIST must say VBI, and VVBLKI must be SYSVBV. Otherwise the service stops.
+- **Stage 1:** RTCLOK, ATRACT and the attract colour mask (DRKMSK, COLRSH, COLPF1), timer 1.
+  When timer 1 expires, CDTMA1 must be SIO's timeout, which clears TIMFLG.
+- **XITVBV** when CRITIC is set or the interrupt's frame has I set.
+- **Stage 2:**
+  - the display shadows into ANTIC and GTIA, the colours through the attract mask, CONSOL;
+  - timer 2, whose CDTMA2 stops the service, and timers 3–5 with their flags;
+  - the keyboard's repeat and KEYDEL;
+  - the controllers' shadows (PADDL, PTRIG, STRIG, STICK) and the light pen.
+- **The deferred VBI** starts with A = LPENV, X = 4, Y = 2, N and Z from A, V from NMIST, the
+  interrupted D, I clear (stage 2's CLI) and C clear. VVBLKD at XITVBV returns instead; any
+  other ROM address stops.
+
+**SETVBV** (`osSetvbv`, `os_setvbv`) stores the vector and leaves A, X, Y, N, Z and C as the ROM
+does. V, D and I pass through. The VBI is masked while it stores. AltirraOS instead writes WSYNC
+and reads VCOUNT, so that it never stores in the line before the VBI. The service makes neither
+access: the Amiga's mask does that job, and the beam belongs to the timing model.
+
+**XITVBV** (`os_xitvbv`) returns to the delivery, which restores the interrupted state. Reached
+any other way, with another `a7` than the deferred VBI's, it stops.
+
+**The oracle** (`make test-os`, `tools/os_check.sh`):
+
+1. Every tape is run to its named states.
+2. `tests/os_diff.py` derives cases from each state's RAM. It builds `vbi.cpp` for the host
+   with `tests/os_shim.cpp`, and runs each case twice on the same memory:
+   - through the ROM on the host 6502 core, from the NMI with the 6502's frame;
+   - through the service.
+3. The cases vary:
+   - the interrupted registers, D, I and CRITIC;
+   - RTCLOK at its carries, ATRACT, the five timers, SRTIMR and KEYDEL;
+   - the four vectors;
+   - every chip read, with NMIST now and then a DLI or RESET;
+   - and, for SETVBV, the vector number, the registers and VCOUNT.
+4. Compared:
+   - the 64 KB, except the chip page and page one at and below the interrupted S;
+   - the chip writes in order and the registers read;
+   - the outcome: XITVBV, the handler, or which stop;
+   - the handler's or SETVBV's A, X, Y and N, V, D, I, Z and C.
+5. Every ROM instruction of the VBI and SETVBV must run, except three after SETVBV's
+   always-taken BEQ at `$E889`.
+6. Five plants must fail: the handler's carry, the colour loop, the timer flags, the I check and
+   SETVBV's X.
+
+MEASURED: 2,240 cases over 28 states, among them 527 deferred VBIs, 855 XITVBVs and 395 SETVBVs,
+with no difference, and each plant failing.
 
 ## Takeover
 
 Rescue on Fractalus's plumbing ([donor changes](donor-changes.md)). After the DOS work, it saves
 the View, the copper's start-up list (`copinit`), DMACON and INTENA, before writing any of them.
 Then it turns off copper, bitplane and sprite DMA, leaving only the border colour, black. It
-masks the blitter interrupt, replaces exec's whole VERTB vector with a handler that clears its
-request and counts the vertical blanks, and turns off multitasking with `Forbid`.
+masks the blitter and copper interrupts, replaces the level-3 autovector (VBR + `$6C`; the VBR
+only on a 68010 or later) with `rt_level3`, and turns off multitasking with `Forbid`. Exec's
+level-3 handler would not do: the delivery needs the interrupt's own frame and every register.
 
 `handBack` undoes this in the reverse order:
 
 1. VERTB off;
 2. the display off;
 3. the copper back on `copinit`, run at once, with BPLCON3 set by hand;
-4. the vector restored;
+4. the autovector restored;
 5. DMACON and INTENA as saved;
 6. `Permit`, then the View.
 
@@ -145,6 +246,7 @@ request and counts the vertical blanks, and turns off multitasking with `Forbid`
 2. `amiga/diag_run.sh` runs `amiga/boot.gdb`, which breaks at the first instruction of `b_0706`
    and of `g_932D`. At each, it records A, X, Y, S, D and I and dumps the 64 KB of guest memory
    (`a6 − $8000`).
+   Then it runs on to the next stop and records the vertical blanks, RTCLOK and the stop.
 3. `tools/amiga_boot_check.py` checks the recorded states. Both must be recorded, and at each:
    - the RAM must equal the reference's under the runtime image's rule: a differing byte passes
      only inside a named OS range, written there by the OS;
@@ -152,12 +254,17 @@ request and counts the vertical blanks, and turns off multitasking with `Forbid`
 
    The other flags are not compared. The program keeps only the flags live at a leader (T6),
    and `make test-host` compares those.
+
+   From game-entry the game waits for RTCLOK, so the run on checks the VBI's delivery. It must
+   reach a stop, and RTCLOK must have advanced once per vertical blank counted, at least once.
 4. The controls, each of which must fail:
    - `tabmap`: a cold-start constant the game reads (lives);
    - `sector`: a moved sector shifted by a byte;
    - `coldst`: the loader's COLDST;
-   - `x`: the X register.
+   - `x`: the X register;
+  - `vbi`: one vertical blank without its RTCLOK tick.
 
 MEASURED: both states equal the reference outside the named ranges. At boot-loader only RTCLOK+2
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
-differ. The boot makes 255 sector reads, as on the reference.
+differ. The boot makes 255 sector reads, as on the reference. From game-entry, 5 vertical blanks
+and RTCLOK +5 later, the game stops at IRQEN.

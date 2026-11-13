@@ -3,14 +3,15 @@
 How the Amiga executable is built, run and probed on the target model (AmigaXDev's new-port
 playbook §6 and §10; its port toolchain and headless FS-UAE references). What the program does
 is in [runtime](runtime.md): so far, the translated boot from the user's ATR to the game's
-entry. `make test-amiga` proves the build, the launch and the boot.
+entry, and the game on from there with the VBI. `make test-amiga` proves the build, the launch,
+the quit and the boot.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/platform/amiga/GCCRuntime.cpp` | the program's entry (`_start`), `SysBase`, the C++ heap over `AllocMem` and `FreeMem`, `__cxa_pure_virtual` |
-| `src/platform/amiga/main.cpp`, `Takeover.cpp` | `main` and the takeover ([runtime](runtime.md)) |
+| `src/platform/amiga/main.cpp`, `Takeover.cpp`, `VbiDelivery.cpp` | `main`, the takeover and the VBI delivery's C half ([runtime](runtime.md)) |
 | `src/runtime/` | the runtime: the entries the generated program calls, the ATR, the OS ([runtime](runtime.md)) |
 | `build/gen/program.o` | the translated program, as `make gen` assembled it (`-m68000 -Felf`) |
 | `src/platform/amiga/framework/` | the framework, copied unchanged from `$AMIGA_FRAMEWORK` (`UPSTREAM.md`) |
@@ -75,8 +76,9 @@ Kickstart 3.1, which boots directory drives.
 - `dh1` holds the executable (`ALLEYCAT_EXE` names another) and the user's disk,
   `AlleyCat.atr`: the pinned ATR from `ref/`, checked against `manifest/originals.sha256`.
   `ALLEYCAT_ATR` names another file, or `none` for no disk (the controls).
-- `dh0` boots it. Its startup-sequence is `FAILAT 21`, `cd dh1:`, `AlleyCat >out.txt`, then an
-  echo of `$RC` into `dh1/quit.txt`.
+- `dh0` boots it. Its startup-sequence is `FAILAT 21`, `cd dh1:`, `AlleyCat >out.txt` with
+  `ALLEYCAT_ARGS` as the arguments (`QUITAFTER=n`, [runtime](runtime.md)), then an echo of
+  `$RC` into `dh1/quit.txt`.
   - `cd dh1:` and the bare name stay on separate lines: the gdb stub's trigger matches the
     name the shell runs.
   - `FAILAT 21` lets the echo run after a failed load or a nonzero code.
@@ -115,8 +117,7 @@ the game's ([runtime](runtime.md), "The boot check"); its dumps go to `$dumpdir`
    - a plant that takes the machine and runs guest code calling an entry that is not built
      (`gtia_w_colbk`, A = `$42`) must get that stop, with A in its record, give the machine
      back and return 10;
-   - the executable cut in half must fail to load (`rc 10`).
-
-   The build with the right disk is not among them: it waits in the game for the VBI, which is
-   not built yet.
+   - the executable cut in half must fail to load (`rc 10`);
+   - the build with `QUITAFTER=100` must quit from the VBI, during the boot, saying `quit:`,
+     with `rc 0`.
 5. `tools/amiga_boot.sh`: the boot check and its controls ([runtime](runtime.md)).
