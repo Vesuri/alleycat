@@ -136,7 +136,12 @@ def not_68000(insn) -> str | None:
 
 class Core:
     """Unicorn's M68000 model with the 68000's checks. Map memory, write code and data, and
-    `run()`; a check that fires stops the run and sets `fault`."""
+    `run()`; a check that fires stops the run and sets `fault`.
+
+    Stubs (`stubs`: address -> function(core) returning True to end the run there): the
+    function runs when execution reaches the address, before the instruction there (an `rts`
+    for a stub that returns). A run that ends at a stub sets `reached` and is no fault.
+    `watch` = (lo, hi): every byte the code writes in [lo, hi) is added to `written`."""
 
     def __init__(self):
         e = self.e = U.Engine(U.ARCH_M68K, U.MODE_BIG_ENDIAN, CPU_M68K_M68000)
@@ -145,12 +150,18 @@ class Core:
         self.checked: dict[int, str | None] = {}     # instruction address -> reason or None
         self.fault: str | None = None
         self.executed = 0
+        self.stubs: dict = {}
+        self.reached: int | None = None
+        self.watch: tuple[int, int] | None = None
+        self.written: set[int] = set()
 
         @U.MEM_CB
         def access(h, kind, addr, size, value, user):
             if size > 1 and addr & 1 and self.fault is None:
                 rw = "write" if kind == 17 else "read"     # UC_MEM_WRITE, UC_MEM_READ
                 self.stop(f"address error: {size}-byte {rw} at ${addr:x}")
+            if kind == 17 and self.watch and self.watch[0] <= addr < self.watch[1]:
+                self.written.update(range(addr, addr + size))
             return True
 
         @U.CODE_CB
@@ -161,6 +172,11 @@ class Core:
         @U.CODE_CB
         def code(h, addr, size, user):
             self.executed += 1
+            f = self.stubs.get(addr)
+            if f is not None and self.fault is None and f(self):
+                self.reached = addr
+                U.uc.uc_emu_stop(self.e.h)
+                return
             why = self.checked.get(addr, False)
             if why is False:
                 why = self.decode_check(addr)
@@ -214,12 +230,14 @@ class Core:
         """Run from `begin` to `until`; returns the fault or None. SR is written before A7
         (AmigaXDev port-toolchain: A7 is the active stack pointer)."""
         self.fault = None
+        self.reached = None
+        self.written = set()
         self.w("sr", sr)
         if sp is not None:
             self.w("a7", sp)
         err = self.e.start(begin, until, count)
         if err and self.fault is None:
             self.fault = f"unicorn: {U.uc.uc_strerror(err).decode()} at ${self.r('pc'):x}"
-        if self.fault is None and self.r("pc") != until:
+        if self.fault is None and self.reached is None and self.r("pc") != until:
             self.fault = f"stopped at ${self.r('pc'):x}, not ${until:x}"
         return self.fault

@@ -1,0 +1,9 @@
+counter,expected,reason
+full-flag materialization,6,"the three PHP/PLP pairs at $700D/$7010, $79B7/$79BB and $7A49/$7A4C: a PHP pushes every flag and a PLP restores every flag (T6)"
+dispatcher exit,3,"JMP ($02E0) at boot $07AB (RUNAD, T11) and the two RTS at depth 2, $308C and $374A (T10)"
+stop site,2,"annotations/stops.csv: boot $076F (JSR INITAD, never set) and game $6381 (JMP into data), neither reached on any map run"
+code-write check,4,"the opcode writers of annotations/self-modifying.csv: $1EFE, $3AB6, $454F and $48B0 (T12)"
+decimal helper,11,"the ADC and SBC sites where D is statically set (T7)"
+run-time D,48,"ADC and SBC sites whose D the decimal analysis leaves open, the handlers' among them: D comes from the interrupted code (T7)"
+masked shift,6,"the RTCLOK shifts LSR $12/ROR $13/ROR $14 twice at $376A-$3774: the runtime's VBI writes RTCLOK and a 68000 has no byte shift of memory (T13)"
+flag save,141,"flags saved to their carriers before a lowering that clobbers their place, as the lowering of this commit makes them (T6)"

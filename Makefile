@@ -8,7 +8,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts
+        contracts gen gen-check test-m68k test-blocks
 
 all: inspect
 
@@ -94,3 +94,19 @@ test-m68k-core:
 # makes if they are missing. Report in tmp/contracts/.
 contracts: $(REFRUN) $(ATR)
 	bash tools/contracts.sh
+
+# The translator (docs/translator-design.md): gen writes build/gen/ and prints the HLE table,
+# the audit and the coverage; gen-check holds G1 and G2; test-m68k runs the lowering against the
+# host 6502 core, test-blocks the generated program; each with its sabotage plants. On the
+# map's runs, which they make if they are missing. Reports in tmp/translate/.
+gen: $(REFRUN) $(ATR)
+	bash tools/translate.sh gen
+
+gen-check: $(REFRUN) $(ATR)
+	bash tools/translate.sh gen-check
+
+test-m68k: $(REFRUN) $(ATR) $(ORACLE)
+	bash tools/translate.sh test-m68k
+
+test-blocks: $(REFRUN) $(ATR) $(ORACLE)
+	bash tools/translate.sh test-blocks

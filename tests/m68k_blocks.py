@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""The generated program against the host 6502 core, block by block (`make test-blocks`,
+docs/translator-design.md "Tests").
+
+The text of both images exactly as `make gen` emits it (program mode: real labels, the flags
+flowing between instructions, the JSR/RTS protocol of T10, the compare chains of T11, the masked
+shifts of T13, the cold paths and far branches) is assembled once with the runtime entries as
+stubs. A block runs from a leader the survey runs executed to the next leader, or to a runtime
+entry, from a random state on the image's own memory:
+- 68000 side: the leader's label with its live flags in their homes (T6) and a native return
+  sentinel on a7; it stops at the first leader label it reaches (the entry's only on a second
+  visit), at the sentinel, or at a runtime entry. The chip entries and the checked paths' stubs
+  have plain-RAM semantics, as the core's memory is plain RAM.
+- 6502 side: the original bytes stepped on the host 6502 core until the PC is a leader, after
+  an RTS, RTI or BRK, after a handoff, or at an OS entry, a stop site or a code-write stop (T12).
+
+Compared: where both stopped (the guest PC of the label reached, the return address the native
+return carries, the OS entry, the dispatcher's stop when the 6502's target is no table target,
+a stop site, a code-write stop), A, X and Y (with X's and Y's bits 8-15 zero), S, all 64 KB of
+memory, the flags live at the leader reached (D and I always), and a dirty mark for every display
+byte written (T9). A handler's RTI returns to the delivery, which owns the frame: its PC and flags
+are not compared.
+
+The return protocol (T10): a block that ends at a JSR's callee then returns through the
+native return address the jsr pushed, once with the right guest bytes in d7/d6, which must reach
+the return site's label, and once with a wrong byte, which must reach rt_stop_ret.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import random
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tests"))
+import m68k_core as M  # noqa: E402
+import m68k_diff as D  # noqa: E402
+import m6502_diff as X  # noqa: E402
+from translator import chips, emit, gen, image, map as tmap  # noqa: E402
+from translator import lower as L  # noqa: E402
+from translator.decode import decode  # noqa: E402
+from translator.flags import TRACKED  # noqa: E402
+from translator.ir import FLAG_BIT  # noqa: E402
+from translator.support import TEXT as SUPPORT  # noqa: E402
+
+LABEL = re.compile(r"^([bg])_([0-9A-F]{4})(_d2)?:")
+IMG = {"b": "boot", "g": "game"}
+NATIVE_TOP = D.STATE + 0x90      # rt_native_top: a long holding the native stack's top
+SENTINELS = 4                    # native return sentinels (a PLA drop takes one, T10)
+STEPS = 400
+DISPATCH_RUNS = 32               # extra runs of each depth-2 RTS site's block
+
+
+class Program:
+    """The emitted program assembled with stubs, its labels and the analyses behind it."""
+
+    def __init__(self, capdir: Path, tmp: Path):
+        self.images, self.prog, self.units, _proof, _size = gen.build(capdir, tmp / "gen")
+        p = self.prog
+        self.os_addr = {v: a for a, v in p.os.items()}
+        names = [x for x in D.stub_names() if x != "rt_native_top"]
+        names += sorted(set(p.os.values())) + ["T_NRET"]
+        self.stub_at = {n: D.STUB + 4 * k for k, n in enumerate(names)}
+        labels: list[str] = []
+        body: list[str] = []
+        for n in image.IMAGES:
+            for ln in self.units[n].lines:
+                m = LABEL.match(ln)
+                if m:
+                    labels.append(ln.split(":", 1)[0])
+                body.append(ln)
+        src = [f"{k}\tequ\t${a:x}" for k, a in self.stub_at.items()]
+        src += [f"{k}\tequ\t${a:x}" for k, a in D.G.items()]
+        src += [f"rt_dirty\tequ\t${D.DIRTY:x}", f"{L.INTENA}\tequ\t${D.INTENA:x}",
+                f"rt_native_top\tequ\t${NATIVE_TOP:x}"]
+        src += [f"\torg\t${D.CODE:x}", "labels:"] + [f"\tdc.l\t{x}" for x in labels]
+        src += body + [SUPPORT]
+        text = "\n".join(src) + "\n"
+        key = hashlib.sha256(text.encode()).hexdigest()[:16]
+        out = tmp / f"program-{key}.bin"
+        self.code = out.read_bytes() if out.exists() else M.assemble(text, out)
+        # host -> [(image, guest, d2)]: an empty lowering (a CLC or SEC folded into the next
+        # instruction) shares its address with the next label
+        self.labels_at: dict[int, list[tuple[str, int, bool]]] = {}
+        self.host: dict[tuple[str, int], int] = {}
+        for k, lab in enumerate(labels):
+            h = int.from_bytes(self.code[4 * k:4 * k + 4], "big")
+            m = LABEL.match(lab + ":")
+            n, a, d2 = IMG[m.group(1)], int(m.group(2), 16), bool(m.group(3))
+            self.labels_at.setdefault(h, []).append((n, a, d2))
+            if not d2:
+                self.host[(n, a)] = h
+        self.starts = sorted(self.labels_at)
+        self.leaders = {n: p.leaders(n) for n in image.IMAGES}
+        self.dispatch_targets = {n: sorted({t for a in p.st[n].dispatches
+                                            for t in p.p[n].dispatch.get(a, ())})
+                                 for n in image.IMAGES}
+        self.stops_at = {h for h, ls in self.labels_at.items()
+                         if any(d2 or a in self.leaders[n] or a in p.cfgs[n].stops
+                                for n, a, d2 in ls)}
+
+    def stops(self, host: int | None, after=None) -> list[tuple[str, int]]:
+        """The leaders a stop at `host` stands for (labels of empty lowerings share an address);
+        with `after`, only those after it, the block's entry when the entry stops at once."""
+        ls = self.labels_at.get(host, [])
+        if after is not None:
+            k = next(j for j, (n, a, _) in enumerate(ls) if (n, a) == after)
+            ls = ls[k + 1:]
+        return [(n, a) for n, a, d2 in ls
+                if d2 or a in self.leaders[n] or a in self.prog.cfgs[n].stops]
+
+    def stopped(self, host: int | None, pc: int, after=None) -> tuple[str, int] | None:
+        """The leader at `host` the core's `pc` matches, or the first one."""
+        ls = self.stops(host, after)
+        return next((x for x in ls if x[1] == pc), ls[0] if ls else None)
+
+    def owner(self, host: int) -> tuple[str, int]:
+        """The guest instruction whose lowering holds a host address."""
+        lo, hi = 0, len(self.starts)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self.starts[mid] < host:
+                lo = mid + 1
+            else:
+                hi = mid
+        n, a, _ = self.labels_at[self.starts[lo - 1]][-1]
+        return n, a
+
+
+class Runner:
+    def __init__(self, pg: Program, rng: random.Random):
+        self.pg, self.rng = pg, rng
+        c = self.c = M.Core()
+        c.map(0, 0x100000)
+        c.map(D.GUEST, 0x10000)
+        c.map(D.CODE, 0x400000)
+        c.write(D.CODE, pg.code)
+        for n, a in pg.stub_at.items():
+            c.write(a, b"\x4e\x75\x4e\x71")         # rts; nop
+            c.stubs[a] = self.stub_fn(n)
+        c.write(NATIVE_TOP, (D.NATIVE).to_bytes(4, "big"))
+        self.leader_fn = self.at_leader
+        for h in pg.stops_at:
+            c.stubs[h] = self.leader_fn
+        c.watch = (D.GUEST, D.GUEST + 0x10000)
+        self.oracle = X.Oracle()
+        self.counts = Counter()
+        self.bad: list[str] = []
+        self.entry = None
+        self.entry_guest = None
+        self.chip_bad: str | None = None
+
+    def at_leader(self, core) -> bool:
+        pc = core.r("pc")
+        if pc == self.entry:
+            self.entry = None           # the entry stops only on a second visit, or at once
+            # when a later leader shares its address (the entry's lowering is empty)
+            self.at_once = bool(self.pg.stops(pc, self.entry_guest))
+            return self.at_once
+        return True
+
+    def stub_fn(self, name: str):
+        def gread(core, a):
+            return core.read(D.GUEST + (a & 0xFFFF), 1)[0]
+
+        def gwrite(core, a, v):
+            core.e.write(D.GUEST + (a & 0xFFFF), bytes([v & 0xFF]))
+
+        def setb(core, reg, v):
+            core.w(reg, (core.r(reg) & ~0xFF) | (v & 0xFF))
+
+        if name in (chips.INDEXED_R, chips.POINTER_R):
+            return lambda core: (setb(core, "d7", gread(core, core.r("d6"))), False)[1]
+        if name in (chips.INDEXED_W, chips.POINTER_W):
+            return lambda core: (gwrite(core, core.r("d6"), core.r("d7")), False)[1]
+        if name in chips.all_entries():
+            rw = name.split("_", 2)[1]
+
+            def access(core):
+                ret = int.from_bytes(core.read(core.r("a7"), 4), "big")
+                n, a = self.pg.owner(ret)
+                i = self.pg.prog.cfgs[n].insns[a]
+                try:
+                    ok = chips.entry(i.operand, rw) == name
+                except chips.ChipError:
+                    ok = False
+                if not ok:
+                    self.chip_bad = f"{name} called from the lowering of ${a:04X} {i.text()}"
+                    return True
+                if rw == "r":
+                    setb(core, "d7", gread(core, i.operand))
+                else:
+                    gwrite(core, i.operand, core.r("d7"))
+                return False
+            return access
+        return lambda core: True        # T_EXIT, T_RET, T_NRET, stops, OS entries
+
+    # -- one block ---------------------------------------------------------------------
+    def state(self, n: str, a: int):
+        rng = self.rng
+        pg = self.pg
+        mem = bytearray(pg.images[n].mem)
+        s = rng.randrange(0x20, 0xE0)
+        for k in range(0x100, 0x200):
+            if k > 0x100 + s:
+                mem[k] = rng.getrandbits(8)       # what the block may pull
+        targets = pg.dispatch_targets[n]
+        if targets and rng.random() < 0.5:        # a depth-2 RTS that finds its table (T11)
+            t = rng.choice(targets) - 1
+            mem[0x101 + s], mem[0x102 + s] = t & 0xFF, t >> 8 & 0xFF
+        a_, x, y, p = (rng.getrandbits(8) for _ in range(4))
+        p &= 0xCF
+        ds = pg.prog.d[n][a]
+        if ds in ({0}, {1}):
+            p = p & ~0x08 | (0x08 if ds == {1} else 0)
+        return mem, (a_, x, y, s, p)
+
+    def enter(self, n: str, a: int, mem, st) -> None:
+        c, rng = self.c, self.rng
+        a_, x, y, s, p = st
+        c.e.write(D.GUEST, bytes(mem))
+        c.e.write(D.STATE, bytes([rng.getrandbits(7) + 1 if p & 0x40 else 0,
+                                  0xFF if p & 0x08 else 0, 0xFF if p & 0x04 else 0]))
+        c.e.write(D.DIRTY, bytes(0x2000))
+        c.e.write(D.INTENA, b"\xc0\x00")
+        c.w("d0", rng.getrandbits(24) << 8 | a_)
+        c.w("d1", rng.getrandbits(16) << 16 | x)
+        c.w("d2", rng.getrandbits(16) << 16 | y)
+        c.w("d3", (0x80 if p & 0x80 else 0) | rng.getrandbits(7))
+        c.w("d4", 0 if p & 0x02 else rng.randrange(1, 256))
+        for r in ("d5", "d6", "d7", "a0", "a1", "a2", "a3", "a5"):
+            c.w(r, rng.getrandbits(32) & ~1)
+        c.w("a4", D.GUEST + 0x101 + s)
+        c.w("a6", D.A6)
+        sent = self.pg.stub_at["T_NRET"].to_bytes(4, "big") * SENTINELS
+        c.e.write(D.NATIVE - 4 * SENTINELS, sent)
+
+    def run6502(self, n: str, a: int, mem, st):
+        """Step the original; returns (why, regs, last instruction, code stop)."""
+        pg = self.pg
+        g = pg.prog.cfgs[n]
+        o = self.oracle
+        o.load(mem)
+        a_, x, y, s, p = st
+        r = X.Regs(a, a_, x, y, s, p)
+        last = None
+        for k in range(STEPS):
+            pc = r.pc
+            if k:
+                if pc >= image.RAM_END:
+                    return "os", r, last
+                if pc in g.stops:
+                    return "stop site", r, last
+                if pc in pg.leaders[n]:
+                    return "leader", r, last
+            if pc not in g.insns:
+                return "untranslated", r, last
+            i = g.insns[pc]
+            now = ctypes.string_at(o.mem + pc, i.size)
+            if now != bytes(mem[pc:pc + i.size]):
+                ob = pg.prog.forms.operand.get((n, pc))
+                if not ob or now[0] != mem[pc]:
+                    # the random state made the block store into code it then runs, which the
+                    # map shows never happens (T12): the 6502 runs other bytes
+                    return "self-write", r, last
+            if i.mnem == "BRK":
+                return "brk", r, i
+            if o.step(r) != X.A8_OK:
+                return "core", r, i
+            last = i
+            chk = pg.prog.forms.opcode.get((n, i.addr))
+            if chk and o.memory()[chk[0]] != chk[1]:
+                return "code", r, i
+            if i.addr in g.handoffs:
+                return "handoff", r, i
+            if i.mnem in ("RTS", "RTI"):
+                return i.mnem.lower(), r, i
+        return "steps", r, last
+
+    def flags68(self) -> dict[str, int]:
+        c = self.c
+        stb = c.read(D.STATE, 3)
+        return {"C": c.r("sr") >> 4 & 1, "N": c.r("d3") >> 7 & 1,
+                "Z": int(c.r("d4") & 0xFF == 0), "V": int(stb[0] != 0), "D": int(stb[1] != 0),
+                "I": int(stb[2] != 0)}
+
+    def compare(self, name: str, r, flags, mem_too: bool = True) -> list[str]:
+        c = self.c
+        diffs = []
+        a4 = c.r("a4") - (D.GUEST + 0x101)
+        for nm, want, got in (("A", r.a, c.r("d0") & 0xFF), ("X", r.x, c.r("d1") & 0xFFFF),
+                              ("Y", r.y, c.r("d2") & 0xFFFF), ("S", r.s, a4)):
+            if want != got:
+                diffs.append(f"{nm} core ${want:02X} 68000 ${got:02X}")
+        mine = self.flags68()
+        for f in sorted(set(flags) | {"D", "I"}) if flags is not None else ():
+            if mine[f] != r.p >> FLAG_BIT[f] & 1:
+                diffs.append(f"{f} core {r.p >> FLAG_BIT[f] & 1} 68000 {mine[f]}")
+        if mem_too:
+            om, gm = self.oracle.memory(), c.read(D.GUEST, 0x10000)
+            if om != gm:
+                bad = [k for k in range(0x10000) if om[k] != gm[k]]
+                diffs.append("memory " + ", ".join(f"${k:04X} core ${om[k]:02X} 68000 "
+                                                   f"${gm[k]:02X}" for k in bad[:4])
+                             + (f" (+{len(bad) - 4})" if len(bad) > 4 else ""))
+            dirty = c.read(D.DIRTY, 0x2000)
+            for w in sorted(c.written):
+                gaddr = w - D.GUEST
+                if L.mark_range(gaddr, gaddr):
+                    if not dirty[gaddr >> L.MARK_SHIFT]:
+                        diffs.append(f"display byte ${gaddr:04X} written without its mark")
+                        break
+                    self.counts["display bytes marked"] += 1
+        return diffs
+
+    def block(self, n: str, a: int) -> None:
+        pg, c = self.pg, self.c
+        prog = pg.prog
+        mem, st = self.state(n, a)
+        self.enter(n, a, mem, st)
+        entry = pg.host[(n, a)]
+        self.entry, self.entry_guest, self.at_once = entry, (n, a), False
+        self.chip_bad = None
+        fault = c.run(entry, 0xFFFFF0, sr=0x2700 | (0x10 if st[4] & 1 else 0)
+                      | self.rng.getrandbits(4), sp=D.NATIVE - 4 * SENTINELS, count=20000)
+        why, r, last = self.run6502(n, a, mem, st)
+        name = f"{n} ${a:04X} ({'; '.join(f'{k}={v:02X}' for k, v in zip('AXYSP', st))})"
+        self.counts["blocks"] += 1
+        if why == "self-write":
+            self.counts["random self-writes skipped"] += 1
+            return
+        if fault:
+            return self.fail(f"{name}: {fault}")
+        if self.chip_bad:
+            return self.fail(f"{name}: {self.chip_bad}")
+        at = c.reached
+        stub = {v: k for k, v in pg.stub_at.items()}.get(at)
+        lab = pg.stopped(at, r.pc, (n, a) if self.at_once else None)
+        out = None
+        if why in ("leader", "handoff") or (why in ("rts", "rti") and lab):
+            if lab is None or lab[1] != r.pc:
+                return self.fail(f"{name}: the core is at ${r.pc:04X} ({why}), the 68000 at "
+                                 f"{stub or (lab and f'{lab[0]} ${lab[1]:04X}')}")
+            tn = lab[0]
+            out = "leader"
+            live = prog.tracked(tn, r.pc)
+            if last is not None and last.mnem == "JSR":
+                # a callee's live-in is the union over its callers; this caller brings home the
+                # flags live at its JSR
+                live &= prog.tracked(n, last.addr)
+            diffs = self.compare(name, r, live)
+            if last is not None and last.mnem == "RTS" and last.addr in prog.st[n].dispatches:
+                self.counts["dispatched"] += 1
+            if not diffs and last is not None and last.mnem == "JSR" and last.addr not in \
+                    prog.cfgs[n].os_calls:
+                diffs = self.protocol(n, last)
+        elif why == "rts" and stub == "T_NRET":
+            pc = ((c.r("d6") & 0xFF) << 8 | (c.r("d7") & 0xFF)) + 1 & 0xFFFF
+            out = "native return"
+            diffs = [] if pc == r.pc else [f"return to ${pc:04X}, core ${r.pc:04X}"]
+            diffs += self.compare(name, r, prog.live[n].live_out(last.addr) & set(TRACKED))
+        elif why == "rti" and stub == "T_NRET":
+            out = "handler return"            # the delivery owns the frame, D and I
+            diffs = self.compare(name, r, None)
+        elif why == "rts" and stub == "rt_stop_dispatch":
+            out = "dispatcher stop"
+            ok = r.pc not in prog.p[n].dispatch.get(last.addr, ())
+            diffs = [] if ok else [f"the dispatcher stopped on table target ${r.pc:04X}"]
+        elif why == "os" and stub and stub.startswith("os_"):
+            out = "os entry"
+            want = pg.os_addr.get(stub)
+            diffs = [] if want == r.pc else [f"{stub} for the core's ${r.pc:04X}"]
+            diffs += self.compare(name, r, ())
+        elif why == "stop site" and stub == "rt_stop_site":
+            out = "stop site"
+            diffs = [] if c.r("d7") & 0xFFFF == r.pc else [f"stop site ${c.r('d7') & 0xFFFF:04X}"]
+        elif why == "code" and stub == "rt_stop_code":
+            out = "code-write stop"
+            diffs = []
+        elif why == "brk" and stub == "rt_stop_brk":
+            out = "brk stop"
+            diffs = []
+        else:
+            return self.fail(f"{name}: core {why} at ${r.pc:04X}, 68000 at "
+                             f"{stub or (lab and f'{lab[0]} ${lab[1]:04X}') or hex(at or 0)}")
+        self.counts[out] += 1
+        if diffs:
+            self.fail(f"{name} -> {out}: " + "; ".join(diffs))
+
+    def protocol(self, n: str, jsr) -> list[str]:
+        """Return through the native frame the jsr pushed (T10)."""
+        c, pg = self.c, self.pg
+        ret = jsr.addr + 2
+        a7 = c.r("a7")
+        nat = int.from_bytes(c.read(a7, 4), "big")
+        diffs = []
+        for wrong in (None, "lo", "hi"):
+            lo, hi = ret & 0xFF, ret >> 8
+            if wrong == "lo":
+                lo ^= 1 << self.rng.randrange(8)
+            elif wrong == "hi":
+                hi ^= 1 << self.rng.randrange(8)
+            c.w("d7", self.rng.getrandbits(24) << 8 | lo)
+            c.w("d6", self.rng.getrandbits(24) << 8 | hi)
+            self.entry = None
+            sr = c.r("sr")
+            fault = c.run(nat, 0xFFFFF0, sr=sr, sp=a7 + 4, count=200)
+            at = c.reached
+            stub = {v: k for k, v in pg.stub_at.items()}.get(at)
+            lab = pg.stopped(at, jsr.addr + 3)
+            if fault:
+                diffs.append(f"return ({wrong or 'right'} bytes): {fault}")
+            elif wrong is None:
+                if lab is None or lab[:2] != (n, jsr.addr + 3):
+                    diffs.append(f"the right return reached {stub or lab}")
+                else:
+                    self.counts["returns resumed"] += 1
+            elif stub != "rt_stop_ret":
+                diffs.append(f"a wrong {wrong} byte reached {stub or lab}")
+            else:
+                self.counts["return mismatches stopped"] += 1
+        return diffs
+
+    def fail(self, text: str) -> None:
+        self.counts["bad"] += 1
+        if len(self.bad) < 30:
+            self.bad.append(text)
+
+
+def blocks(pg: Program, survey: Path) -> list[tuple[str, int]]:
+    tr = tmap.Traces(survey)
+    out = []
+    for n in image.IMAGES:
+        ex = set(tr.exec.get(image.PHASE[n], {}))
+        out += [(n, a) for a in sorted(pg.leaders[n] & ex) if (n, a) in pg.host]
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("capdir", type=Path)
+    ap.add_argument("survey", type=Path)
+    ap.add_argument("--per", type=int, default=3, help="random states per leader")
+    ap.add_argument("--limit", type=int, default=0, help="at most this many leaders")
+    ap.add_argument("--seed", type=int, default=6502)
+    ap.add_argument("--tmp", type=Path, default=REPO / "tmp/m68k-blocks")
+    a = ap.parse_args(argv)
+    bad = M.verify_tools()
+    if bad:
+        print("\n".join(f"blocks: FAIL {b}" for b in bad))
+        return 1
+    a.tmp.mkdir(parents=True, exist_ok=True)
+    pg = Program(a.capdir, a.tmp)
+    todo = blocks(pg, a.survey)
+    if a.limit:
+        todo = todo[::max(1, len(todo) // a.limit)]
+    run = Runner(pg, random.Random(a.seed))
+    for n, addr in todo:
+        for _ in range(a.per):
+            run.block(n, addr)
+    # the depth-2 RTS sites (T10, T11): their blocks again, half of them finding their table
+    focus = sorted({(n, max(x for x in pg.leaders[n] if x <= s))
+                    for n in image.IMAGES for s in pg.prog.st[n].dispatches})
+    for n, addr in focus:
+        for _ in range(DISPATCH_RUNS):
+            run.block(n, addr)
+    for b in run.bad:
+        print("MISMATCH " + b)
+    k = run.counts
+    print(f"blocks: {len(todo)} executed leaders x {a.per} and {len(focus)} depth-2 RTS blocks x "
+          f"{DISPATCH_RUNS}: {k['blocks']} blocks, {k['bad']} mismatches")
+    print("blocks: ended at " + ", ".join(f"{x} {k[x]}" for x in (
+        "leader", "native return", "handler return", "dispatcher stop", "os entry",
+        "stop site", "code-write stop", "brk stop") if k[x]))
+    print(f"blocks: {k['dispatched']} depth-2 returns dispatched through their table; "
+          f"{k['random self-writes skipped']} random self-writes skipped")
+    print(f"blocks: return protocol: {k['returns resumed']} resumed, "
+          f"{k['return mismatches stopped']} mismatches stopped; "
+          f"{k['display bytes marked']} display bytes marked")
+    need = ("leader", "native return", "os entry", "returns resumed", "return mismatches stopped",
+            "dispatched", "dispatcher stop")
+    missing = [x for x in need if not k[x]]
+    ok = k["blocks"] and not k["bad"] and not missing
+    if missing:
+        print(f"blocks: FAIL no {', '.join(missing)}")
+    print(f"blocks: {'clean' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

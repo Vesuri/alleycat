@@ -2,8 +2,8 @@
 
 The translator, runtime and test contract. The decoder, the images and the CFG are built
 ([static map](static-map.md)), and so are the host 6502 oracle, the IR semantics checked
-against it ([6502 oracle](cpu-oracle.md)) and the host 68000 core ([host 68000
-core](m68k-core.md)); the rest is not. The structure follows
+against it ([6502 oracle](cpu-oracle.md)), the host 68000 core ([host 68000
+core](m68k-core.md)) and the 68000 backend (`make gen`); the runtime is not. The structure follows
 Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
 `manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
 written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
@@ -74,9 +74,17 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
   references, the dispatch table). Header: the SHA-256 of the translator sources, the
   annotations and the input image (G1, `make gen-check`).
 - One assembly unit: `vasm -Felf` for the host core, `-Fhunk` for the Amiga.
-- `make gen` prints the coverage (G6), the HLE table (G3) and the audits (spills,
-  full-flag materialisations, dispatcher exits, loud-stop sites) against
-  `tests/audit.csv`.
+- Branches are `.w`. Cold paths (return mismatches, code-write stops, flag trampolines, the
+  checked paths' hits) follow the next point the text does not fall into, so they stay in a
+  `.w` branch's range. A branch vasm still finds out of range is widened and the program
+  generated again until it assembles: a `bra` becomes a `jmp`, and a conditional branch goes to
+  a `jmp` in the cold lines, so its not-taken path is unchanged. MEASURED: 21 in the game.
+- `build/gen/cycles.csv` holds the static 68000 cycles of each emitted guest instruction,
+  not taken and taken (`translator/cycles.py`, from Motorola's timing tables).
+- `make gen` prints the coverage (G6), the HLE table (G3) and the audits against
+  `tests/audit.csv`, where a count above its expected value fails. They are full-flag
+  materialisations, dispatcher exits, stop sites, code-write checks, decimal helpers, run-time D
+  tests, masked shifts and flag saves. The register contract has no spill path.
 
 ### T4 Registers (decided)
 
@@ -91,7 +99,7 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
 | a7 | native stack | `jsr`/`rts` and interrupt delivery only |
 
 - X and Y are written only by byte operations (`move.b`, `addq.b`, `subq.b`), so bits 8–15
-  stay 0. This is a lowering rule: the G2 lint (item 12) rejects any `.w` or `.l` write to d1
+  stay 0. This is a lowering rule: the G2 lint (`make gen-check`) rejects any other write to d1
   or d2.
 - S never wraps out of page one, so `a4` needs no inline check. MEASURED: over every
   state dump of the 14 map runs, no page-one byte below `$01E7` was written after the OS's RAM
@@ -203,9 +211,14 @@ summary (the flags it reads first, and those it writes on every path).
   - 309 run binary;
   - 11 run decimal: the 7 measured sites (`$36F2`, `$3791`, `$379D`, `$740B`, `$7414`, and the
     VBI's `$5D0C`, `$5D14`) and 4 in code no run reaches (`$2D31`–`$2D6D`, after its own SED).
-- **Lowering:** decimal ADC and SBC lower to `abcd`/`sbcd`, with the NMOS 6502's carry and its
-  N, V and Z behaviour where they are read. Invalid BCD digits follow the oracle exactly
-  (`make test-6502`).
+- **Lowering:** a decimal ADC or SBC calls a support helper, `rt_adc_d` or `rt_sbc_d`
+  (`translator/support.py`). It has the NMOS 6502's exact semantics: carry, N, V and Z as the
+  oracle computes them, and invalid BCD digits included. `abcd` and `sbcd` were not used. DERIVED from
+  the M68000 manual: their N and V are undefined and their Z is sticky, while the NMOS 6502
+  derives N, V and Z from its intermediate sums, and their results for invalid digits differ
+  from the 6502's. The sites are few: MEASURED by `make gen`, 11 helper
+  sites and 48 run-time tests. `make test-m68k`'s bcd corpus runs every A, operand and carry,
+  with D static and tested at run time.
 - **Handlers** run with the interrupted D. Neither the 6502 nor the OS clears it on the way
   in: DERIVED from the ROM in the reference image, since the NMI entry (`$E891`) and VBI
   stage 1 (`$E71D` to `JMP (VVBLKD)` at `$E829`) run no CLD.
@@ -257,9 +270,12 @@ summary (the flags it reads first, and those it writes on every path).
 
 ### T9 Display stores (decided)
 
-A store that may hit display, character-set or PM memory marks the presenter's dirty lines,
-at the store's width. A run of stores marks once. The ranges ([external
-surface](external-surface.md)) go into `annotations/display.csv` with the lowering (item 12):
+A store that may hit display, character-set or PM memory marks the presenter's dirty lines:
+after the store, `rt_dirty` gets a non-zero byte for its 8-byte granule (one byte per 8 guest
+bytes, 8 KB). Every such store marks; runs are not merged. DERIVED: a static mark is one
+`st abs.l` (20 cycles), and merging a run would need a liveness pass over the stores for at most
+25 static sites. The ranges ([external surface](external-surface.md)) are in
+`annotations/display.csv`:
 - screen memory `$B800–$BBEF`, `$A600–$A6C7`, `$5C30–$5C57` and `$7304–$732B`;
 - the character sets at `$5000`, `$8000` and `$B800`;
 - PM memory `$A300–$A7FF`.
@@ -272,8 +288,11 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
 | constant address in a range | 8 screen, 17 PM | a static mark |
 | indexed, with a base range that meets a range | 48 screen, 52 PM, 6 character set | a computed mark |
 | indexed, with a base range that meets no range | 298 | none |
-| indirect | 75 | a page-table lookup on the effective address, then a computed mark |
+| indirect | 75 | a computed mark on the effective address, always: `rt_dirty` covers all 64 KB, and the presenter reads only the display granules |
 
+- MEASURED by `make gen`: 25 static and 186 computed marks, the boot's included. `make
+  test-m68k` and `make test-blocks` check that every display byte the 68000 side writes has its
+  mark.
 - **Display lists are not marked.** The presenter re-walks the display list each frame (a few
   dozen bytes), since the game rewrites the one at `$0642`.
 - Without marks, the presenter would have to compare whole frames, which Rescue on Fractalus
@@ -369,7 +388,7 @@ writes are MEASURED and classified ([static map](static-map.md),
   and 11 INC/DEC, and with no shift read-modify-write.
 - Each of these lowers to a single memory-touching 68000 instruction (a store, a read, or
   `addq.b`/`subq.b` to memory), so each is atomic against an interrupt, as on the 6502.
-- The handlers make 33 indexed stores. They include the chip sites of T8; the proof in item 12
+- The handlers make 33 indexed stores. They include the chip sites of T8; the proof (`make gen`)
   classifies the rest.
 - Every handler ends at depth 0, with an RTI or XITVBV (T10).
 
@@ -387,10 +406,20 @@ writes are MEASURED and classified ([static map](static-map.md),
     page-one absolute access, `LDA $01D3,Y` at `$4536`, reads BOOTAD.
   - So page one below S is dead, and the comparisons mask it.
   - Pointer accesses that might reach page one are checked by the host monitor.
-- **The generation-time proof** (`irq` in item 12) re-derives this footprint, the handlers' D
-  and their register transparency. A guest instruction that meets the footprint and lowers to
-  several memory-touching 68000 instructions fails generation. A host monitor checks every
-  access (SWOTL `docs/irq-plan.md`).
+- **The generation-time proof** (`translator/irq.py`, run by `make gen`) re-derives this
+  footprint and the handlers' D, and adds the OS RAM the runtime's own interrupt services write:
+  the VBI's RTCLOK, attract state, timers and controller shadows, and the keyboard's CH, KEYDEL
+  and SRTIMR. It counts each main-code instruction's guest-memory lines against a model of its
+  touches. A guest instruction that touches the footprint twice fails generation, with one
+  exception below. A host monitor checks every access (SWOTL `docs/irq-plan.md`).
+- **Masked shifts.** MEASURED by `make gen`: 770 main-code instructions touch the footprint
+  once. Six touch it twice: `LSR $12`/`ROR $13`/`ROR $14`, twice, at `$376A–$3774`, shifting
+  RTCLOK, which the runtime's VBI advances. A 68000 has no byte shift of memory, so the load,
+  shift and store run with interrupts masked. `move.w #$4000` to INTENA (`rt_intena`, the
+  Amiga's `$DFF09A`, writable in user mode) comes before the load, and `#$C000` after the store.
+  This assumes main code runs with INTENA's master bit set. The proof checks the bracket in the
+  lowering, and `make test-m68k` checks the masked form against the oracle and that INTENA ends
+  at `$C000`. DERIVED cost: 40 cycles each, at six sites in one room's code.
 
 **Sync points in the test harness:** host and replay runs take the reference's NMIs at the
 reference's recorded points.
@@ -440,9 +469,9 @@ oracle](cpu-oracle.md)).
 ## Components
 
 Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`,
-`interp` and the host 68000 core. The rest is to be built in phase 4 ([open work](open-work.md)
-items 12–14). Copied where
-[donors](donors.md) says the donor module is neutral; the rest is new.
+`interp`, the host 68000 core and the 68000 backend. The runtime is to be built from phase 5
+([open work](open-work.md)). Copied where [donors](donors.md) says the donor module is
+neutral; the rest is new.
 
 | Module | Role | Source |
 |---|---|---|
@@ -454,12 +483,16 @@ items 12–14). Copied where
 | `translator/ir.py`, `sem.py` | built: IR ops; lifting of every decoded instruction | `ir` from the donor, 6502 contents; `sem` new on the donor's builder |
 | `translator/interp.py` | built: host IR interpreter (the semantics under test) | donor structure, new 6502 state |
 | `tests/m68k_core.py`, `uc.py` | built: the host 68000 core, Unicorn's M68000 model with the odd-address, instruction and exception checks, and `assemble` (vasm `-m68000`) ([host 68000 core](m68k-core.md)) | `uc.py` copied from the donor; the core new on its `M68k` class |
-| `translator/flags.py` | flag demand and CCR reuse, carry polarity (T6) | donor framework |
-| `translator/lower.py` | one instruction → 68000 text under T4–T9 | new |
-| `translator/emit.py` | program mode: leaders, labels, transfers, calls (T10), dispatch (T11), `program.s` | donor framework |
-| `translator/smc.py` | T12 forms | new |
-| `translator/irq.py` | the T13 footprint proof | donor structure, new analysis |
-| `translator/gen.py`, `check.py` | `make gen`, coverage, G1 header and regeneration check, G2 lint | donor |
+| `translator/flow.py` | built: the program analyses: stack depth, routines, flag liveness with summaries, decimal mode, per-instruction live flags (T6, T7, T10) | moved from `tools/contracts.py` |
+| `translator/flags.py` | built: flag places, effects of emitted lines, carry polarity, moving flags home (T6) | donor framework, new places |
+| `translator/chips.py` | built: the chip registers and their runtime entries (T8) | new |
+| `translator/support.py` | built: the decimal helpers `rt_adc_d`, `rt_sbc_d` (T7) | new |
+| `translator/lower.py` | built: one instruction → 68000 text under T4–T14, test and program modes | new |
+| `translator/emit.py` | built: program mode: leaders, labels, transfers, calls (T10), dispatch (T11), cold paths, far branches, `program.s` | donor framework |
+| `translator/smc.py` | built: T12 forms | new |
+| `translator/irq.py` | built: the T13 footprint proof, the masked shifts | donor structure, new analysis |
+| `translator/cycles.py` | built: the static 68000 cycle table | new |
+| `translator/gen.py`, `check.py` | built: `make gen`, coverage, audit, G1 header and regeneration check, G2 lint | donor |
 | `translator/compute.py` | `kind=compute` HLE rows, if any are authorized | donor |
 | `src/runtime/` | OS services, SIO from the ATR, chip models, interrupt delivery | RoF for the chip models ([donors](donors.md)); the rest new |
 | `tests/` | the oracles below | donor harness structure |
@@ -474,9 +507,11 @@ In use ([static map](static-map.md)):
 - written by `make map`: `indirect.csv` (site → traced targets) and `self-modifying.csv`
   (T12 sites, bytes and classes).
 
-To come: `tables.csv` (jump and RTS-dispatch tables sized by evidence), `display.csv` (T9
-ranges) and `hle.csv` (T15). The interrupt proof adds its bounds and sync files when T13 is
-settled.
+- by hand: `display.csv` (the T9 ranges) and `hle.csv` (T15, G3: empty, a row per owner
+  authorization).
+
+To come: `tables.csv` (jump and RTS-dispatch tables sized by evidence), if a table needs sizing
+beyond the traced targets.
 
 ## Tests
 
@@ -486,10 +521,10 @@ settled.
 | `make test-6502` | the IR interpreter, instruction by instruction (random, boundary and every decimal ADC/SBC immediate) and on the images' short blocks, with access probes and its sabotage plants ([6502 oracle](cpu-oracle.md)) | the host 6502 core (`make oracle`) |
 | `make contracts` | the measurements behind T4–T13: stack depth, flag liveness with routine summaries, decimal mode, addressing, the handlers' footprint; expected exceptions listed with their reasons, and controls that clearing a list fails | the images, their CFGs and the map runs' state dumps |
 | `make test-m68k-core` | the host 68000 core: bare-model controls, 68000 controls and plants for odd addresses, 68020 forms, CPU directives and exceptions ([host 68000 core](m68k-core.md)) | the 68000's address-error and instruction rules |
-| `make test-m68k` | each lowered instruction and short block in test mode (every exit through a stub, all flags live) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
-| `make test-blocks` | the generated program as emitted, from executed leaders to the first transfer, random states; the call and return protocol | the same |
-| `make test-sabotage` | plants in every oracle above, each must fail (lesson 41) | — |
-| `make test-guards` | G1 and G2 plants | — |
+| `make gen` | generation: the interrupt proof, the program assembled, the HLE table, the audit against `tests/audit.csv`, and the coverage of every executed instruction start of the 14 survey runs | the survey runs |
+| `make gen-check` | G1: headers, digests and byte-identical regeneration; G2: the register and CPU-directive lint of the generated text and the guest-name lint of hand-written code; with the generation and guardrail plants | — |
+| `make test-m68k` | each lowered instruction in test mode (forms, boundary, every decimal ADC/SBC immediate, masked shifts) and the images' short blocks; every exit through a stub, the live flags compared; with the lowering plants (`tests/m68k_sabotage.py`, lesson 41) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
+| `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks; with the program plants | the same |
 | `make test-host` | the whole program and a runtime stub on the host 68000 core, with the reference's I/O reads and NMIs replayed; registers and RAM at every NMI and named state | atari800 tapes (`reference/tapes.txt`) |
 | `make test-amiga` | replay builds on the FS-UAE A500 model: RAM at the named states, decoded bitplanes and sprites | atari800 tapes and crops |
 

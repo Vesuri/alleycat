@@ -135,3 +135,8 @@ the oracle, with its sabotage plants.
 68000 instructions only, exceptions. `make contracts` measures what the translator contracts
 rest on (`tools/contracts.py`): stack depth, flag liveness, decimal mode, addressing and the
 handlers' footprint.
+`make gen` translates both images into `build/gen/` (`translator/gen.py`) and prints the
+interrupt proof, the HLE table, the audit and the coverage; `make gen-check` holds G1 and G2.
+`make test-m68k` checks the lowering instruction by instruction and on short blocks, and
+`make test-blocks` the generated program block by block, against the oracle, each with its
+sabotage plants.

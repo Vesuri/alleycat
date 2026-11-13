@@ -33,11 +33,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from translator import cfg as C, image  # noqa: E402
 from translator.decode import BRANCHES  # noqa: E402
-from translator.ir import FLAG_KINDS, FLAGS, T  # noqa: E402
-from translator.sem import lift  # noqa: E402
-
-VBI_SITE, DLI_SITE = 0xE829, 0xE896          # the OS's JMP (VVBLKD) and JMP (VDSLST)
-XITVBV = 0xE462
+from translator.flow import (Flags, Program, Routines, Stack, closure, decimal,  # noqa: E402
+                             h)
+from translator.ir import FLAGS, T  # noqa: E402
 CHIPS = (0xD000, 0xD7FF)
 ROM = ((0xC000, 0xCFFF), (0xD800, 0xFFFF))
 DISPLAY = {   # docs/external-surface.md, "Display"; display lists are re-walked, not marked (T9)
@@ -45,7 +43,6 @@ DISPLAY = {   # docs/external-surface.md, "Display"; display lists are re-walked
     "charset": ((0x5000, 0x53FF), (0x8000, 0x83FF), (0xB800, 0xBBFF)),
     "pm": ((0xA300, 0xA7FF),),
 }
-ALL = frozenset(FLAGS)
 # Depth conflicts the contract accepts (DERIVED from the code, docs/translator-design.md T10):
 # any other conflict fails.
 EXPECTED_CONFLICTS = {
@@ -67,154 +64,8 @@ EXPECTED_CYCLES = {
 NEVER, OS_CLEAR = 0xFFFFFFFF, 0xF032          # writer.bin: never written; the OS's RAM clear
 
 
-def h(v: int) -> str:
-    return f"${v:04X}"
-
-
 def hits(lo: int, hi: int, ranges) -> bool:
     return any(lo <= b and a <= hi for a, b in ranges)
-
-
-class Program:
-    """One image's CFG with the roots, routines and per-instruction successors."""
-
-    def __init__(self, g: C.Cfg, ann: C.Annotations):
-        self.g, self.ann, self.name = g, ann, g.image.name
-        ins = g.insns
-        self.handlers: dict[int, str] = {}
-        for (img, site), (kind, targets) in ann.indirect.items():
-            if img == self.name and site in (VBI_SITE, DLI_SITE):
-                for t in targets:
-                    self.handlers[t] = "vbi" if site == VBI_SITE else "dli"
-        for a, why in ann.entries[self.name].items():
-            if why.startswith("a deferred VBI"):
-                self.handlers[a] = "vbi"
-            elif why.startswith("a DLI handler"):
-                self.handlers[a] = "dli"
-        self.dispatch = {s: ts for (img, s), (k, ts) in ann.indirect.items()
-                         if img == self.name and k == "rts-dispatch"}
-        self.callees = sorted(set(g.calls.values()))
-        # main-code roots at depth 0: the entries, handoff targets and RTS-dispatch targets
-        self.mains = sorted(a for a in g.seeds if a in ins and a not in self.handlers)
-        self.roots = self.mains + sorted(self.handlers) + self.callees
-        self.ops = {a: lift(i) for a, i in ins.items()}
-
-    def flow_succ(self, a: int) -> list[int]:
-        """Successors within a routine: a JSR steps to its return site."""
-        i, ins = self.g.insns[a], self.g.insns
-        nxt = a + i.size
-        m = i.mnem
-        if m in BRANCHES:
-            out = [nxt, i.target]
-        elif m == "JSR":
-            out = [] if a in self.g.handoffs else [nxt]
-        elif m == "JMP" and i.mode == "abs":
-            out = [] if a in self.g.handoffs or a in self.g.os_calls else [i.target]
-        elif m == "JMP":
-            out = list(self.g.succ.get(a, []))
-        elif m in ("RTS", "RTI"):
-            out = []
-        else:
-            out = [nxt]
-        return [s for s in out if s in ins]
-
-
-# ---- stack ---------------------------------------------------------------------------------
-
-class Stack:
-    """Depth after the innermost pending return address (or interrupt frame), per instruction."""
-
-    def __init__(self, p: Program):
-        self.p = p
-        ins = p.g.insns
-        self.depth: dict[int, int] = {}
-        self.conflicts: list[int] = []
-        self.seen_at: dict[int, set[int]] = {}
-        self.cycles: set[int] = set()
-        self.bad: list[str] = []
-        self.returns, self.dispatches, self.drops = [], [], []
-        self.tsx = [a for a, i in ins.items() if i.mnem == "TSX"]
-        self.txs = [a for a, i in ins.items() if i.mnem == "TXS"]
-        work = [(r, 0) for r in p.roots]
-        while work:
-            a, d = work.pop()
-            if a in self.depth:
-                if self.depth[a] != d:
-                    self.conflicts.append(a)
-                    self.seen_at.setdefault(a, {self.depth[a]}).add(d)
-                    if a in p.dispatch and d == 2:      # the dispatching path of a shared RTS
-                        self.step(a, d)
-                continue
-            self.depth[a] = d
-            for s, ds in self.step(a, d):
-                work.append((s, ds))
-        self.drops = sorted(set(self.drops))
-
-    def step(self, a: int, d: int):
-        i = self.p.g.insns[a]
-        m = i.mnem
-        if m in ("PHA", "PHP"):
-            d += 1
-        elif m in ("PLA", "PLP"):
-            d -= 1
-        if m == "RTS":
-            if d == 0:
-                self.returns.append(a)
-            elif d == 2 and a in self.p.dispatch:
-                self.dispatches.append(a)
-                return [(t, 0) for t in self.p.dispatch[a] if t in self.p.g.insns]
-            else:
-                self.bad.append(f"RTS {h(a)} at depth {d}")
-            return []
-        if m == "RTI" and d != 0:
-            self.bad.append(f"RTI {h(a)} at depth {d}")
-        if m == "JMP" and i.mode == "abs" and self.p.g.os_calls.get(a) == XITVBV and d != 0:
-            self.bad.append(f"JMP XITVBV {h(a)} at depth {d}")
-        if d == -2:                     # a PLA PLA has dropped the pending return address
-            self.drops.append(a)
-            d = 0
-        elif d < -2:
-            self.bad.append(f"{h(a)} pulls past the frame (depth {d})")
-            return []
-        if d == -1 and m != "PLA" and not (self.p.g.insns.get(a + 1) and
-                                           self.p.g.insns[a + 1].mnem == "PLA"):
-            self.bad.append(f"{h(a)}: one byte of the return address pulled (depth -1)")
-        return [(s, d) for s in self.p.flow_succ(a)]
-
-    def use(self) -> dict[int, int]:
-        """Each root's static stack use in bytes: its own depth plus its calls' (a call
-        adds its 2-byte return address)."""
-        memo: dict[int, int] = {}
-        active: set[int] = set()
-
-        def walk(r: int) -> int:
-            if r in memo:
-                return memo[r]
-            if r in active:
-                self.cycles.add(r)
-                return 0
-            active.add(r)
-            best, seen, work = 0, set(), [r]
-            while work:
-                a = work.pop()
-                if a in seen or a not in self.depth:
-                    continue
-                seen.add(a)
-                d = max(self.depth[a], 0)
-                i = self.p.g.insns[a]
-                if a in self.drops:             # the code after it runs in the outer frame
-                    continue
-                if i.mnem in ("PHA", "PHP"):
-                    d += 1
-                best = max(best, d)
-                if i.mnem == "JSR" and a in self.p.g.calls:
-                    best = max(best, d + 2 + walk(self.p.g.calls[a]))
-                work += self.p.flow_succ(a)
-            active.discard(r)
-            memo[r] = best
-            return best
-
-        return {r: walk(r) for r in self.p.roots}
 
 
 def lowest_stack_write(survey: Path) -> tuple[int, str] | None:
@@ -230,248 +81,6 @@ def lowest_stack_write(survey: Path) -> tuple[int, str] | None:
                                f"{f.parent.name}, writer ${w[a]:X}")
                 break
     return best
-
-
-# ---- routines and returns -------------------------------------------------------------------
-
-class Routines:
-    """Each root's instructions (a JSR steps over its callee), its RTS sites, and whether an RTS
-    is reached after a dropped frame (it then returns to a caller's caller)."""
-
-    def __init__(self, p: Program, st: Stack):
-        self.members: dict[int, set[int]] = {}
-        self.rts: dict[int, set[int]] = defaultdict(set)        # RTS -> roots that reach it
-        self.after_drop: set[int] = set()
-        drops = set(st.drops)
-        for r in p.roots:
-            seen, work = set(), [(r, False)]
-            mem = set()
-            while work:
-                a, dropped = work.pop()
-                if (a, dropped) in seen:
-                    continue
-                seen.add((a, dropped))
-                mem.add(a)
-                i = p.g.insns[a]
-                if i.mnem == "RTS" and a not in p.dispatch:
-                    if dropped:
-                        self.after_drop.add(a)
-                    else:
-                        self.rts[a].add(r)
-                nd = dropped or a in drops
-                work += [(s, nd) for s in p.flow_succ(a)]
-            self.members[r] = mem
-        self.callers: dict[int, list[int]] = defaultdict(list)  # root -> JSR sites
-        for site, t in p.g.calls.items():
-            self.callers[t].append(site)
-
-
-# ---- flags ----------------------------------------------------------------------------------
-
-def rw(ops) -> tuple[frozenset, frozenset]:
-    r, w = set(), set()
-    for o in ops:
-        if o.op == "flag":
-            r.add(o.args[0])
-        elif o.op == "setflag":
-            w.add(o.args[0])
-        elif o.op == "flags":
-            w |= FLAG_KINDS[o.args[0]]
-    return frozenset(r), frozenset(w)
-
-
-class Flags:
-    """Flag liveness with routine summaries: a JSR's live-in is what its callee reads first plus
-    what is live at its return site and not written on every path through the callee. Inside a
-    routine an RTS has nothing live after it; that is what makes the callee's live-in its first
-    reads."""
-
-    def __init__(self, p: Program, rt: Routines):
-        self.p, self.rt = p, rt
-        ins = p.g.insns
-        self.r, self.w = {}, {}
-        for a in ins:
-            self.r[a], self.w[a] = rw(p.ops[a])
-        self.succ: dict[int, list[int]] = {}
-        self.exit_all: set[int] = set()         # live-out is every flag (unknown continuation)
-        self.call: dict[int, int] = {}          # JSR site -> callee
-        for a, i in ins.items():
-            m = i.mnem
-            if m == "JSR" and a in p.g.calls and p.g.calls[a] in ins:
-                self.call[a] = p.g.calls[a]
-                s = [a + 3] if a + 3 in ins else []
-            elif m == "RTS" and a in p.dispatch:
-                s = [t for t in p.dispatch[a] if t in ins]
-            elif m == "RTS":
-                s = []
-                if a in rt.after_drop:
-                    self.exit_all.add(a)
-            elif m == "RTI" or (m == "JMP" and p.g.os_calls.get(a) == XITVBV):
-                s = []                          # P comes back from the stack: nothing live
-            elif a in p.g.handoffs:
-                s = []
-                self.exit_all.add(a)
-            else:
-                s = p.flow_succ(a)
-            self.succ[a] = s
-        self.kill = self.must_write()
-        self.live_in: dict[int, frozenset] = {a: frozenset() for a in ins}
-        changed = True
-        while changed:
-            changed = False
-            for a in sorted(ins, reverse=True):
-                out = self.live_out(a)
-                if a in self.call:
-                    c = self.call[a]
-                    new = self.live_in[c] | (out - self.kill[c])
-                else:
-                    new = self.r[a] | (out - self.w[a])
-                if new != self.live_in[a]:
-                    self.live_in[a] = new
-                    changed = True
-        self.preds: dict[int, list[int]] = defaultdict(list)
-        for a, ss in self.succ.items():
-            for s in ss:
-                self.preds[s].append(a)
-        for a, c in self.call.items():
-            self.preds[c].append(a)
-
-    def must_write(self) -> dict[int, frozenset]:
-        """Per callee: the flags written on every path from its entry to each of its RTS
-        (greatest fixpoint, nested calls by their own summaries)."""
-        ins = self.p.g.insns
-        kill = {c: ALL for c in self.p.callees if c in ins}
-        changed = True
-        while changed:
-            changed = False
-            for c in kill:
-                w_in: dict[int, frozenset] = {c: frozenset()}
-                order = [c]
-                k = 0
-                ends = []
-                while k < len(order):
-                    a = order[k]
-                    k += 1
-                    cur = w_in[a]
-                    out = cur | (kill.get(self.call[a], ALL) if a in self.call else self.w[a])
-                    if ins[a].mnem == "RTS" and a not in self.p.dispatch:
-                        ends.append(out)
-                    for s in self.succ[a]:
-                        if s not in w_in:
-                            w_in[s] = out
-                            order.append(s)
-                        elif not w_in[s] <= out:
-                            w_in[s] = w_in[s] & out
-                            order.append(s)
-                new = frozenset.intersection(*ends) if ends else ALL
-                if new != kill[c]:
-                    kill[c] = new
-                    changed = True
-        return kill
-
-    def live_out(self, a: int) -> frozenset:
-        if a in self.exit_all:
-            return ALL
-        return frozenset().union(*(self.live_in[s] for s in self.succ[a]))
-
-    def leaders(self) -> set[int]:
-        g, ins = self.p.g, self.p.g.insns
-        out = set(self.p.roots) | {i.target for i in ins.values() if i.mnem in BRANCHES}
-        out |= g.return_sites() & set(ins)
-        out |= {t for ts in self.p.dispatch.values() for t in ts}
-        out |= {a for a in ins if len(self.preds[a]) > 1}
-        return out & set(ins)
-
-    def carry_setters(self) -> dict[int, set[int | str]]:
-        """For each C reader, the instructions whose C reaches it ('entry' for a root, 'call'
-        for a callee that may leave C as it found it is not distinguished: a callee that
-        writes C on every path counts as the setter)."""
-        ins = self.p.g.insns
-        reach: dict[int, frozenset] = {a: frozenset() for a in ins}
-        for r in self.p.roots:
-            reach[r] = reach[r] | {"entry"}
-        changed = True
-        while changed:
-            changed = False
-            for a in sorted(ins):
-                cur = reach[a]
-                if a in self.call:
-                    c = self.call[a]
-                    out = frozenset({a}) if "C" in self.kill[c] else cur | {a}
-                    targets = self.succ[a]
-                else:
-                    out = frozenset({a}) if "C" in self.w[a] else cur
-                    targets = self.succ[a]
-                for s in targets:
-                    if not out <= reach[s]:
-                        reach[s] = reach[s] | out
-                        changed = True
-        return {a: set(reach[a]) for a in ins if "C" in self.r[a]}
-
-
-# ---- decimal mode ---------------------------------------------------------------------------
-
-def decimal(p: Program, fl: Flags, entry_d: int | None) -> dict[int, set]:
-    """D before each instruction: a set of 0, 1 and None (unknown). A call passes D into its
-    callee; its return site gets D from the callee's RTS sites."""
-    ins = p.g.insns
-    d: dict[int, set] = {a: set() for a in ins}
-    for r in p.mains:
-        d[r].add(entry_d)
-    for r in p.handlers:
-        d[r].add(None)
-    rts_of: dict[int, list[int]] = defaultdict(list)
-    for a, roots in fl.rt.rts.items():
-        for r in roots:
-            rts_of[r].append(a)
-    changed = True
-    while changed:
-        changed = False
-        for a in sorted(ins):
-            m = ins[a].mnem
-            cur = d[a]
-            if m == "PLP":
-                php = matching_php(p, fl, a)
-                out = set(d[php]) if php is not None else {None}
-            else:
-                out = {0} if m == "CLD" else {1} if m == "SED" else {None} if m == "RTI" \
-                    else set(cur)
-            pushes = [(s, out) for s in fl.succ[a]]
-            if a in fl.call:
-                c = fl.call[a]
-                back = set().union(*(d[x] for x in rts_of[c])) if rts_of[c] else set()
-                pushes = [(c, out)] + [(s, back) for s in fl.succ[a]]
-            for s, v in pushes:
-                if not v <= d[s]:
-                    d[s] |= v
-                    changed = True
-    return d
-
-
-def matching_php(p: Program, fl: Flags, a: int) -> int | None:
-    """The PHP whose byte the PLP at `a` pulls: in straight-line code before it, with as many
-    pushes as pulls between (no leader between)."""
-    ins = p.g.insns
-    by_end = {b + i.size: b for b, i in ins.items()}
-    lead = fl.leaders()
-    k, bal = a, 0
-    for _ in range(16):
-        if k in lead:
-            return None
-        b = by_end.get(k)
-        if b is None:
-            return None
-        m = ins[b].mnem
-        if m in ("PHA", "PHP"):
-            if bal == 0:
-                return b if m == "PHP" else None
-            bal -= 1
-        elif m in ("PLA", "PLP"):
-            bal += 1
-        elif m in ("JSR", "RTS", "RTI", "JMP") or m in BRANCHES:
-            return None
-        k = b
-    return None
 
 
 def first_readers(fl: Flags, root: int, flag: str) -> list[int]:
@@ -622,8 +231,8 @@ def report(images, ann, survey: Path, capdir: Path) -> list[str]:
             if r in ins:
                 for x in f.live_in[r]:
                     rets[x] += 1
-        say(f"flags {n}: JSRs with a flag live into the callee: {dict(calls_in) or 'none'}; "
-            f"return sites with a flag live: {dict(rets) or 'none'}")
+        say(f"flags {n}: JSRs with a flag live into the callee: {dict(sorted(calls_in.items())) or 'none'}; "
+            f"return sites with a flag live: {dict(sorted(rets.items())) or 'none'}")
         roots = {r: sorted(f.live_in[r]) for r in p[n].handlers}
         say(f"flags {n}: live at handler entries: "
             + (" ".join(f"{h(r)} {''.join(v) or '-'}" for r, v in sorted(roots.items()))
@@ -741,19 +350,6 @@ def report(images, ann, survey: Path, capdir: Path) -> list[str]:
     hs = [f"{h(r)} {k}" for r, k in sorted(pg.handlers.items())]
     say(f"interrupts: handlers: {' '.join(hs)}")
     return out
-
-
-def closure(p: Program, roots) -> set[int]:
-    seen, work = set(), list(roots)
-    while work:
-        a = work.pop()
-        if a in seen or a not in p.g.insns:
-            continue
-        seen.add(a)
-        work += p.flow_succ(a)
-        if a in p.g.calls:
-            work.append(p.g.calls[a])
-    return seen
 
 
 def same_run(f: Flags, s: int, r: int) -> bool:

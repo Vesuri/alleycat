@@ -1,0 +1,11 @@
+# T9 display ranges: a store that may hit one marks the presenter's dirty lines
+# (docs/translator-design.md T9, docs/external-surface.md "Display"). kind, first, last.
+kind,first,last
+screen,$B800,$BBEF
+screen,$A600,$A6C7
+screen,$5C30,$5C57
+screen,$7304,$732B
+charset,$5000,$53FF
+charset,$8000,$83FF
+charset,$B800,$BBFF
+pm,$A300,$A7FF

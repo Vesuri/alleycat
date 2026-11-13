@@ -78,8 +78,9 @@ Each layer compares with the original, never the port with itself (AmigaXDev's
 `docs/reference/validation-harness.md`):
 
 1. **Semantics:** the IR interpreter and the lowered 68000 code against the pinned host 6502
-   core, instruction by instruction and on short blocks, on the host 68000 core (Unicorn
-   M68000 with odd-address, 68000-instruction and exception checks, [host 68000
+   core, instruction by instruction, on short blocks and as the generated program block by
+   block (`make test-6502`, `make test-m68k`, `make test-blocks`), on the host 68000 core
+   (Unicorn M68000 with odd-address, 68000-instruction and exception checks, [host 68000
    core](m68k-core.md)).
 2. **Whole program on the host:** the generated program on the host 68000 core.
    - The reference's I/O read values and NMI points (by retired guest instruction count) are

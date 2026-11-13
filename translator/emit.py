@@ -1,0 +1,357 @@
+"""Program mode: the 68000 text of each resident image and of `program.s`
+(docs/translator-design.md T3, T6, T10-T13).
+
+Per image, in address order, every static instruction gets its own label (the sync build of
+T13: a host run hooks the label of a guest instruction), then its lowering (translator/lower.py).
+Between instructions the flags flow in the places the previous lowering left them; at a leader
+they are canonical for the flags live there (translator/flags.py). A leader is a root (an
+entry, a handoff or dispatch target, an interrupt handler, a callee), a branch or jump target, a
+return site, any instruction reached other than by falling through from the one before it, and
+one that nothing falls into.
+
+The JSR/RTS protocol (T10): the stack analysis (translator/flow.py `Stack`) gives each RTS its
+depth: 0 returns natively, 2 dispatches through a compare chain (T11), and an RTS reached at
+both depths is emitted once per depth (`_d2`, entered from the predecessors at depth 2). A PLA
+that pulls a pending return address drops the native frame.
+
+`program.s` holds the state bytes, the runtime references, the includes and the dispatch table
+(guest address, image, label) for the runtime: the entries, handoff targets, the traced targets
+of every indirect transfer, the interrupt handlers.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+
+from . import cfg as C
+from . import chips, cycles, flow, image, irq, lower as L, smc, support
+from .decode import BRANCHES
+from .flags import TRACKED, Mover, State, effects, split
+
+TAG = {"boot": "b", "game": "g"}
+IMAGE_ID = {"boot": 0, "game": 1}
+ENTRY_D = {"boot": 0, "game": None}      # game: from the game-entry capture's P (T7)
+RUNTIME = ("rt_native_top", L.INTENA, chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
+           chips.POINTER_W) + L.STOPS
+STATE_BYTES = ("G_V", "G_D", "G_I")
+
+
+class EmitError(Exception):
+    pass
+
+
+def label(name: str, addr: int) -> str:
+    return f"{TAG[name]}_{addr:04X}"
+
+
+@dataclass
+class Unit:
+    name: str
+    lines: list[str] = field(default_factory=list)
+    stats: Counter = field(default_factory=Counter)
+    cycles: list[tuple] = field(default_factory=list)   # (address, text, cycles, taken, runtime)
+    entries: list[tuple[int, str]] = field(default_factory=list)   # dispatch table rows
+    main: dict[int, list[str]] = field(default_factory=dict)       # address -> main-path lines
+    sites: dict[str, list[int]] = field(default_factory=dict)      # audit counter -> addresses
+
+
+class Program:
+    def __init__(self, images: dict[str, image.Image], entry_p: int | None = None,
+                 ann: C.Annotations | None = None, root=image.ANNOTATIONS):
+        self.images = images
+        self.ann = ann or C.Annotations.load(root)
+        self.cfgs = C.build_all(images, self.ann, C.load_stops(root))
+        for n, g in self.cfgs.items():
+            if g.errors:
+                raise EmitError(f"{n}: the descent has errors: {g.errors[:3]}")
+        self.forms = smc.load(images, root)
+        self.hle = image.rows("hle.csv", root) if (root / "hle.csv").exists() else []
+        if self.hle:
+            raise EmitError("annotations/hle.csv has rows: their lowering comes with item 16")
+        self.os = {a: "os_" + n.lower() for a, (n, _) in self.ann.os.items()}
+        self.p, self.st, self.rt, self.fl, self.live, self.d = {}, {}, {}, {}, {}, {}
+        for n in image.IMAGES:
+            g = self.cfgs[n]
+            p = self.p[n] = flow.Program(g, self.ann)
+            st = self.st[n] = flow.Stack(p)
+            rt = self.rt[n] = flow.Routines(p, st)
+            fl = self.fl[n] = flow.Flags(p, rt)
+            self.live[n] = flow.Live(fl)
+            ed = ENTRY_D[n] if ENTRY_D[n] is not None else (entry_p >> 3 & 1 if entry_p is not None
+                                                            else 0)
+            self.d[n] = flow.decimal(p, fl, ed)
+            if st.bad:
+                raise EmitError(f"{n}: the stack analysis fails: {st.bad[:3]}")
+        self.handler_code = {n: flow.closure(self.p[n], sorted(self.p[n].handlers))
+                             for n in image.IMAGES}
+        self.atomic = {n: irq.atomic(self, n) for n in image.IMAGES}
+        self.far: set[tuple[str, int, str, str]] = set()    # (image, guest, mnemonic, target)
+        self.far_labels: list[str] = []
+        self.widened = 0
+
+    # -- per image ---------------------------------------------------------------------
+    def leaders(self, n: str) -> set[int]:
+        g, p, fl = self.cfgs[n], self.p[n], self.fl[n]
+        ins = g.insns
+        preds: dict[int, list[tuple[int, str]]] = {a: [] for a in ins}
+        for a, i in ins.items():
+            nxt = a + i.size
+            falls = i.mnem not in ("JMP", "RTS", "RTI", "BRK")
+            if falls and nxt in ins:
+                preds[nxt].append((a, "fall"))
+            for s in fl.succ[a]:
+                if s in ins and not (falls and s == nxt and i.mnem not in BRANCHES):
+                    preds[s].append((a, "edge"))
+        out = set(p.roots) | (g.return_sites() & set(ins))
+        for a, ps in preds.items():
+            if len(ps) != 1 or ps[0][1] != "fall":
+                out.add(a)
+        for i in ins.values():
+            if i.mnem in BRANCHES or (i.mnem == "JMP" and i.mode == "abs"):
+                if i.target in ins:
+                    out.add(i.target)
+        return out & set(ins)
+
+    def tracked(self, n: str, a: int) -> frozenset:
+        return frozenset(self.live[n].live_in.get(a, frozenset()) & set(TRACKED))
+
+    def static_d(self, n: str, a: int) -> int | None:
+        ds = self.d[n][a]
+        if ds == {0}:
+            return 0
+        if ds == {1}:
+            return 1
+        if a in self.handler_code[n] or not ds:
+            return None
+        raise EmitError(f"{n} ${a:04X}: D is not static ({ds}) outside handler code (T7)")
+
+    def depth_after(self, n: str, a: int) -> int | None:
+        d = self.st[n].depth.get(a)
+        if d is None:
+            return None
+        m = self.cfgs[n].insns[a].mnem
+        return d + (1 if m in ("PHA", "PHP") else -1 if m in ("PLA", "PLP") else 0)
+
+    def copies(self, n: str, a: int) -> bool:
+        """An RTS reached at depth 0 and at depth 2 (T10)."""
+        st, p = self.st[n], self.p[n]
+        return a in p.dispatch and a in st.seen_at and {0, 2} <= st.seen_at[a]
+
+    def target(self, n: str, site: int, t: int) -> tuple[str, frozenset]:
+        g = self.cfgs[n]
+        if t in g.stops:
+            return f"{label(n, t)}", frozenset()
+        if t not in g.insns:
+            raise EmitError(f"{n} ${site:04X}: a transfer to ${t:04X}, which is not translated")
+        lab = label(n, t)
+        if self.copies(n, t) and self.depth_after(n, site) == 2:
+            lab += "_d2"
+        return lab, self.tracked(n, t)
+
+    def ctx(self, n: str, a: int, lab: str, depth: int | None = None) -> L.Ctx:
+        g, p, st = self.cfgs[n], self.p[n], self.st[n]
+        i = g.insns[a]
+        live = frozenset(self.live[n].live_out(a) & set(TRACKED))
+        c = L.Ctx(label=lab, live=live, mode="program", target=lambda t: self.target(n, a, t))
+        if i.mnem in ("ADC", "SBC"):
+            c.d = self.static_d(n, a)
+        if a in g.os_calls:
+            c.os_entry = self.os[g.os_calls[a]]
+        if a in g.handoffs:
+            tn, t = g.handoffs[a]
+            c.handoff = label(tn, t)
+            c.target = lambda _t, tn=tn: (label(tn, t), self.tracked(tn, t))
+        if i.mnem == "RTS":
+            c.depth = depth if depth is not None else (2 if a in st.dispatches
+                                                        and a not in st.returns else 0)
+            if c.depth == 2:
+                c.dispatch = tuple(p.dispatch[a])
+                c.target = lambda t: (label(n, t), self.tracked(n, t))
+            else:
+                if a not in st.returns:
+                    raise EmitError(f"{n} ${a:04X}: an RTS with no depth-0 path (T10)")
+        if i.mnem == "JMP" and i.mode == "ind":
+            c.dispatch = tuple(self.ann.indirect.get((n, a), ("", []))[1])
+            if not c.dispatch:
+                raise EmitError(f"{n} ${a:04X}: JMP (abs) with no traced target (T11)")
+        c.drop = a in st.drops
+        c.handler = a in self.handler_code[n]
+        c.operand_bytes = self.forms.operand.get((n, a))
+        c.opcode_check = self.forms.opcode.get((n, a))
+        c.atomic = a in self.atomic[n]
+        return c
+
+    def unit(self, n: str) -> Unit:
+        g = self.cfgs[n]
+        ins = g.insns
+        u = Unit(n)
+        self.far_labels, self.widened = [], 0
+        lead = self.leaders(n)
+        order = sorted(set(ins) | set(g.stops))
+        cold: list[str] = []
+        fs: State | None = None
+        prev_falls_to: int | None = None
+        out = u.lines
+        for k, a in enumerate(order):
+            lab = label(n, a)
+            nxt_emitted = order[k + 1] if k + 1 < len(order) else None
+            if a in g.stops:
+                out += [f"{lab}:", f"\tmove.w\t#${a:x},d7", "\tjmp\trt_stop_site"]
+                u.stats["stop site"] += 1
+                u.sites.setdefault("stop site", []).append(a)
+                u.cycles.append((a, "stop", 0, 0, 0))
+                fs, prev_falls_to = None, None
+                out += cold
+                cold = []
+                continue
+            i = ins[a]
+            if a in lead or prev_falls_to != a or fs is None:
+                fs = State.canonical(self.tracked(n, a))
+            for depth in ((0, 2) if self.copies(n, a) else (None,)):
+                dl = lab if depth != 2 else lab + "_d2"
+                c = self.ctx(n, a, dl, depth)
+                try:
+                    lw = L.lower(i, c, fs if depth != 2 else State.canonical(self.tracked(n, a)))
+                except L.LowerError as e:
+                    raise EmitError(f"{n}: {e}") from None
+                lw.out, tr = self.wide(n, a, lw.out)
+                lw.cold, tr2 = self.wide(n, a, lw.cold)
+                lw.cold += tr + tr2
+                out.append(f"{dl}:\t\t\t\t; {i.text()}")
+                out += lw.out
+                u.main.setdefault(a, []).extend(lw.out)
+                cold += lw.cold
+                u.stats.update(lw.stats)
+                for c_, v in lw.stats.items():
+                    u.sites.setdefault(c_, []).extend([a] * v)
+                runtime = sum(1 for x in lw.out if x.strip().startswith("jsr")
+                              and not x.split()[-1].startswith(("b_", "g_", "rt_adc", "rt_sbc")))
+                taken = 0
+                if i.mnem in BRANCHES:
+                    taken = self.taken_cost(lw)
+                u.cycles.append((a, i.text(), cycles.path(lw.out) + self.helper_cost(lw.out),
+                                 taken, runtime))
+                if depth == 0:
+                    keep = lw
+            if self.copies(n, a):
+                lw = keep
+            # fall-through
+            nxt = a + i.size
+            prev_falls_to = None
+            if lw.falls and i.mnem not in ("JMP", "RTS", "RTI", "BRK"):
+                if nxt not in ins and nxt not in g.stops:
+                    raise EmitError(f"{n} ${a:04X}: falls through to ${nxt:04X}, which is not "
+                                    f"translated")
+                fs = lw.fs
+                if nxt in lead or nxt in g.stops:
+                    live = self.tracked(n, nxt) if nxt in ins else frozenset()
+                    st = fs.copy()
+                    lines: list[str] = []
+                    Mover(st, lambda ln: (lines.append("\t" + ln),
+                                          st.apply(effects("\t" + ln)))).canonical(live)
+                    out += lines
+                    u.cycles[-1] = u.cycles[-1][:2] + (u.cycles[-1][2] + cycles.path(lines),) \
+                        + u.cycles[-1][3:]
+                    fs = State.canonical(live)
+                    if self.copies(n, nxt) and self.depth_after(n, a) == 2:
+                        out += self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}_d2"])[0]
+                        continue
+                if nxt_emitted != nxt:
+                    out += self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}"])[0]
+                else:
+                    prev_falls_to = nxt
+            if prev_falls_to is None and cold:
+                out += cold         # nothing falls in here: the cold paths stay within a .w
+                cold = []           # branch of their sites
+        u.lines = [f"; {n} image: {len(ins)} instructions"] + out + ["", "; out of line"] + cold
+        # the dispatch table: entries, handoff and indirect targets, handlers
+        p = self.p[n]
+        rows = set(p.mains) | set(p.handlers)
+        for (img, site), (kind, ts) in self.ann.indirect.items():
+            if img == n:
+                rows |= {t for t in ts if t in ins}
+        u.entries = [(a, label(n, a)) for a in sorted(rows)]
+        return u
+
+    def wide(self, n: str, a: int, lines: list[str]) -> tuple[list[str], list[str]]:
+        """The far branches of `self.far` (out of a .w branch's range, found by translator/
+        gen.py from vasm): a bra becomes a jmp, a conditional branch goes through a jmp in the
+        cold lines (its not-taken path is unchanged). Returns the lines and the trampolines."""
+        if not self.far:
+            return lines, []
+        out, tramp = [], []
+        for ln in lines:
+            mn, _, ops = split(ln)
+            key = (n, a, mn, ops[0] if ops else "")
+            if key not in self.far:
+                out.append(ln)
+            elif mn == "bra":
+                out.append(f"\tjmp\t{ops[0]}")
+                self.widened += 1
+            else:
+                t = f"{label(n, a)}_far{len(self.far_labels)}"
+                self.far_labels.append(t)
+                out.append(f"\t{mn}.w\t{t}")
+                tramp += [f"{t}:", f"\tjmp\t{ops[0]}"]
+                self.widened += 1
+        return out, tramp
+
+    def helper_cost(self, lines: list[str]) -> int:
+        out = 0
+        for ln in lines:
+            s = ln.split()
+            if len(s) == 2 and s[0] == "jsr" and s[1] in support.HELPERS:
+                out += self.helper_path(s[1])
+        return out
+
+    def helper_path(self, name: str) -> int:
+        body, on = [], False
+        for ln in support.TEXT.splitlines():
+            if ln.startswith(f"{name}:"):
+                on = True
+                continue
+            if on and ln and not ln[0].isspace() and not ln.startswith("."):
+                break
+            if on:
+                body.append(ln)
+        return cycles.path(body)
+
+    def taken_cost(self, lw: L.Lowered) -> int:
+        """A branch's cost when taken: its lines up to the branch, the branch taken, and the
+        trampoline that brings the target's flags home, if any."""
+        total = 0
+        for ln in lw.out:
+            mn = ln.split()[0] if ln.strip() else ""
+            if mn.startswith("b") and mn.split(".")[0] in cycles.BCC:
+                total += cycles.cost(ln, taken=True)
+                dest = ln.split()[-1]
+                if any(c.startswith(f"{dest}:") for c in lw.cold):
+                    k = next(j for j, c in enumerate(lw.cold) if c.startswith(f"{dest}:"))
+                    for c in lw.cold[k + 1:]:
+                        if not c.startswith("\t"):
+                            break
+                        total += cycles.cost(c, taken=True)
+                return total
+            total += cycles.cost(ln)
+        return total
+
+    # -- the program -------------------------------------------------------------------
+    def program_text(self, units: dict[str, Unit]) -> list[str]:
+        refs = set(RUNTIME) | set(self.os.values()) | set(chips.all_entries())
+        out = ["; the assembly root (docs/translator-design.md T3)", ""]
+        out += [f"\txref\t{r}" for r in sorted(refs)]
+        out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
+        out += ["\tsection\tcode,code", "\tinclude\t\"support.s\""]
+        out += [f"\tinclude\t\"{n}.s\"" for n in image.IMAGES]
+        out += ["", "\tsection\tstate,bss", "G_V:\tds.b\t1", "G_D:\tds.b\t1", "G_I:\tds.b\t1",
+                "\teven", f"rt_dirty:\tds.b\t${0x10000 >> L.MARK_SHIFT:x}", "",
+                "\tsection\ttables,data", "; guest address, image (0 boot, 1 game), label",
+                "dispatch_table:"]
+        n_rows = 0
+        for n in image.IMAGES:
+            for a, lab in units[n].entries:
+                out += [f"\tdc.w\t${a:04x},{IMAGE_ID[n]}", f"\tdc.l\t{lab}"]
+                n_rows += 1
+        out += [f"dispatch_count:\tdc.w\t{n_rows}"]
+        return out

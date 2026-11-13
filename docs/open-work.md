@@ -12,14 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 4: 68000 backend
 
-12. **Lowering and program emission.**
-    - `lower`, `flags` (carry polarity), `emit` (leaders, the JSR/RTS protocol, compare chains
-      and the dispatch table), `smc` (operand reads), `irq` (the VBI/DLI footprint proof),
-      `gen` (G1 hash header, G2 lint) and display-store marks.
-    - A static 68000 cycle table per emitted instruction.
-    - Accept: `make test-m68k` and `make test-blocks` are green against the oracle, the audits
-      pass, and `make gen` prints the HLE table (only the pacing rows of item 16, once authorized)
-      and the coverage.
 13. **Feasibility checkpoint.**
     - Predicted 68000 cycles per frame: the reference's instruction counts per tape times the
       static cost of their lowering, plus the runtime estimate. Compare with the 141,876-cycle
