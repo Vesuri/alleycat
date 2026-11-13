@@ -18,16 +18,10 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     The chip registers the game writes latch. The game then runs to its first RANDOM read
     (`$6A58`). Remaining:
     - RANDOM, VCOUNT and WSYNC, which need the guest clock below.
-    - **Pacing (O6):** passes at the original NTSC rate. The contract is proposed in T16
-      ([translator design](translator-design.md)) and waits for the owner's decision; no code
-      before it.
-      - Each translated block adds its static 6502 cycle count to a guest clock.
-      - At the alley and room delay loops (`$55FE`, `$1E41`) the runtime waits until the
-        guest clock reaches the NTSC time the pass would have taken (DMA included, from the
-        budget).
-      - The title loop (`$5726`) has no delay loop, so it needs the same wait at its pass head.
-      - These are HLE rows (T15), each with its owner authorization; the oracle is passes per
-        frame against `make budget`.
+    - **Pacing (O6, O10):** T16's option A, decided: the guest clock in `a5`, the rows
+      `pace_alley`, `pace_room` and the hook `pace_title`, the lag dropped past one NTSC frame.
+      The oracles are T16's: each row on the host 68000 core against the loop it replaces, and
+      on the A500 passes a second and `$66BA` calls a frame against `make budget`.
 17. **Presenter for the loading screen and the title.**
     - A display-list walker builds the copper list.
     - Lookup-table conversion of the dirty lines, for modes 2, 4, 6, 7 and 8, and the palette.

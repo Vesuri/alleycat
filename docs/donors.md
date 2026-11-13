@@ -102,4 +102,4 @@ from their upstreams at the commits that clone holds, and pins each file by URL,
 SHA-256 in `manifest/oracle.tsv` ([6502 oracle](cpu-oracle.md)).
 
 What changes for the 6502 and the 68000 is in [translator design](translator-design.md)
-(T1–T15, with SWOTL's decisions mapped onto them) and [donor changes](donor-changes.md).
+(T1–T16, with SWOTL's decisions mapped onto them) and [donor changes](donor-changes.md).

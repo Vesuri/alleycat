@@ -35,7 +35,7 @@ Changing a decided contract needs a new measurement or proof, recorded here.
 | T13 | Interrupts | decided (MEASURED: the handlers' footprint, `make contracts`) | — |
 | T14 | Undocumented opcodes and BRK | decided (MEASURED: LAX against the oracle, `make test-6502`) | — |
 | T15 | HLE | decided (G3) | — |
-| T16 | Pacing and the timing surfaces | **open: a proposal for the owner** | O6; the owner's choice among the options, and authorization of its HLE rows |
+| T16 | Pacing and the timing surfaces | decided (O10: option A, its three HLE rows, the lag dropped) | — |
 
 Secret Weapons of the Luftwaffe's decisions, and where each went:
 
@@ -471,15 +471,17 @@ differential checks it. No BRK runs, so the lowering makes BRK a loud stop.
 
 `annotations/hle.csv` (G3): guest range, service, reason, oracle. Empty by default; each
 row authorized by the owner. At the range's first instruction `jsr rt_hle_<service>`;
-callers stay generated. The first rows O6 calls for are the pass pacing at the delay loops
-(open work, item 16; proposed in T16); each still needs its own authorization.
+callers stay generated. A row may also be a **hook**: a call before the first instruction's own
+lowering, which replaces no code (`last` empty). The owner authorized the pacing rows of T16
+(O10): `pace_alley`, `pace_room` and the hook `pace_title`.
 
-### T16 Pacing and the timing surfaces (open: a proposal for the owner)
+### T16 Pacing and the timing surfaces (decided)
 
 O6 (decided) runs the passes at the original's NTSC rate, by the original's cycle time, with the
 runtime waiting at the delay loops. The VBI runs at 50 Hz. This contract says how. It also covers
-the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The game stops at its first
-RANDOM read until it is decided ([runtime](runtime.md)). Nothing below is built.
+the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The owner chose option A, authorized its
+three HLE rows and the dropped lag (O10, [design](design.md)). Not yet built: the game stops at
+its first RANDOM read ([runtime](runtime.md)).
 
 **What it rests on.** MEASURED by `make budget` and DERIVED from the code ([source
 inventory](source-inventory.md), "CPU budget"; [external surface](external-surface.md),
@@ -500,7 +502,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
   before their register writes.
 - **RANDOM** is read in main code (114,902 reads) and in the game's VBI (19,803).
 
-**The proposal (option A, recommended).**
+**The contract (option A).**
 
 1. **A guest clock.** `a5` holds a 32-bit count of the 6502 cycles of translated main code.
    - `a5` leaves T4's carriers. MEASURED: the generated program uses none of `a2`, `a3` and `a5`.
@@ -530,7 +532,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    - **The wait** spins until real time reaches guest time. Real time is the VBI count plus
      VPOSR and VHPOSR's beam position. When guest time falls behind by more than one NTSC frame
      (the 68000 cannot keep up), the origin moves up, so the lag does not pile up into a later
-     burst. INFERRED: this lag policy is a choice, yours to change.
+     burst (O10).
 4. **VCOUNT** in main code: the guest time's line. Line = (time mod 29,868) / 114, and VCOUNT
    is the line / 2. Guest NTSC frames run free of the Amiga's 50 Hz VBI, so VCOUNT's phase
    against RTCLOK is not the Atari's. The delay loop's `$66BA` calls keep their NTSC rate.
@@ -580,11 +582,9 @@ So the alley fits with about 3% to spare. Rooms run about 1% late in their passe
   routine's CFG. A read of the clock (VCOUNT, WSYNC, RANDOM, the waits) adds the static
   offset of its own block. The total is the same with fewer adds. Its saving is not measured.
 
-**Your decisions:**
-
-1. A, B or C.
-2. The three rows, and T15's hook form for the title.
-3. The lag policy.
+**Decided (O10):** option A; the three rows and T15's hook form for the title; the lag dropped
+past one NTSC frame. B and C are not built; C's saving can be measured later as an optimisation
+(item 25).
 
 ## IR and semantics
 

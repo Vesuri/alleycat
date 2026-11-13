@@ -14,6 +14,7 @@ the owner when the work reaches them; until then the stated default applies.
 | O7 | Atari OS | The reference runs under atari800's built-in AltirraOS, and the runtime implements the OS services the game uses from its behaviour. MEASURED: the game's only revision-dependent read is VBREAK's low byte, which changes 6 cycles at two sites ([external surface](external-surface.md)) | decided |
 | O8 | Release | As in the other ports: no original asset or byte-derived data ships. The executable loads the user's own ATR from disk, checks it by SHA-256 through AmigaDOS before taking over the machine (DOS error 20 otherwise), and builds the guest memory from it at run time. Only translated code ships, so the translator never copies the original's data (tables, graphics, text, sound data) into its output. WHDLoad installation copies the user's ATR | decided |
 | O9 | Atari OS character set | May ship in the executable, as in Rescue on Fractalus. It is the only exception to O8's audit. Any other Atari OS ROM data the game turns out to read is a new decision | decided |
+| O10 | Pacing | O6 by a guest clock (T16, option A): the translated main code counts its 6502 cycles in `a5`, and the runtime waits for real time to reach that guest time. HLE rows authorized: `pace_alley` (`$55FB–$560E`, the alley's delay loop, its `$66BA` calls kept), `pace_room` (`$1E40–$1E43`) and `pace_title` (a wait at `$5726`, by T15's hook form). When guest time falls more than one NTSC frame behind real time, the lag is dropped, not caught up | decided |
 
 ## Feasibility
 

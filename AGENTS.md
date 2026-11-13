@@ -94,7 +94,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/open-work.md` | always first: the work queue |
 | `docs/design.md` | owner decisions, the target, the feasibility risk |
 | `docs/architecture.md` | the target shape: runtime surfaces and their donors, validation layers |
-| `docs/translator-design.md` | translator, runtime or test contract: T1–T15, all decided, and the measurements behind them |
+| `docs/translator-design.md` | translator, runtime or test contract: T1–T16, all decided, and the measurements behind them |
 | `docs/translation-lessons.md` | building any translator part: guardrails G1–G8 and the numbered lessons |
 | `docs/donor-changes.md` | copying from a donor: what was copied and changed |
 | `docs/donors.md` | copying from Rescue on Fractalus or Secret Weapons of the Luftwaffe: what each donor offers |
