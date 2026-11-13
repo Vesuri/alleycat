@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""The pacing rows and the guest clock's services (`make test-pace`, docs/translator-design.md
+T15, T16; docs/runtime.md "Pacing").
+
+usage: pace_diff.py CAPDIR LIB RAM [--cases N] [--plant NAME] [--expect-fail] [--tmp DIR]
+
+CAPDIR is the map's image captures, LIB src/runtime/clock.cpp built for the host with
+tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` state).
+
+- **The rows against the code they replace**, on the host 68000 core: the program with its HLE
+  rows and without them (translator/hle.py), assembled with the runtime's own pacing and wait
+  entries cut from src/runtime/entries.s, and the clock's C functions (LIB) behind the clock
+  entries' stubs on both sides. From the same state:
+  - `pace_alley` from `$55FB` to `$560F`: X of 0 to 255 (0 for 256 turns), the clock and K at
+    random, RAM from RAM with `$66BA`'s state bytes at random. The calls of `$66BA` (X and a5
+    at each), A, X, a5, S and the 64 KB of memory must be equal, and some cases must call it.
+  - `pace_room` from `$1E40` to `$1E44`: every A, with C at random: X, A, a5 and C.
+  - The hooks (`$5726`, and the alley's and rooms' exits): from the hook's instruction to the
+    next leader, with a3 above a5 the same registers and memory as without the row, and no
+    wait called; with a3 at or below a5, the wait called once.
+  - The wait entries themselves: d0, d1, d2-d4 and C kept, a5 0 after, a3 the limit
+    rt_clock_wait returns, which got a5 and the row's number.
+- **The clock's C functions** against their definitions (LIB): `timeScale` exact against
+  Python's integers; VCOUNT; RANDOM against the 17-bit polynomial as a bit recurrence
+  (s[n+17] = s[n] ^ s[n+5] from all ones, atari800's sequence) and $FF with SKCTL's low bits
+  clear; WSYNC to the next line's start; the wait's policy: guest time ahead spins to it,
+  behind past one NTSC frame drops the rest, a fold with the row's K, a limit that never lets
+  guest time pass real time unchecked, guest time set to real time entering a paced screen and
+  after 4 VBIs without a wait; VCOUNT and WSYNC in the deferred VBI are loud stops, RANDOM there
+  is the delivery's guest time plus the real time since.
+
+--plant NAME runs with one deliberate error in the cut runtime text or the translator: each must
+fail (tools/pace_check.sh, which also plants clock.cpp). --expect-fail inverts the exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import ctypes
+import random
+import re
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tests"))
+import m68k_blocks as B  # noqa: E402
+import m68k_core as M  # noqa: E402
+import m68k_diff as D  # noqa: E402
+from translator import chips, hle as H  # noqa: E402
+
+ENTRIES = REPO / "src/runtime/entries.s"
+CLOCK = REPO / "src/runtime/clock.cpp"
+DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_wait_alley", "rt_hle_wait_room",
+           "rt_hle_wait_title")
+CALLS = ("rt_clock_alley", "rt_clock_wait")
+FRAME, LINE, POLY = 29868, 114, 131071
+STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
+S = 0xF0
+
+# --plant NAME: (where, old, new)
+PLANTS = {
+    "room-bound": ("asm", "\tcmpi.b\t#$80,d1\n", "\tcmpi.b\t#$7f,d1\n"),
+    "alley-x": ("asm", "\tsub.b\td6,d1\n\trts\n", "\tsub.b\td7,d1\n\trts\n"),
+    "wait-carry": ("asm", "\tlsr.b\t#1,d6\t\t\t; X back\n", "\tlsr.b\t#2,d6\t\t\t; X back\n"),
+    "alley-turn": ("hle", None, None),
+}
+
+
+@contextlib.contextmanager
+def patched(d: dict, key, value):
+    old = d[key]
+    d[key] = value
+    try:
+        yield
+    finally:
+        d[key] = old
+
+
+class Lib:
+    def __init__(self, path: Path):
+        self.l = ctypes.CDLL(str(path))
+        self.l.pace_call.restype = ctypes.c_char_p
+        self.l.pace_call.argtypes = [ctypes.c_int] + [ctypes.c_uint32] * 4 + [
+            ctypes.POINTER(ctypes.c_uint32)]
+        self.l.pace_set.argtypes = [ctypes.c_uint32, ctypes.c_uint16, ctypes.c_uint32,
+                                    ctypes.c_uint32, ctypes.c_uint16, ctypes.c_uint8,
+                                    ctypes.c_uint8]
+        self.l.pace_scale.argtypes = [ctypes.c_int32, ctypes.c_uint32,
+                                      ctypes.POINTER(ctypes.c_uint32)]
+        self.l.pace_random_at.restype = ctypes.c_uint8
+        self.l.pace_vcount_at.restype = ctypes.c_uint8
+        self.l.pace_delivery.argtypes = [ctypes.c_uint32, ctypes.c_uint16]
+
+    def set(self, g=(0, 0), k16=0x10000, real=(0, 0), skctl=3, in_vbi=0):
+        self.l.pace_set(g[0] & 0xFFFFFFFF, g[1], k16, real[0] & 0xFFFFFFFF, real[1], skctl,
+                        in_vbi)
+
+    def get(self) -> list[int]:
+        out = (ctypes.c_uint32 * 8)()
+        self.l.pace_get(out)
+        return list(out)
+
+    def stats(self) -> list[int]:
+        out = (ctypes.c_uint32 * 32)()
+        self.l.pace_stats(out)
+        return list(out)
+
+    def call(self, which: int, a=0, b=0, c=0, d=0) -> tuple[int, str | None]:
+        v = ctypes.c_uint32(0)
+        stop = self.l.pace_call(which, a & 0xFFFFFFFF, b & 0xFFFFFFFF, c, d, ctypes.byref(v))
+        return v.value, stop.decode() if stop else None
+
+    def scale(self, c: int, k16: int) -> tuple[int, int]:
+        out = (ctypes.c_uint32 * 2)()
+        self.l.pace_scale(c, k16, out)
+        return out[0], out[1]
+
+
+def runtime_text(plant: str | None) -> str:
+    src = ENTRIES.read_text()
+    a = src.index("; pace_alley (translator/hle.py)")
+    end = "\tWAIT\trt_hle_wait_title,2\n"
+    text = src[a:src.index(end) + len(end)]
+    p = PLANTS.get(plant or "")
+    if p and p[0] == "asm":
+        if text.count(p[1]) != 1:
+            raise SystemExit(f"pace: the plant's text occurs {text.count(p[1])} times")
+        text = text.replace(p[1], p[2])
+    return text
+
+
+def k_of(name: str) -> int:
+    return int(re.search(rf"\b{name} = (\d+)", CLOCK.read_text()).group(1))
+
+
+class Side:
+    """One program on the host 68000 core, the clock entries behind LIB."""
+
+    def __init__(self, pg: B.Program, lib: Lib):
+        self.pg, self.lib = pg, lib
+        c = self.c = M.Core()
+        c.map(0, 0x100000)
+        c.map(D.GUEST, 0x10000)
+        c.map(D.CODE, 0x400000)
+        c.write(D.CODE, pg.code)
+        self.calls: list[tuple] = []
+        self.waits: list[tuple] = []
+        self.stop: str | None = None
+        self.limit = 0
+        for n, a in pg.stub_at.items():
+            c.write(a, b"\x4e\x75\x4e\x71")
+            c.stubs[a] = self.stub(n)
+        self.base_stubs = dict(c.stubs)
+
+    def stub(self, name: str):
+        lib, pg = self.lib, self.pg
+
+        def gread(core, a):
+            return core.read(D.GUEST + (a & 0xFFFF), 1)[0]
+
+        def setb(core, reg, v):
+            core.w(reg, (core.r(reg) & ~0xFF) | (v & 0xFF))
+
+        def arg(core, k):
+            return int.from_bytes(core.read(core.r("a7") + 4 + 4 * k, 4), "big")
+
+        def timed(which):
+            def fn(core):
+                v, stop = lib.call(which, core.r("a5"), core.r("d6") & 0xFFFF)
+                if stop:
+                    self.stop = stop
+                    return True
+                if which != 2:
+                    setb(core, "d7", v)
+                return False
+            return fn
+
+        if name == "antic_r_vcount":
+            return timed(0)
+        if name == "pokey_r_random":
+            return timed(1)
+        if name == "antic_w_wsync":
+            return timed(2)
+        if name == "rt_clock_alley":
+            def alley(core):
+                v, _ = lib.call(4, arg(core, 0), arg(core, 1), arg(core, 2), arg(core, 3))
+                core.w("d0", v)
+                return False
+            return alley
+        if name == "rt_clock_wait":
+            def wait(core):
+                self.waits.append((arg(core, 0), arg(core, 1)))
+                core.w("d0", self.limit)
+                return False
+            return wait
+        if name.startswith("rt_hle_wait_"):
+            def hook(core):
+                self.waits.append((name, core.r("a5")))
+                return False
+            return hook
+        if name in chips.all_entries():
+            rw = name.split("_", 2)[1]
+
+            def access(core):
+                ret = int.from_bytes(core.read(core.r("a7"), 4), "big")
+                n, a = pg.owner(ret)
+                i = pg.prog.cfgs[n].insns[a]
+                if rw == "r":
+                    setb(core, "d7", gread(core, i.operand))
+                else:
+                    core.e.write(D.GUEST + i.operand, bytes([core.r("d7") & 0xFF]))
+                return False
+            return access
+
+        def other(core):
+            self.stop = f"reached {name}"
+            return True
+        return other
+
+    def run(self, entry: int, stops: set[int], regs: dict, mem: bytes, sr: int,
+            count: int = 200000) -> str | None:
+        c = self.c
+        c.stubs = dict(self.base_stubs)
+        for h in stops:
+            c.stubs[h] = lambda core: True
+        h66 = self.pg.host.get(("game", 0x66BA))
+        if h66 is not None and h66 not in stops:
+            c.stubs[h66] = lambda core: (self.calls.append(
+                (core.r("d1") & 0xFFFF, core.r("a5"))), False)[1]
+        self.calls, self.waits, self.stop = [], [], None
+        c.e.write(D.GUEST, bytes(mem))
+        c.e.write(D.STATE, bytes(3))
+        c.e.write(D.INTENA, b"\xc0\x00")
+        for k, v in regs.items():
+            c.w(k, v)
+        sent = self.pg.stub_at["T_NRET"].to_bytes(4, "big")
+        c.e.write(D.NATIVE - 4, sent)
+        fault = c.run(entry, 0xFFFFF0, sr=sr, sp=D.NATIVE - 4, count=count)
+        return self.stop or fault
+
+    def state(self) -> dict:
+        c = self.c
+        return {"A": c.r("d0") & 0xFF, "X": c.r("d1") & 0xFFFF, "Y": c.r("d2") & 0xFFFF,
+                "a5": c.r("a5"), "S": c.r("a4") - (D.GUEST + 0x101), "C": c.r("sr") >> 4 & 1,
+                "N": c.r("d3") >> 7 & 1, "Z": int(c.r("d4") & 0xFF == 0),
+                "mem": c.read(D.GUEST, 0x10000)}
+
+
+class Check:
+    def __init__(self):
+        self.bad: list[str] = []
+        self.n: dict[str, int] = {}
+
+    def count(self, k: str, v: int = 1) -> None:
+        self.n[k] = self.n.get(k, 0) + v
+
+    def fail(self, text: str) -> None:
+        self.count("bad")
+        if len(self.bad) < 20:
+            self.bad.append(text)
+
+
+def regs(rng, x: int, a5: int, a3: int = 0xFFFFFFFF) -> dict:
+    return {"d0": rng.getrandbits(24) << 8 | rng.getrandbits(8), "d1": x, "d2": rng.getrandbits(8),
+            "d3": rng.getrandbits(8), "d4": rng.getrandbits(8), "d5": rng.getrandbits(32),
+            "d6": rng.getrandbits(32), "d7": rng.getrandbits(32), "a3": a3, "a5": a5,
+            "a4": D.GUEST + 0x101 + S, "a6": D.A6}
+
+
+def live(pg, a: int) -> tuple:
+    """The 6502 flags live at a row's exit, which the row must leave as the loop does (the
+    rows' guard, translator/hle.py, refuses a replaced range with any live)."""
+    return tuple(f for f in ("N", "Z", "C") if f in pg.prog.live["game"].live_in.get(a, ()))
+
+
+def diff(a: dict, b: dict, keys) -> list[str]:
+    out = []
+    for k in keys:
+        if a[k] != b[k]:
+            if k == "mem":
+                bad = [j for j in range(0x10000) if a[k][j] != b[k][j]]
+                out.append("memory " + ", ".join(f"${j:04X} {a[k][j]:02X}/{b[k][j]:02X}"
+                                                 for j in bad[:4]))
+            else:
+                out.append(f"{k} {a[k]:#x}/{b[k]:#x}")
+    return out
+
+
+def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> None:
+    hs, ps = Side(hle_pg, lib), Side(plain_pg, lib)
+    kal, kro = k_of("kKAlley"), k_of("kKRoom")
+    g = ("game",)
+    # pace_alley
+    for k in range(cases):
+        x = rng.choice([0, 1, 2, 20, 20, 21, rng.randrange(256), rng.randrange(256)])
+        a5 = rng.randrange(0, 60000)
+        gt = (rng.getrandbits(32), rng.getrandbits(16))
+        if k % 2:       # the read shortly before VCOUNT $41 (line 130), so turns reach it
+            span = (x or 256) * 12 * kal >> 16
+            t = rng.randrange(1 << 16) * FRAME + 130 * LINE - rng.randrange(0, span)
+            gt = ((t - ((a5 - 4) * kal >> 16)) & 0xFFFFFFFF, gt[1])
+        mem = bytearray(ram)
+        for a in STATE_66BA:
+            if rng.random() < 0.5:
+                mem[a] = rng.getrandbits(8)
+        rg = regs(rng, x, a5)
+        out = []
+        for side in (hs, ps):
+            lib.set(gt, kal)
+            stop = side.run(side.pg.host[g + (0x55FB,)], {side.pg.host[g + (0x560F,)]}, rg, mem,
+                            0x2700 | rng.getrandbits(1) << 4)
+            out.append((stop, side.calls, side.state()))
+        (s1, c1, st1), (s2, c2, st2) = out
+        name = f"pace_alley X={x} a5={a5} guest=${gt[0]:08X}.{gt[1]:04X}"
+        if s1 or s2:
+            ck.fail(f"{name}: stopped: row {s1}, loop {s2}")
+            continue
+        d = diff(st1, st2, ("A", "X", "a5", "S", "mem") + live(hle_pg, 0x560F))
+        if c1 != c2:
+            d.append(f"$66BA calls {c1[:3]} / {c2[:3]}")
+        if d:
+            ck.fail(f"{name}: " + "; ".join(d))
+        ck.count("alley cases")
+        ck.count("alley $66BA calls", len(c1))
+        ck.count("alley cases calling $66BA", bool(c1))
+    # pace_room: every A
+    for a in range(256):
+        a5 = rng.randrange(0, 60000)
+        rg = regs(rng, rng.getrandbits(8), a5)
+        rg["d0"] = rng.getrandbits(24) << 8 | a
+        sr = 0x2700 | rng.getrandbits(1) << 4
+        out = []
+        for side in (hs, ps):
+            lib.set((0, 0), kro)
+            stop = side.run(side.pg.host[g + (0x1E40,)], {side.pg.host[g + (0x1E44,)]}, rg,
+                            ram, sr)
+            out.append((stop, side.state()))
+        (s1, st1), (s2, st2) = out
+        if s1 or s2:
+            ck.fail(f"pace_room A=${a:02X}: stopped: row {s1}, loop {s2}")
+            continue
+        d = diff(st1, st2, ("A", "X", "a5") + live(hle_pg, 0x1E44))
+        if d:
+            ck.fail(f"pace_room A=${a:02X}: " + "; ".join(d))
+        ck.count("room cases")
+    # the hooks: to the next leader
+    for at in sorted(hle_pg.prog.hle["game"].hooks):
+        leaders = hle_pg.leaders["game"]
+        for due in (False, True):
+            for _ in range(8):
+                a5 = rng.randrange(1, 60000)
+                a3 = a5 - rng.randrange(0, a5) if due else a5 + 1 + rng.randrange(60000)
+                rg = regs(rng, rng.getrandbits(8), a5, a3)
+                sr = 0x2700 | rng.getrandbits(1) << 4
+                out = []
+                for side in (hs, ps):
+                    lib.set((0, 0), kal)
+                    stops = {side.pg.host[g + (b,)] for b in leaders
+                             if b != at and (g + (b,)) in side.pg.host}
+                    stop = side.run(side.pg.host[g + (at,)], stops, rg, ram, sr)
+                    out.append((stop, side.state(), list(side.waits)))
+                (s1, st1, w1), (s2, st2, w2) = out
+                name = f"hook ${at:04X} ({'due' if due else 'not due'})"
+                if s1 or s2:
+                    ck.fail(f"{name}: stopped: row {s1}, loop {s2}")
+                    continue
+                # a wait folds a5 into guest time: the row's a5 counts from 0 after it
+                if due:
+                    st1["a5"] = (st1["a5"] + a5) & 0xFFFFFFFF
+                d = diff(st1, st2, ("A", "X", "Y", "a5", "S", "mem") + live(hle_pg, at))
+                want = [(a5, H.WAIT_ROW[hle_pg.prog.hle["game"].hooks[at]])] if due else []
+                if w1 != want or w2:
+                    d.append(f"waits {w1} / {w2}")
+                if d:
+                    ck.fail(f"{name}: " + "; ".join(d))
+                ck.count("hook cases")
+    # the wait entries
+    for name in ("rt_hle_wait_alley", "rt_hle_wait_room", "rt_hle_wait_title"):
+        row = H.WAIT_ROW[name]
+        for _ in range(16):
+            a5 = rng.getrandbits(20)
+            hs.limit = rng.getrandbits(16)
+            rg = regs(rng, rng.getrandbits(8), a5)
+            sr = 0x2700 | rng.getrandbits(1) << 4
+            stop = hs.run(hle_pg.defined_at[name], {hle_pg.stub_at["T_NRET"]}, rg, ram, sr)
+            c = hs.c
+            d = []
+            if stop:
+                d.append(f"stopped: {stop}")
+            for r in ("d0", "d1", "d2", "d3", "d4", "d5"):
+                if c.r(r) != rg[r]:
+                    d.append(f"{r} {rg[r]:#x} -> {c.r(r):#x}")
+            if (c.r("sr") >> 4 & 1) != (sr >> 4 & 1):
+                d.append("C not kept")
+            if c.r("a5") != 0 or c.r("a3") != hs.limit:
+                d.append(f"a5 {c.r('a5'):#x} a3 {c.r('a3'):#x} (limit {hs.limit:#x})")
+            if hs.waits != [(a5, row)]:
+                d.append(f"rt_clock_wait got {hs.waits}, want {[(a5, row)]}")
+            if d:
+                ck.fail(f"{name}: " + "; ".join(d))
+            ck.count("wait entry cases")
+
+
+def poly_bits() -> list[int]:
+    s = [1] * 17
+    while len(s) < 2 * POLY + 200:
+        n = len(s) - 17
+        s.append(s[n] ^ s[n + 5])
+    return s
+
+
+def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
+    for _ in range(cases * 8):
+        c = rng.randrange(-(1 << 31), 1 << 31)
+        k16 = rng.randrange(0x10000, 0x40000)
+        p = c * k16
+        want = ((p >> 16) & 0xFFFFFFFF, p & 0xFFFF)
+        if lib.scale(c, k16) != want:
+            ck.fail(f"timeScale({c}, {k16}) = {lib.scale(c, k16)}, want {want}")
+        ck.count("scale cases")
+    s = poly_bits()
+    # 131071 is prime: a sequence that repeats after it and is not constant has that period
+    if s[100:300] != s[100 + POLY:300 + POLY] or len(set(s[:POLY])) != 2:
+        ck.fail("the bit recurrence's period is not 131071")
+    lib.set(skctl=3)
+    for _ in range(cases * 8):
+        t = rng.getrandbits(32)
+        i = t % POLY
+        want = sum(s[i + 9 + m] << m for m in range(8))
+        got = lib.l.pace_random_at(t)
+        if got != want:
+            ck.fail(f"RANDOM at {t}: ${got:02X}, the polynomial ${want:02X}")
+        if lib.l.pace_vcount_at(t) != t % FRAME // LINE // 2:
+            ck.fail(f"VCOUNT at {t}: {lib.l.pace_vcount_at(t)}")
+        ck.count("random and vcount cases")
+    lib.set(skctl=0)
+    if lib.l.pace_random_at(12345) != 0xFF:
+        ck.fail("RANDOM with SKCTL's low bits clear is not $FF")
+    # WSYNC: the next line's start
+    for _ in range(cases):
+        g = (rng.getrandbits(32), rng.getrandbits(16))
+        k16, a5, d6 = rng.randrange(0x10000, 0x30000), rng.getrandbits(16), rng.getrandbits(8)
+        lib.set(g, k16)
+        lib.call(2, a5, d6)
+        g2 = lib.get()
+        t0 = (g[0] << 16 | g[1]) + (a5 - d6) * k16
+        t1 = (g2[0] << 16 | g2[1]) + (a5 - d6) * k16
+        c0, c1 = t0 >> 16 & 0xFFFFFFFF, t1 >> 16 & 0xFFFFFFFF
+        if t1 & 0xFFFF or c1 % LINE or not 0 < ((c1 - c0) & 0xFFFFFFFF) <= LINE:
+            ck.fail(f"WSYNC from {c0}.{t0 & 0xFFFF} to {c1}.{t1 & 0xFFFF}")
+        ck.count("wsync cases")
+    # in the deferred VBI
+    lib.set(in_vbi=1)
+    for which, what in ((0, "VCOUNT"), (2, "WSYNC")):
+        _, stop = lib.call(which, 100, 0)
+        if not stop or what not in stop:
+            ck.fail(f"{what} in the deferred VBI: {stop or 'no stop'}")
+    g = (5_000_000, 0)
+    lib.set(g, 0x20000, (9_000_500, 0), in_vbi=1)
+    lib.l.pace_delivery(9_000_000, 0)
+    v, _ = lib.call(1, 777, 3)
+    lib.set(skctl=3)
+    if v != lib.l.pace_random_at(5_000_500):
+        ck.fail("RANDOM in the deferred VBI is not at the delivery's guest time + the real time")
+    # the wait's policy
+    kal = k_of("kKAlley")
+    ral = k_of("kRAlley")
+    for _ in range(cases):
+        real = rng.getrandbits(32)
+        a5 = rng.getrandbits(14)
+        f = lib.scale(a5, kal)
+        lag = rng.choice([rng.randrange(-5000, 0), rng.randrange(0, FRAME),
+                          rng.randrange(FRAME + 1, 5 * FRAME)])
+        t = ((real - lag) << 16) - (f[0] << 16 | f[1])      # after the fold: real - lag
+        g = (t >> 16 & 0xFFFFFFFF, t & 0xFFFF)
+        lib.set(g, 0x10000, (real, 0))
+        lib.l.pace_paced(1)
+        before = lib.stats()
+        limit, _ = lib.call(5, a5, 0)
+        after = lib.get()
+        st = lib.stats()
+        guest = after[0]
+        name = f"wait lag {lag} a5 {a5}"
+        if after[2] != kal:
+            ck.fail(f"{name}: K not the row's")
+        if lag < 0:
+            if after[5] != guest or limit != 0 or st[3] != before[3] + 1:
+                ck.fail(f"{name}: no spin to guest time (limit {limit})")
+        else:
+            now_lag = (real - guest) & 0xFFFFFFFF
+            want_lag = min(lag, FRAME)
+            if now_lag != want_lag:
+                ck.fail(f"{name}: lag {now_lag} after, want {want_lag}")
+            if st[6] - before[6] != max(0, lag - FRAME):
+                ck.fail(f"{name}: dropped {st[6] - before[6]}")
+            if limit * kal > want_lag << 16 or limit != (want_lag * ral) >> 16:
+                ck.fail(f"{name}: limit {limit} for lag {want_lag}")
+        ck.count("wait cases")
+    # entering a paced screen, and the unpaced rule
+    lib.set((1000, 0), kal, (50_000, 0))
+    lib.l.pace_paced(0)
+    lib.call(5, 0, 0)
+    if lib.get()[0] != 50_000:
+        ck.fail("entering a paced screen: guest time not set to real time")
+    lib.set((1000, 0), kal, (90_000, 0))
+    for k in range(5):
+        lib.call(3, 10, 0)
+        g = lib.get()[0]
+        if k < 4 and g == 90_000:
+            ck.fail(f"VBI {k + 1} after a wait set guest time to real time")
+        if k == 4 and g != 90_000:
+            ck.fail("the fifth VBI without a wait left guest time off real time")
+    ck.count("policy cases", 2)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("capdir", type=Path)
+    ap.add_argument("lib", type=Path)
+    ap.add_argument("ram", type=Path)
+    ap.add_argument("--cases", type=int, default=400)
+    ap.add_argument("--seed", type=int, default=16)
+    ap.add_argument("--plant", choices=sorted(PLANTS))
+    ap.add_argument("--expect-fail", action="store_true")
+    ap.add_argument("--tmp", type=Path, default=REPO / "tmp/pace")
+    a = ap.parse_args(argv)
+    bad = M.verify_tools()
+    if bad:
+        print("\n".join(f"pace: FAIL {b}" for b in bad))
+        return 1
+    a.tmp.mkdir(parents=True, exist_ok=True)
+    lib = Lib(a.lib)
+    ram = a.ram.read_bytes()
+    if len(ram) != 0x10000:
+        print(f"pace: FAIL {a.ram} is not 64 KB")
+        return 1
+    rng = random.Random(a.seed)
+    ctx = contextlib.nullcontext()
+    if a.plant == "alley-turn":
+        s = H.SERVICES["pace_alley"]
+        ctx = patched(H.SERVICES, "pace_alley",
+                                 H.Service(code=s.code, subst=s.subst, turn=s.turn[:-1],
+                                           wait=s.wait))
+    text = runtime_text(a.plant)
+    with ctx:
+        hle_pg = B.Program(a.capdir, a.tmp, hle=True, extra=text, defined=DEFINED, calls=CALLS)
+    plain_pg = B.Program(a.capdir, a.tmp, hle=False, extra=text, defined=DEFINED, calls=CALLS)
+    ck = Check()
+    for x in (0x560F, 0x1E44, 0x5726):
+        print(f"pace: flags live at ${x:04X}: {' '.join(live(plain_pg, x)) or 'none'}")
+    rows(hle_pg, plain_pg, lib, ram, a.cases, rng, ck)
+    functions(lib, rng, ck, a.cases)
+    for b in ck.bad:
+        print("MISMATCH " + b)
+    n = ck.n
+    print("pace: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items()) if k != "bad"))
+    need = ("alley cases", "alley cases calling $66BA", "room cases", "hook cases",
+            "wait entry cases", "scale cases", "random and vcount cases", "wsync cases",
+            "wait cases", "policy cases")
+    missing = [k for k in need if not n.get(k)]
+    ok = not n.get("bad") and not missing
+    if missing:
+        print(f"pace: FAIL no {', '.join(missing)}")
+    if a.expect_fail:
+        print(f"pace: {'FAIL the plant passed' if ok else 'ok, the plant fails'} "
+              f"({n.get('bad', 0)} mismatches)")
+        return 1 if ok else 0
+    print(f"pace: {'ok' if ok else 'FAIL'} ({n.get('bad', 0)} mismatches)")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

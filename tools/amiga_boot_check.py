@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hold the Amiga boot probe against the reference (make test-amiga, docs/runtime.md).
 
-Usage: tools/amiga_boot_check.py REFDIR AMIGADIR GDBLOG [--sabotage NAME]
+Usage: tools/amiga_boot_check.py REFDIR AMIGADIR GDBLOG OUT [--sabotage NAME]
 
 REFDIR holds refrun dumps of boot-loader and game-entry (reference/states.txt). AMIGADIR holds
 amiga/boot.gdb's dumps of the guest memory at the same two states, and GDBLOG its records
@@ -23,6 +23,12 @@ Later the game writes RTCLOK itself, so the count stops at the wait. The other f
 compared: the generated program keeps only the flags live at a leader (T6), and make test-host
 compares those.
 
+OUT is the program's report (dh1/out.txt). The run on reads RANDOM on the guest clock (T16,
+docs/runtime.md "Pacing"), with no pacing row yet, so the report must show RANDOM read, the VBIs
+setting guest time to real time (the unpaced rule), a stop that is not one of the clock's
+entries, and guest time at its last fold behind the real time at the report by less than two PAL
+frames (71,705 NTSC cycles).
+
 --sabotage applies one deliberate error to the Amiga side, so the check's control fails.
 """
 import re
@@ -37,7 +43,12 @@ RECORD = re.compile(r"^ALLEYCAT_STATE (\S+) a=(..) x=(..) y=(..) s=(..) d=(\d) i
                     r"vblanks=(\d+) rtclok=(\w{6})$")
 RUN = re.compile(r"^ALLEYCAT_RUN vblanks=(\d+) rtclok=(\w{6})$")
 END = re.compile(r"^ALLEYCAT_END vblanks=(\d+) kind=(\d+)(?: name=(.*))?$")
-SABOTAGES = ("tabmap", "sector", "coldst", "x", "vbi")
+SABOTAGES = ("tabmap", "sector", "coldst", "x", "vbi", "random")
+CLOCK = re.compile(r"^AlleyCat: clock: unpaced=\$(\w+) random=\$(\w+) vcount=\$(\w+) wsync=\$(\w+)")
+PACE = re.compile(r"^AlleyCat: pace: guest=\$(\w+) real=\$(\w+) ")
+STOP = re.compile(r"^AlleyCat: stop: (.*)$")
+CLOCK_ENTRIES = ("pokey_r_random", "antic_r_vcount", "antic_w_wsync", "rt_hle_")
+TWO_PAL_FRAMES = 71705          # 2 x 71,051 colour clocks in NTSC machine cycles, DERIVED
 
 
 def sabotage(name, dumps, regs):
@@ -54,6 +65,8 @@ def sabotage(name, dumps, regs):
         regs["game-entry"]["X"] ^= 0x01
     elif name == "vbi":         # one VBI that did not advance RTCLOK
         regs["run"]["rtclok"] -= 1
+    elif name == "random":      # no RANDOM read on the guest clock
+        regs["report"]["random"] = 0
 
 
 def main(argv):
@@ -67,11 +80,24 @@ def main(argv):
             print(f"amiga_boot_check: --sabotage takes one of {', '.join(SABOTAGES)}",
                   file=sys.stderr)
             return 3
-    if len(args) != 3:
+    if len(args) != 4:
         print(__doc__, file=sys.stderr)
         return 3
-    refdir, amigadir, log = Path(args[0]), Path(args[1]), Path(args[2])
+    refdir, amigadir, log, outf = (Path(x) for x in args)
     regs = {}
+    rep = {}
+    for ln in (outf.read_text(errors="replace").splitlines() if outf.exists() else []):
+        c, pc, st = CLOCK.match(ln.strip()), PACE.match(ln.strip()), STOP.match(ln.strip())
+        if c:
+            rep.update(unpaced=int(c.group(1), 16), random=int(c.group(2), 16))
+        elif pc:
+            rep.update(guest=int(pc.group(1), 16), real=int(pc.group(2), 16))
+        elif st:
+            rep["stop"] = st.group(1)
+    if set(rep) != {"unpaced", "random", "guest", "real", "stop"}:
+        print(f"amiga_boot_check: FAIL the report {outf} lacks the clock, pace or stop line")
+        return 1
+    regs["report"] = rep
     for ln in log.read_text(errors="replace").splitlines():
         m, r, e = RECORD.match(ln.strip()), RUN.match(ln.strip()), END.match(ln.strip())
         if m:
@@ -117,6 +143,19 @@ def main(argv):
           f"+{clock}; then {e['vblanks'] - r['vblanks']} more to stop kind {e['kind']} {e['name']}")
     if vb < 1 or clock != vb:
         print("amiga_boot_check: FAIL RTCLOK did not advance once per vertical blank")
+        bad += 1
+    rp = regs["report"]
+    lag = (rp["real"] - rp["guest"]) & 0xFFFFFFFF
+    print(f"clock: {rp['random']} RANDOM reads, {rp['unpaced']} unpaced VBIs, guest time "
+          f"{lag} cycles behind real; stop: {rp['stop']}")
+    if not rp["random"] or not rp["unpaced"]:
+        print("amiga_boot_check: FAIL no RANDOM read or no unpaced VBI on the guest clock")
+        bad += 1
+    if any(x in rp["stop"] for x in CLOCK_ENTRIES):
+        print("amiga_boot_check: FAIL the run stopped at a clock entry")
+        bad += 1
+    if lag >= TWO_PAL_FRAMES:
+        print("amiga_boot_check: FAIL guest time is not within two PAL frames of real time")
         bad += 1
     if bad:
         print(f"amiga_boot_check: FAIL, {bad} differences not accounted for")

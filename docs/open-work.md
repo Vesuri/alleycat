@@ -12,22 +12,14 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 5: first vertical slice on the Amiga
 
-16. **Runtime core.** The translated boot runs on the A500 model from the user's ATR to `$932D`,
-    and the guest RAM there equals the reference capture. The VBI, its OS services, SETVBV,
-    XITVBV and the quit are built ([runtime](runtime.md), `make test-os`, `make test-amiga`).
-    The chip registers the game writes latch. The game then runs to its first RANDOM read
-    (`$6A58`). Remaining:
-    - RANDOM, VCOUNT and WSYNC, which need the guest clock below.
-    - **Pacing (O6, O10):** T16's option A, decided: the guest clock in `a5`, the rows
-      `pace_alley`, `pace_room` and the hook `pace_title`, the lag dropped past one NTSC frame.
-      The oracles are T16's: each row on the host 68000 core against the loop it replaces, and
-      on the A500 passes a second and `$66BA` calls a frame against `make budget`.
 17. **Presenter for the loading screen and the title.**
     - A display-list walker builds the copper list.
     - Lookup-table conversion of the dirty lines, for modes 2, 4, 6, 7 and 8, and the palette.
     - The host model is checked against atari800 frames first.
     - Accept: the loading screen and the title on the A500 model, from generated code,
       decoded from bitplanes, match atari800 crops.
+    - The run on the A500 stops where the game first enables DLIs, at the title's NMIEN `$C0`
+      ([runtime](runtime.md)): the title needs its DLI at `$5ABA` delivered (item 20).
 
 ## Phase 6: whole game
 
@@ -55,6 +47,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - The space bar, through the OS keyboard handler to CH.
     - The OS VBI's attract colours. Accept: scripted input reaches the same milestones as on the
     reference.
+    - Accept, pacing on the target (T16 point 7): the passes a second per paced screen against
+      `make budget`'s NTSC rate, and the `$66BA` calls an alley frame against 0.83, where the
+      load is under 100%, from the runtime's report.
 23. **Asynchronous interrupts in production.**
     - VBI from VERTB, and DLIs, guarded by the footprint proof.
     - Accept: the host monitor and a stress run that injects NMIs at random instruction
@@ -71,9 +66,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     Profile several heavy scenes, and change only the translator or HLE rows.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
-      - the title and attract mode: 134.8% of the 68000 with the runtime estimate and the guest
-        clock, so about 74% of the NTSC pass rate. A pass costs 505 cycles against a budget of
-        327. Its two JSR/RTS pairs cost about 116 cycles each, and the CONSOL write and read
+      - the title and attract mode: 138.5% of the 68000 with the runtime estimate, the guest
+        clock and the pacing hook, so about 72% of the NTSC pass rate. A pass costs 523 cycles
+        against a budget of 326. Its two JSR/RTS pairs cost about 116 cycles each, and the CONSOL write and read
         at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
       - screen changes: 218.0%, mostly the presenter's screen and character-set granules;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only

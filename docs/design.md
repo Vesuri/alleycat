@@ -38,12 +38,13 @@ budget", `make budget`).
 
 - **Method.** The game phase of every NTSC tape. Each guest instruction's executions (MEASURED,
   `make budget`'s profile, with its branches taken) are multiplied by the static 68000 cost of
-  its lowering (DERIVED, `build/gen/cycles.csv`), the guest clock's leas included (T16).
+  its lowering (DERIVED, `build/gen/cycles.csv`), the guest clock's leas and the pacing rows'
+  hooks included (T16).
 - **Pacing.** O6 runs main code at the NTSC pass rate, so it is needed as often per second as on
   NTSC. The VBI and DLI code runs once per 50 Hz frame.
 - **Left out:** idle code. O6 replaces the delay loops with the runtime's wait, and a wait loop
   spins until an interrupt either way.
-- **The runtime estimate** is INFERRED unit costs (the runtime is items 16–22) times MEASURED
+- **The runtime estimate** is INFERRED unit costs (the runtime still to build is items 17–22) times MEASURED
   counts. The counts are:
   - runtime calls, at 60 cycles each;
   - interrupts delivered, at 400;
@@ -61,24 +62,24 @@ budget", `make budget`).
 
 | Screen | Frames | 68000 cycles per guest instruction | Main cycles per pass (budget at the NTSC rate) | Translated code alone | With the runtime (bus bound) | Runtime at half, double | p95 frame | NTSC pass rate reached |
 |---|---|---|---|---|---|---|---|---|
-| alley | 10,718 | 26.3 | 3,437 (3,596) | 61.0% | 97.5% (99.3%) | 79.2%, 134.0% | 106.9% | 100% |
-| rooms | 3,828 | 25.2 | 4,322 (4,214) | 70.6% | 101.7% (104.0%) | 86.1%, 132.7% | 113.8% | 98% |
-| title, attract | 6,431 | 23.2 | 505 (327) | 101.2% | 134.8% (135.8%) | 118.0%, 168.3% | 135.5% | 74% |
+| alley | 10,718 | 26.4 | 3,455 (3,596) | 61.3% | 97.8% (99.6%) | 79.5%, 134.2% | 107.3% | 100% |
+| rooms | 3,828 | 25.3 | 4,356 (4,164) | 71.1% | 102.9% (105.3%) | 87.0%, 134.8% | 115.2% | 97% |
+| title, attract | 6,431 | 24.0 | 523 (326) | 104.8% | 138.5% (140.0%) | 121.6%, 172.3% | 139.3% | 72% |
 | other (screen changes, bonus, love screen, Oops!) | 1,179 | 21.2 | — | 97.2% | 218.0% (222.1%) | 157.6%, 338.7% | 225.9% | 46% |
 | pause | 1,523 | 18.2 | — | 1.1% | 13.2% | | | 100% |
 
 - **The alley fits**, with about 2% to spare against the runtime estimate; **the rooms** run at
-  about 98% of their pass rate. The guest clock costs 5.1% and 6.6% of the A500 there (T16).
-  Their heaviest frames run over: the p95 is 107–114%. Those passes run late. O6's wait at the
+  about 97% of their pass rate. The guest clock costs 5.1% and 6.5% of the A500 there (T16).
+  Their heaviest frames run over: the p95 is 107–115%. Those passes run late. O6's wait at the
   delay loop counts from the guest clock, so lighter passes make the time back, up to one NTSC
   frame of lag (O10).
 - **Over budget: the title and attract mode, on every tape.** The title would run its passes at
-  about 74% of the NTSC rate (80% without the guest clock's 9.9%). Its attract steps, one
-  every 81 passes, slow down with them.
-  - Translated code alone takes 101.2% of the 68000: a pass is 21.4 main-code guest
-    instructions at 505 cycles (454 without the clock), 13,892 times a second.
+  about 72% of the NTSC rate (78% without the guest clock's 9.9%, 80% without the pacing
+  hook's 3.5% too). Its attract steps, one every 81 passes, slow down with them.
+  - Translated code alone takes 104.8% of the 68000: a pass is 21.4 main-code guest
+    instructions at 523 cycles (454 without the clock and the hook), 13,892 times a second.
   - Two JSR/RTS pairs cost about 116 cycles each (T10's return push, check and pop), out of
-    505 per pass.
+    523 per pass.
   - The console check's CONSOL write and read at `$7488` and `$748B` are 464 of the title's
     466 runtime calls a frame.
 - **"Other" runs at about half speed.** These screens clear and redraw the screen and the
@@ -91,7 +92,7 @@ budget", `make budget`).
   optimisations are named: a cheaper call and return where T10's checks can be proved away,
   and chip reads and writes inlined into the lowering. Until then O6 applies as decided: the
   game runs slower where the 68000 cannot keep up, so the title and attract mode run at about
-  74% and screen changes at about half speed.
+  72% and screen changes at about half speed.
 
 Two consequences of the 68000 shape the memory contract: a word access at an odd address
 faults, so the x86 ports' byte-reversed guest RAM with native little-endian words cannot be

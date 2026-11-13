@@ -22,8 +22,9 @@ from .decode import BRANCHES
 RMW = {"ASL", "LSR", "ROL", "ROR", "INC", "DEC"}
 IMPLIED = {"PHA": 3, "PHP": 3, "PLA": 4, "PLP": 4, "RTS": 6, "RTI": 6, "BRK": 7}
 ENDS = ("JMP", "RTS", "RTI", "BRK")
-# the runtime entries that read the guest clock (T16): the time of the access matters
-TIMED = ("antic_r_vcount", "antic_w_wsync", "pokey_r_random")
+# the runtime entries that read the guest clock (T16): the time of the access matters; the
+# alley's pacing row reads VCOUNT as the access it replaces (translator/hle.py)
+TIMED = ("antic_r_vcount", "antic_w_wsync", "pokey_r_random", "rt_hle_pace_alley")
 LEA_CYCLES = 8              # lea d16(a5),a5: 2 program reads (DERIVED, as translator/cycles.py)
 MAX_CHARGE = 0x7FFF         # the lea's d16
 

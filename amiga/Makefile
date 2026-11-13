@@ -36,10 +36,12 @@ $(shell mkdir -p obj out)
 CXX_SRCS := \
     $(AMIGA_SRC)/GCCRuntime.cpp \
     $(AMIGA_SRC)/main.cpp \
+    $(AMIGA_SRC)/RealTime.cpp \
     $(AMIGA_SRC)/Takeover.cpp \
     $(AMIGA_SRC)/VbiDelivery.cpp \
     $(RUNTIME)/atr.cpp \
     $(RUNTIME)/chips.cpp \
+    $(RUNTIME)/clock.cpp \
     $(RUNTIME)/labels.cpp \
     $(RUNTIME)/os.cpp \
     $(RUNTIME)/sha256.cpp \

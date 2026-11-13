@@ -147,9 +147,12 @@ host 6502 core as the runtime stub, and its plants. `make feasibility` predicts 
 load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
 (`tools/feasibility.py`).
 `make test-os` checks the runtime's OS VBI services (`src/runtime/vbi.cpp`) against the ROM on
-the host 6502 core (`tests/os_diff.py`), with its plants.
+the host 6502 core (`tests/os_diff.py`), with its plants. `make test-pace` checks the pacing rows
+(`translator/hle.py`) on the host 68000 core against the translated loops they replace, and the
+guest clock (`src/runtime/clock.cpp`) against its definitions (`tests/pace_diff.py`), with
+plants.
 `make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
 the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
 plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused), the
-quit, and the boot: the translated boot reaches `$932D` with the reference's RAM, and the VBI
-then advances RTCLOK ([Amiga build](docs/amiga-build.md), [runtime](docs/runtime.md)).
+quit, and the boot: the translated boot reaches `$932D` with the reference's RAM, the VBI
+then advances RTCLOK, and the game reads RANDOM on the guest clock ([Amiga build](docs/amiga-build.md), [runtime](docs/runtime.md)).

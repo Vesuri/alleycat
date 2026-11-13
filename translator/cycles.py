@@ -85,6 +85,8 @@ def cost(line: str, taken: bool = False) -> int:
         return 4 + table[e[0]] + dst
     if mn == "movea":
         return 4 + table[e[0]]
+    if mn == "cmpa":
+        return 6 + table[e[0]]
     if mn == "moveq":
         return 4
     if mn == "lea":

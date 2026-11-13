@@ -119,8 +119,13 @@
 	xdef	pokey_w_skctl
 	xdef	pokey_w_skrest
 	xdef	pokey_w_stimer
+	xdef	rt_hle_pace_alley,rt_hle_pace_room
+	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title
+	xdef	g_inVbi
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
+	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
+	xref	rt_clock_wait
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -337,7 +342,9 @@ stop_text0:	dc.b	"os_xitvbv outside the deferred VBI",0
 ; the VBI returns from the interrupt into stop_vbi, but only into user mode: when the VBI
 ; interrupted a lower-level interrupt, the stop waits for the next VBI.
 VB_SAVED	equ	15*4+3*2		; d0-a6 and G_V, G_D, G_I
-VB_A4		equ	3*2+12*4		; a4 in the saved registers
+VB_A3		equ	3*2+11*4		; a3, a4 and a5 in the saved registers
+VB_A4		equ	3*2+12*4
+VB_A5		equ	3*2+13*4
 rt_level3:
 	btst	#5,$dff01f		; INTREQR: VERTB
 	bne.s	.vertb
@@ -353,6 +360,14 @@ rt_level3:
 	move.b	G_V,-(a7)
 	move.b	G_D,-(a7)
 	move.b	G_I,-(a7)
+	move.l	VB_A5(a7),-(a7)		; the guest clock's fold (T16): a5 into guest time
+	jsr	rt_clock_vbi
+	addq.l	#4,a7
+	move.l	VB_A5(a7),d0
+	sub.l	d0,VB_A3(a7)		; the wait's limit, counted from a5 = 0 too
+	bcc.s	.a3
+	clr.l	VB_A3(a7)
+.a3:	clr.l	VB_A5(a7)
 	lea	rt_vbi_in,a0
 	move.b	d0,(a0)+
 	move.b	d1,(a0)+
@@ -367,8 +382,8 @@ rt_level3:
 .i:	move.b	d7,(a0)
 	jsr	rt_vbi_service
 	subq.l	#1,d0
-	bmi.s	.back
-	bne.s	.stop
+	bmi.w	.back
+	bne.w	.stop
 	movea.l	rt_guest,a6
 	adda.l	#$8000,a6
 	movea.l	VB_A4(a7),a4
@@ -394,9 +409,11 @@ rt_level3:
 	moveq	#0,d5
 	lea	-4(a7),a0
 	move.l	a0,rt_vbi_sp		; a7 in the handler: os_xitvbv checks it
+	st	g_inVbi			; Scc keeps the CCR
 	lsr.b	#1,d7			; C into X, last
 	jsr	(a1)
-.back:	move.b	(a7)+,G_I
+.back:	sf	g_inVbi
+	move.b	(a7)+,G_I
 	move.b	(a7)+,G_D
 	move.b	(a7)+,G_V
 	movem.l	(a7)+,d0-d7/a0-a6
@@ -595,11 +612,104 @@ pokey_r_allpot:
 	move.b	#$ff,d7
 	rts
 
+; ---- the guest clock's entries (T16, clock.cpp) ---------------------------------------------
+; A clock access takes in d6.w the cycles its block counts after it: its guest time is a5 - d6.
+; The VBI is masked from before a5 is read to after it is written, since the VBI's fold moves
+; a5's count into guest time (rt_level3). The C functions keep d2-d7 and a2-a6.
+CLOCK	macro		; \1 entry, \2 C function (a5, d6): a read's value back in d7.b
+\1:	movem.l	d0-d1,-(a7)
+	move.w	#$4000,rt_intena
+	moveq	#0,d0
+	move.w	d6,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	jsr	\2
+	addq.l	#8,a7
+	move.w	#$c000,rt_intena
+	move.b	d0,d7
+	movem.l	(a7)+,d0-d1
+	rts
+	endm
+	CLOCK	antic_r_vcount,rt_clock_vcount
+	CLOCK	pokey_r_random,rt_clock_random
+	CLOCK	antic_w_wsync,rt_clock_wsync
+
+; pace_alley (translator/hle.py): the delay loop's VCOUNT read, d7 a turn's counted cycles, d1
+; the turns left counting this one. rt_clock_alley runs the turns that would not read $41, up
+; to the last; their cycles go into a5 and X counts them down, as the translated turns would.
+; d7 is the VCOUNT of the turn it stops at, which the translated CMP #$41 then tests.
+rt_hle_pace_alley:
+	movem.l	d0-d1,-(a7)
+	move.w	#$4000,rt_intena
+	andi.l	#$ff,d7
+	move.l	d7,-(a7)		; a turn's cycles
+	moveq	#0,d0
+	move.b	d1,d0
+	move.l	d0,-(a7)		; X
+	moveq	#0,d0
+	move.w	d6,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	jsr	rt_clock_alley
+	lea	16(a7),a7
+	move.l	d0,d6
+	lsr.l	#8,d6			; the turns run
+	mulu.w	d6,d7			; their cycles
+	adda.l	d7,a5
+	move.w	#$c000,rt_intena
+	move.b	d0,d7			; VCOUNT
+	movem.l	(a7)+,d0-d1
+	sub.b	d6,d1
+	rts
+
+; pace_room (translator/hle.py): TAX / DEX / BPL from A, d6 TAX's cycles, d7 a turn's. X <= $80
+; runs X + 1 turns and leaves $FF; above it, one turn. N and Z as the last DEX leaves them; C
+; (in X) is kept: nothing here writes the X bit (dbf, not subq).
+rt_hle_pace_room:
+	moveq	#0,d1
+	move.b	d0,d1
+	adda.w	d6,a5
+	cmpi.b	#$80,d1
+	bhi.s	.one
+	move.w	d1,d6
+	addq.w	#1,d6
+	mulu.w	d6,d7
+	adda.l	d7,a5
+	move.b	#$ff,d1
+	bra.s	.nz
+.one:	adda.w	d7,a5
+	dbf	d1,.nz		; X - 1, the CCR kept (d1.w is $81-$FF)
+.nz:	move.b	d1,d3			; N
+	move.b	d1,d4			; Z: d4 = 0 when X is
+	rts
+
+; The waits (T16 point 3), called when a5 reaches the limit in a3: a5's count into guest time with
+; the row's K, the spin while guest time is ahead of real time, a3 the next limit. a5 is 0 before
+; the call, so a VBI during the spin folds nothing twice. C (in X) is kept through the call.
+WAIT	macro		; \1 entry, \2 the row (clock.cpp)
+\1:	movem.l	d0-d1,-(a7)
+	moveq	#0,d6
+	roxl.b	#1,d6			; X into d6
+	move.w	#$4000,rt_intena
+	move.l	a5,d7
+	suba.l	a5,a5
+	pea	\2.w
+	move.l	d7,-(a7)
+	jsr	rt_clock_wait
+	addq.l	#8,a7
+	movea.l	d0,a3
+	move.w	#$c000,rt_intena
+	movem.l	(a7)+,d0-d1
+	lsr.b	#1,d6			; X back
+	rts
+	endm
+	WAIT	rt_hle_wait_alley,0
+	WAIT	rt_hle_wait_room,1
+	WAIT	rt_hle_wait_title,2
+
 	UNBUILT	antic_r_nmist
 	UNBUILT	antic_r_penh
 	UNBUILT	antic_r_penv
-	UNBUILT	antic_r_vcount
-	UNBUILT	antic_w_wsync
 	UNBUILT	gtia_r_m0pf
 	UNBUILT	gtia_r_m0pl
 	UNBUILT	gtia_r_m1pf
@@ -645,7 +755,6 @@ pokey_r_allpot:
 	UNBUILT	pokey_r_pot5
 	UNBUILT	pokey_r_pot6
 	UNBUILT	pokey_r_pot7
-	UNBUILT	pokey_r_random
 	UNBUILT	pokey_r_serin
 	UNBUILT	pokey_r_skstat
 	UNBUILT	pokey_w_serout
@@ -744,6 +853,7 @@ rt_os_regs:	ds.b	4		; runtime.h OsRegs, for os_setvbv
 rt_vbi_sp:	ds.l	1		; a7 in the deferred VBI
 rt_vbi_on:	ds.b	1		; guest code runs: the VBI may run guest code
 rt_vbi_pend:	ds.b	1		; a stop from the VBI waits for user mode
+g_inVbi:	ds.b	1		; the deferred VBI runs (clock.cpp)
 ; the last value written to each register, by its page offset: GTIA $00-$1F, POKEY $20-$2F,
 ; PIA $30-$33, ANTIC $40-$4F
 rt_chip_latch:	ds.b	$50

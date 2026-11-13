@@ -8,7 +8,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts gen gen-check test-m68k test-blocks test-host test-os amiga test-amiga
+        contracts gen gen-check test-m68k test-blocks test-host test-os test-pace amiga test-amiga
 
 all: inspect
 
@@ -129,6 +129,13 @@ test-host: $(REFRUN) $(ATR) $(ORACLE)
 # (docs/runtime.md, "The VBI"). Work in tmp/os/.
 test-os: $(REFRUN) $(ATR) $(ORACLE)
 	bash tools/os_check.sh
+
+# The pacing rows and the guest clock (docs/runtime.md, "Pacing"): src/runtime/clock.cpp built
+# for the host; each row on the host 68000 core against the translated loop it replaces, from the
+# boot tape's play state; the clock's functions against their definitions; with their plants.
+# Work in tmp/pace/.
+test-pace: $(REFRUN) $(ATR)
+	bash tools/pace_check.sh
 
 # The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, the runtime (docs/runtime.md)
 # linked with make gen's program and the link audit. test-amiga checks the audit and the

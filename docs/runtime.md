@@ -4,11 +4,11 @@ The hand-written runtime the translated program runs on, on the Amiga. The trans
 each contract is in [translator design](translator-design.md) (T4–T13), and the build is in [Amiga
 build](amiga-build.md). Built so far: the ATR, the guest memory, the OS's cold start and disk
 boot, SIOV, the stops, the takeover, the VBI with the OS's VBI services, SETVBV and XITVBV, the
-quit, and the chip registers the game writes. With them the translated boot runs from the boot
-record's entry to the game's entry at `$932D`, and the guest RAM there equals the reference's
-(`make test-amiga`). The VBI then advances RTCLOK, so the game gets past `wait_frame` (`$733D`)
-and runs on to its first RANDOM read, at `$6A58`. RANDOM, VCOUNT and WSYNC wait for the guest
-clock of pacing (open work).
+quit, the chip registers the game writes, and pacing: the guest clock, RANDOM, VCOUNT, WSYNC and
+the waits. With them the translated boot runs from the boot record's entry to the game's entry
+at `$932D`, and the guest RAM there equals the reference's (`make test-amiga`). The VBI then
+advances RTCLOK, so the game gets past `wait_frame` (`$733D`), reads RANDOM on the guest clock,
+and runs on to where it first enables DLIs, which are not delivered yet (open work).
 
 ## Layout
 
@@ -24,6 +24,9 @@ clock of pacing (open work).
 | `src/runtime/vbi.cpp` | the OS's VBI services: the NMI dispatch of a VBI, stages 1 and 2, SETVBV |
 | `src/runtime/chips.cpp` | the chip registers as the C services see them |
 | `src/runtime/labels.cpp` | the program's labels by guest address (its dispatch table) |
+| `src/runtime/clock.cpp` | guest time, VCOUNT, WSYNC, RANDOM, the pacing rows' turns and the waits (T16) |
+| `src/platform/amiga/RealTime.cpp` | real time from the vertical blanks counted and the beam |
+| `tools/pace_check.sh`, `tests/pace_diff.py`, `tests/pace_shim.cpp` | `make test-pace`: the rows against the loops they replace, the clock against its definitions |
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
@@ -130,7 +133,8 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   constant address. The tables follow `chips.py` (`tools/runtime_entries_check.py`).
 - **Writes that hold a value** latch it in `rt_chip_latch`: GTIA `$00–$1F`, POKEY `$20–$2F`,
   PIA `$30–$33`, ANTIC `$40–$4F`. These are every write the game makes (`make survey`) but
-  WSYNC, NMIEN and HITCLR, and the boot's PMBASE, GRACTL and SKCTL. The presenter, the sound and
+  WSYNC, NMIEN and HITCLR, and the boot's PMBASE, GRACTL and SKCTL (RANDOM reads SKCTL's and
+  AUDCTL's latch). The presenter, the sound and
   the serial and keyboard model will read the latch. `tools/runtime_entries_check.py` holds each
   latch's index against the register's address in `chips.py`.
 - **NMIEN** latches too, and the VBI's gate reads it. A write that enables DLIs stops, since
@@ -138,9 +142,9 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
 - **HITCLR** does nothing: every collision read stops until the collision model.
 - **Reads with a constant value**, MEASURED in the game on every tape: CONSOL `$07` (no
   console key) and ALLPOT `$FF` (read once through a drawing routine's pointer).
-- **Every other entry is a loud stop**, named "not built yet". The game reaches these:
-  - RANDOM, VCOUNT and WSYNC, which wait for the guest clock (pacing);
-  - the collision reads.
+- **RANDOM, VCOUNT and WSYNC** read and move the guest clock (below, "Pacing").
+- **Every other entry is a loud stop**, named "not built yet". The game reaches the collision
+  reads.
   Only the OS reads the other read registers (the controllers, the keyboard, NMIST), and the
   game never writes GRAFP0–3, GRAFM, VDELAY, the serial port's registers or PIA.
 - **The C services** (`chips.cpp`) write through the same latch. Their reads give a machine
@@ -152,6 +156,69 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   read, since the font is not loaded yet, and a store into ROM.
 - **`rt_intena`** is the Amiga's INTENA (`$DFF09A`), an absolute symbol, for T13's masked
   shifts.
+
+## Pacing
+
+T16 and O10 ([translator design](translator-design.md), [design](design.md)): main code runs at
+the original's NTSC cycle time, and the runtime waits at the delay loops. `clock.cpp` holds the
+policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
+
+- **Guest time** is NTSC machine cycles, a 32-bit count and a 16-bit fraction: `g_guest + (a5 −
+  d6) × K`. `a5` counts translated main code's 6502 cycles (the translator's leas), `d6` is
+  what the access's block counts after the access, and K the current screen's machine cycles
+  per counted cycle, × 65,536 (MEASURED by `make feasibility`: alley 158,196, rooms 142,513,
+  title 109,220, other 119,421). The products are exact, in 16 × 16 multiplies: the link
+  audit forbids the 32-bit helpers.
+- **Folds** move `a5`'s count into `g_guest` and zero `a5`: at every VBI (`rt_level3`, with the
+  current K, `a3` lowered by the count) and at every wait (with the row's K, which becomes the
+  current one). The clock's entries mask the VBI while they read `a5` and `g_guest`.
+- **Real time** is the vertical blanks counted since the takeover × one PAL frame (71,051
+  colour clocks), plus the beam's position, in NTSC machine cycles. A VERTB pending but not yet
+  counted counts once the beam is in the new frame's first half.
+- **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
+- **WSYNC**: guest time moves to the next line's start.
+- **RANDOM**: POKEY's 17-bit polynomial at the guest time, atari800's table and read
+  ([donor changes](donor-changes.md)); `$FF` with SKCTL's low bits clear; AUDCTL's poly9 is a
+  loud stop. In the deferred VBI, the time is the delivery's guest time plus the real time
+  since. VCOUNT and WSYNC there are loud stops.
+- **The rows** (`translator/hle.py`): `rt_hle_pace_alley` runs the alley delay loop's turns
+  that do not read `$41` natively and leaves the turn that does to the translated code;
+  `rt_hle_pace_room` the rooms' DEX/BPL loop. The waits `rt_hle_wait_alley`, `_room` and
+  `_title` are cold calls from the hooks, taken when `a5` reaches `a3`.
+- **The wait** folds, then: guest time ahead of real time spins (the VBI enabled) until real
+  time reaches it; behind by more than one NTSC frame, the lag past one frame is dropped
+  (O10). `a3` becomes the lag / K, the count at which guest time can next be ahead.
+- **Unpaced screens.** Where no wait has run for 4 VBIs, the VBI sets guest time to real time;
+  the first wait of a paced screen does the same. Without this, the screens without a row,
+  which wait on RTCLOK at the 68000's speed, ran guest time 3.5 times ahead of real time on the
+  boot (MEASURED, before the rule).
+- **The report** prints guest and real time, the waits, spins and dropped cycles per row, the
+  `$66BA` calls, the unpaced VBIs and the RANDOM, VCOUNT and WSYNC counts.
+
+`make test-pace` (`tools/pace_check.sh`):
+
+1. `clock.cpp` built for the host with `tests/pace_shim.cpp`, which fakes real time.
+2. The boot tape to its play state, for the alley's RAM.
+3. `tests/pace_diff.py`: the program with the rows and without them, assembled with
+   `entries.s`'s pacing entries, on the host 68000 core, the host `clock.cpp` behind the clock's
+   entries on both sides:
+   - `pace_alley` from `$55FB` to `$560F` over X and the clock at random, half of the cases
+     shortly before VCOUNT `$41`: the `$66BA` calls with their X and clock, A, X, the clock, S
+     and memory must be equal;
+   - `pace_room` for every A: A, X and the clock;
+   - the three hooks to the next leader, due and not due; the wait entries: the registers and
+     the X bit kept, `a5` 0, `a3` the limit;
+   - the flags live at the exits are compared too, and MEASURED none are;
+   - the clock's functions against Python: the time scale exactly, VCOUNT, RANDOM against the
+     polynomial's bit recurrence (s[n+17] = s[n] ⊕ s[n+5], from all ones), WSYNC, the wait's
+     spin, drop and limit, the unpaced rule, the deferred VBI.
+4. The plants, each of which must fail: four in the runtime's text and the rows (the room's
+   bound, the alley's X, the wait's X bit, a turn's cycles), and ten in `clock.cpp`.
+
+MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
+and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC and 400
+wait cases: no mismatch, and every plant failing. On the A500 no paced screen is reached yet:
+the run stops at the title's DLIs first (below).
 
 ## The VBI
 
@@ -271,17 +338,23 @@ level-3 handler would not do: the delivery needs the interrupt's own frame and e
    From game-entry the game waits for RTCLOK+2 to change, so the run on checks the VBI's
    delivery. The wait must return (`$7343`), and RTCLOK must have advanced there once per
    vertical blank counted, at least once. The game later writes RTCLOK itself, so the count
-   ends at the wait. The run must then go on to a stop.
+   ends at the wait. The run must then go on to a stop. The program's report must show RANDOM
+   read on the guest clock and the unpaced rule run, a stop that is not a clock entry, and
+   guest time within two PAL frames of real time.
 4. The controls, each of which must fail:
    - `tabmap`: a cold-start constant the game reads (lives);
    - `sector`: a moved sector shifted by a byte;
    - `coldst`: the loader's COLDST;
    - `x`: the X register;
-  - `vbi`: one vertical blank without its RTCLOK tick.
+  - `vbi`: one vertical blank without its RTCLOK tick;
+  - `random`: no RANDOM read.
 
 MEASURED: both states equal the reference outside the named ranges. At boot-loader only RTCLOK+2
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
-returns after 1 vertical blank, RTCLOK +1, and 8 vertical blanks later the game stops at RANDOM.
-No SETVBV runs before that stop, so the deferred VBI's path has not run on the target yet; `make
-test-os` holds what the OS leaves for it.
+returns after 1 vertical blank, RTCLOK +1. 22 vertical blanks later, after 294 unpaced VBIs, the
+game stops where it enables DLIs (NMIEN `$C0`, the title's). The RANDOM reads before it were 794
+and 839 on two runs, and guest time at its last fold was 21,865 and 20,942 cycles behind the real
+time of the report: guest time follows the emulator's real time there, so these vary. No wait runs, VCOUNT and
+WSYNC are not reached, and the report does not count SETVBV calls; `make test-os` holds the
+deferred VBI's path.

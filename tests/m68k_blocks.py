@@ -49,7 +49,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import m68k_core as M  # noqa: E402
 import m68k_diff as D  # noqa: E402
 import m6502_diff as X  # noqa: E402
-from translator import chips, clock as K, emit, gen, image, map as tmap  # noqa: E402
+from translator import chips, clock as K, emit, gen, hle as H, image, map as tmap  # noqa: E402
 from translator import lower as L  # noqa: E402
 from translator.decode import decode  # noqa: E402
 from translator.flags import TRACKED  # noqa: E402
@@ -67,12 +67,18 @@ DISPATCH_RUNS = 32               # extra runs of each depth-2 RTS site's block
 class Program:
     """The emitted program assembled with stubs, its labels and the analyses behind it."""
 
-    def __init__(self, capdir: Path, tmp: Path):
-        self.images, self.prog, self.units, _proof, _size = gen.build(capdir, tmp / "gen")
+    def __init__(self, capdir: Path, tmp: Path, hle: bool = False, extra: str = "",
+                 defined: tuple = (), calls: tuple = ()):
+        """hle: the program with its HLE rows (the tests' default is without, T15). extra:
+        runtime text assembled after the program, defining `defined` and calling `calls`,
+        which get stubs (tests/pace_diff.py)."""
+        self.images, self.prog, self.units, _proof, _size = gen.build(
+            capdir, tmp / ("gen" if not hle else "gen-hle"), hle=hle)
         p = self.prog
         self.os_addr = {v: a for a, v in p.os.items()}
         names = [x for x in D.stub_names() if x != "rt_native_top"]
         names += sorted(set(p.os.values())) + ["T_NRET"]
+        names += [x for x in H.ENTRIES if x not in defined] + list(calls)
         self.stub_at = {n: D.STUB + 4 * k for k, n in enumerate(names)}
         labels: list[str] = []
         body: list[str] = []
@@ -87,13 +93,16 @@ class Program:
         src += [f"rt_dirty\tequ\t${D.DIRTY:x}", f"{L.INTENA}\tequ\t${D.INTENA:x}",
                 f"rt_native_top\tequ\t${NATIVE_TOP:x}"]
         src += [f"\torg\t${D.CODE:x}", "labels:"] + [f"\tdc.l\t{x}" for x in labels]
-        src += body + [SUPPORT]
+        src += [f"\tdc.l\t{x}" for x in defined]
+        src += body + [SUPPORT, extra]
         text = "\n".join(src) + "\n"
         key = hashlib.sha256(text.encode()).hexdigest()[:16]
         out = tmp / f"program-{key}.bin"
         self.code = out.read_bytes() if out.exists() else M.assemble(text, out)
         # host -> [(image, guest, d2)]: an empty lowering (a CLC or SEC folded into the next
         # instruction) shares its address with the next label
+        self.defined_at = {x: int.from_bytes(self.code[4 * (len(labels) + k):][:4], "big")
+                           for k, x in enumerate(defined)}
         self.labels_at: dict[int, list[tuple[str, int, bool]]] = {}
         self.host: dict[tuple[str, int], int] = {}
         for k, lab in enumerate(labels):

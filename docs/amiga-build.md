@@ -3,7 +3,7 @@
 How the Amiga executable is built, run and probed on the target model (AmigaXDev's new-port
 playbook §6 and §10; its port toolchain and headless FS-UAE references). What the program does
 is in [runtime](runtime.md): so far, the translated boot from the user's ATR to the game's
-entry, and the game on from there with the VBI. `make test-amiga` proves the build, the launch,
+entry, and the game on from there with the VBI and the guest clock. `make test-amiga` proves the build, the launch,
 the quit and the boot.
 
 ## Layout
@@ -11,8 +11,8 @@ the quit and the boot.
 | Path | What |
 |---|---|
 | `src/platform/amiga/GCCRuntime.cpp` | the program's entry (`_start`), `SysBase`, the C++ heap over `AllocMem` and `FreeMem`, `__cxa_pure_virtual` |
-| `src/platform/amiga/main.cpp`, `Takeover.cpp`, `VbiDelivery.cpp` | `main`, the takeover and the VBI delivery's C half ([runtime](runtime.md)) |
-| `src/runtime/` | the runtime: the entries the generated program calls, the ATR, the OS ([runtime](runtime.md)) |
+| `src/platform/amiga/main.cpp`, `Takeover.cpp`, `VbiDelivery.cpp`, `RealTime.cpp` | `main`, the takeover, the VBI delivery's C half and real time from the beam ([runtime](runtime.md)) |
+| `src/runtime/` | the runtime: the entries the generated program calls, the ATR, the OS, the guest clock ([runtime](runtime.md)) |
 | `build/gen/program.o` | the translated program, as `make gen` assembled it (`-m68000 -Felf`) |
 | `src/platform/amiga/framework/` | the framework, copied unchanged from `$AMIGA_FRAMEWORK` (`UPSTREAM.md`) |
 | `amiga/Makefile` | the build: `out/AlleyCat` (the executable), `out/AlleyCat.elf`, `.map` and `.s` |

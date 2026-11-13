@@ -96,6 +96,35 @@ static void report(uint16_t kind)
     out(" vblanks=");
     outHex(g_vbiCount, 8);
     flush();
+    // the pacing (T16): waits, spins and dropped lag per row (alley, rooms, title)
+    out("AlleyCat: pace: guest=");
+    outHex(g_guest.cyc, 8);
+    out(" real=");
+    outHex(realNow().cyc, 8);
+    for (int k = 0; k < 3; k++) {
+        out(k ? " " : " waits=");
+        outHex(g_pace.waits[k], 6);
+    }
+    for (int k = 0; k < 3; k++) {
+        out(k ? " " : " spins=");
+        outHex(g_pace.spins[k], 6);
+    }
+    for (int k = 0; k < 3; k++) {
+        out(k ? " " : " dropped=");
+        outHex(g_pace.dropped[k], 8);
+    }
+    out(" $41=");
+    outHex(g_pace.calls66ba, 6);
+    flush();
+    out("AlleyCat: clock: unpaced=");
+    outHex(g_pace.unpaced, 6);
+    out(" random=");
+    outHex(g_pace.randoms, 6);
+    out(" vcount=");
+    outHex(g_pace.vcounts, 6);
+    out(" wsync=");
+    outHex(g_pace.wsyncs, 6);
+    flush();
 }
 
 // QUITAFTER=n in the command line, else 0.
@@ -143,6 +172,7 @@ int main()
     else if (!atrLoad(kAtrName, g_atr, why))
         rc = fail(kAtrName, why);
     else {
+        polyInit();                     // RANDOM's table, before the guest runs (clock.cpp)
         uint16_t run = osColdStart();
         const void* label = guestLabel(run, kImageBoot);
         if (!label) {

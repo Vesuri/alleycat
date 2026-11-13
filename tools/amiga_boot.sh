@@ -6,7 +6,7 @@
 #     the registers at both states (the first execution of $0706 and of $932D).
 #  3. tools/amiga_boot_check.py: both states recorded, RAM equal outside the named OS ranges,
 #     A, X, Y, S, D and I equal; from game-entry to the next stop, RTCLOK advanced once per
-#     vertical blank.
+#     vertical blank; the report (dh1/out.txt) shows RANDOM read on the guest clock.
 #  4. Controls: each sabotage of the Amiga side fails the check.
 # usage: amiga_boot.sh [OUTDIR]   (default tmp/amiga-boot, inside the repository; the probe's
 # deadline is BOOT_SECONDS, 120)
@@ -36,15 +36,15 @@ printf 'set $dumpdir = "%s/amiga"\nsource boot.gdb\n' "$rel" > "$t/probe.gdb"
 ( cd "$root/amiga" && FSUAE_RUN="$rel/run" GDBSCRIPT="$rel/probe.gdb" WARP=1 \
 	./diag_run.sh "${BOOT_SECONDS:-120}" ) > "$t/diag.log" 2>&1
 log="$t/run/gdb-out.log"
-if python3 "$root/tools/amiga_boot_check.py" "$t/ref" "$t/amiga" "$log" > "$t/check.log" 2>&1; then
+if python3 "$root/tools/amiga_boot_check.py" "$t/ref" "$t/amiga" "$log" "$t/run/dh1/out.txt" > "$t/check.log" 2>&1; then
 	ok "the translated boot reaches \$932D and equals the reference at boot-loader and game-entry"
 else
 	bad "the boot differs from the reference (see $t/check.log, $log)"
 fi
-grep -E "^((boot-loader|game-entry): (equal|[0-9]+ differences)|run: )" "$t/check.log" | sed 's/^/amiga-boot:      /'
+grep -E "^((boot-loader|game-entry): (equal|[0-9]+ differences)|run: |clock: )" "$t/check.log" | sed 's/^/amiga-boot:      /'
 
-for s in tabmap sector coldst x vbi; do
-	python3 "$root/tools/amiga_boot_check.py" "$t/ref" "$t/amiga" "$log" --sabotage "$s" \
+for s in tabmap sector coldst x vbi random; do
+	python3 "$root/tools/amiga_boot_check.py" "$t/ref" "$t/amiga" "$log" "$t/run/dh1/out.txt" --sabotage "$s" \
 		> "$t/sabotage-$s.log" 2>&1; rc=$?
 	if [ $rc -eq 1 ]; then
 		ok "control: sabotage $s fails"
@@ -54,4 +54,4 @@ for s in tabmap sector coldst x vbi; do
 done
 
 echo "amiga-boot: $pass passed, $fail failed"
-[ $fail -eq 0 ] && [ $pass -eq 6 ]
+[ $fail -eq 0 ] && [ $pass -eq 7 ]

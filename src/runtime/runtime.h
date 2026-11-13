@@ -116,3 +116,71 @@ void osSetvbv(OsRegs& r);
 uint8_t chipRead(uint16_t address);
 void chipWrite(uint16_t address, uint8_t value);
 extern uint16_t g_chipReadUnknown;
+
+// ---- 16-bit arithmetic: the 68000's mulu.w and divu.w ---------------------------------------
+// The link audit admits no 32-bit multiply or divide helper (docs/amiga-build.md).
+static inline uint32_t mul16(uint16_t a, uint16_t b) { return (uint32_t)a * b; }
+// x mod d, by two divu.w steps (each quotient fits 16 bits)
+static inline uint16_t mod16(uint32_t x, uint16_t d)
+{
+#if defined(__mc68000__)
+    uint32_t r = x >> 16;
+    __asm__("divu.w %1,%0" : "+d"(r) : "d"(d));
+    r = (r & 0xFFFF0000u) | (x & 0xFFFF);
+    __asm__("divu.w %1,%0" : "+d"(r) : "d"(d));
+    return (uint16_t)(r >> 16);
+#else
+    return (uint16_t)(x % d);
+#endif
+}
+// x / d for x / d < 65536
+static inline uint16_t div16(uint32_t x, uint16_t d)
+{
+#if defined(__mc68000__)
+    __asm__("divu.w %1,%0" : "+d"(x) : "d"(d));
+    return (uint16_t)x;
+#else
+    return (uint16_t)(x / d);
+#endif
+}
+
+// ---- guest time (clock.cpp, docs/translator-design.md T16) --------------------------------
+// NTSC machine cycles: an integer and a 16-bit fraction.
+struct GuestTime {
+    uint32_t cyc;
+    uint16_t frac;
+};
+// Guest time at a5 = 0, and the current K (machine cycles per counted cycle, x 65536).
+extern GuestTime g_guest;
+extern uint32_t g_k16;
+// c counted cycles at K (k16 = K x 65536), exact.
+GuestTime timeScale(int32_t c, uint32_t k16);
+GuestTime timeAdd(GuestTime a, GuestTime b);
+// The guest time of a clock access: a5 and the d6 of its entry.
+GuestTime guestTime(uint32_t a5, uint16_t d6);
+void clockFold(uint32_t a5, uint32_t k16);
+uint8_t clockVcount(GuestTime t);
+uint8_t clockRandom(GuestTime t);
+void polyInit();
+// Whether a row waited lately (the unpaced rule, clock.cpp's rt_clock_vbi): for the host tests.
+void clockSetPaced(bool paced);
+// The pacing's counts, for the checks (make test-amiga).
+struct PaceStats {
+    uint32_t waits[3];      // the waits called per row: alley, rooms, title
+    uint32_t spins[3];      // of them, those that found guest time ahead and spun
+    uint32_t dropped[3];    // NTSC cycles of lag dropped past one frame (O10)
+    uint32_t entered[3];    // the waits that found no row had waited for 4 VBIs
+    uint32_t calls66ba;     // alley turns that read VCOUNT $41
+    uint32_t unpaced;       // VBIs that set guest time to real time (no row waits)
+    uint32_t randoms, vcounts, wsyncs;      // the clock accesses of guest code
+};
+extern PaceStats g_pace;
+extern GuestTime g_realAtDelivery;
+
+// ---- real time (the platform's: RealTime.cpp on the Amiga) -------------------------------
+// In NTSC machine cycles since the takeover; callable with the VBI masked or not.
+GuestTime realNow();
+// Spins, with the VBI enabled, until real time reaches t; returns with it masked again.
+void realWaitUntil(GuestTime t);
+// Set by the delivery while the deferred VBI runs (entries.s).
+extern "C" uint8_t g_inVbi;

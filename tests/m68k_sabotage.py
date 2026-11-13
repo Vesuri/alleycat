@@ -51,11 +51,11 @@ def any_return_folds(x, preds, ins):
     return x - 3 in ins and ins[x - 3].mnem == "JSR"
 
 
-def late_read(self, n, a, lines):
+def late_read(self, n, a, lines, lab):
     """A clock read's d6 one cycle off."""
+    out, cold = real_timed(self, n, a, lines, lab)
     return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
-                   lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln)
-            for ln in real_timed(self, n, a, lines)]
+                   lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln) for ln in out], cold
 
 
 def text_plant(fn):

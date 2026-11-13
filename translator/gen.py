@@ -19,7 +19,7 @@ Each file starts with a header: the generator version, the file's name, the SHA-
 
 The program is assembled with vasm (`-m68000 -Felf`) to prove it assembles; the object stays in
 build/gen/. Then `make gen` prints:
-- the HLE table (G3, `annotations/hle.csv`), which is empty until item 16 authorizes rows;
+- the HLE table (G3, `annotations/hle.csv`, translator/hle.py): one row per owner authorization;
 - the audit: the counters of tests/audit.csv, where a count above its expected value fails;
 - the coverage (G6): the executed instruction starts of every survey run, per image, as
   translated (with the T12 forms among them), HLE, a stop site, or unclassified. A stop site or
@@ -38,7 +38,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import emit, image, irq, map as tmap, support
+from . import emit, hle as H, image, irq, map as tmap, support
 from .flags import split
 from .lower import MARK_SHIFT
 
@@ -52,7 +52,6 @@ VASM_FLAGS = ("-quiet", "-m68000", "-Felf", "-nowarn=2047", "-maxerrors=0")
 FAR_ROUNDS = 8
 OUT_OF_RANGE = re.compile(r'error 2029 in line (\d+) of "(\w+)\.s"')
 LABEL = re.compile(r"^([bg])_([0-9A-F]{4})")
-HLE_HEADER = "image,first,last,reason,oracle"
 
 
 class GenError(Exception):
@@ -117,12 +116,13 @@ def owner(lines: list[str], k: int) -> int | None:
     return None
 
 
-def build(capdir: Path, out: Path) -> tuple[dict, emit.Program, dict[str, emit.Unit], irq.Proof,
-                                            int]:
+def build(capdir: Path, out: Path, hle: bool = True) -> tuple[dict, emit.Program,
+                                                             dict[str, emit.Unit], irq.Proof, int]:
     """Lower, write and assemble. A .w branch vasm finds out of range is widened (emit.wide)
-    and the program generated again, until it assembles."""
+    and the program generated again, until it assembles. hle=False lowers the HLE rows' guest
+    code as translated (the host tests' program)."""
     images = image.load(capdir)
-    prog = emit.Program(images, entry_p=cpu(capdir / image.STATES["game"])["P"])
+    prog = emit.Program(images, entry_p=cpu(capdir / image.STATES["game"])["P"], hle=hle)
     for _ in range(FAR_ROUNDS):
         units = {n: prog.unit(n) for n in image.IMAGES}
         proof = irq.prove(prog, units)
@@ -188,16 +188,6 @@ def assemble_program(out: Path) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
-def hle_table(root: Path = image.ANNOTATIONS) -> list[dict]:
-    p = root / "hle.csv"
-    if not p.exists():
-        raise GenError("annotations/hle.csv is missing (G3: it exists, empty by default)")
-    first = p.read_text().splitlines()[0]
-    if first != HLE_HEADER:
-        raise GenError(f"annotations/hle.csv: header {first!r}, expected {HLE_HEADER!r}")
-    return image.rows("hle.csv", root)
-
-
 def audit(units: dict[str, emit.Unit], path: Path = AUDIT) -> int:
     with path.open() as f:
         expected = {r["counter"]: (int(r["expected"]), r["reason"]) for r in csv.DictReader(f)}
@@ -235,8 +225,8 @@ def coverage(prog: emit.Program, survey: Path, hle: list[dict]) -> int:
         t = f = h = s = u = 0
         missing = []
         for a in sorted(starts):
-            if any(r["image"] == n and image.addr(r["first"]) <= a <= image.addr(r["last"])
-                   for r in hle):
+            if any(r["image"] == n and r["last"].strip()
+                   and image.addr(r["first"]) <= a <= image.addr(r["last"]) for r in hle):
                 h += 1
             elif a in g.stops:
                 s += 1
@@ -260,9 +250,9 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=OUT)
     a = ap.parse_args(argv)
     try:
-        hle = hle_table()
+        hle = H.load()
         images, prog, units, proof, size = build(a.capdir, a.out)
-    except (GenError, emit.EmitError, irq.IrqError) as e:
+    except (GenError, H.HleError, emit.EmitError, irq.IrqError) as e:
         print(f"gen: FAIL {e}")
         return 1
     for n in image.IMAGES:
@@ -278,7 +268,8 @@ def main(argv=None) -> int:
           f"{proof.runtime_d} handler ADC/SBC with D at run time")
     print(f"gen: HLE table: {len(hle)} rows")
     for r in hle:
-        print(f"gen:   {r['image']} {r['first']}-{r['last']}: {r['reason']} (oracle {r['oracle']})")
+        print(f"gen:   {r['image']} {r['first']}-{r['last'] or '(hook)'} {r['service']}: "
+              f"{r['reason']} (oracle {r['oracle']})")
     failed = audit(units)
     bad = coverage(prog, a.survey, hle)
     if failed or bad:

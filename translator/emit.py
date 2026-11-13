@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from . import cfg as C
-from . import chips, clock, cycles, flow, image, irq, lower as L, smc, support
+from . import chips, clock, cycles, flow, hle as H, image, irq, lower as L, smc, support
 from .decode import BRANCHES
 from .flags import TRACKED, Mover, State, effects, split
 
@@ -66,7 +66,7 @@ class Unit:
 
 class Program:
     def __init__(self, images: dict[str, image.Image], entry_p: int | None = None,
-                 ann: C.Annotations | None = None, root=image.ANNOTATIONS):
+                 ann: C.Annotations | None = None, root=image.ANNOTATIONS, hle: bool = True):
         self.images = images
         self.ann = ann or C.Annotations.load(root)
         self.cfgs = C.build_all(images, self.ann, C.load_stops(root))
@@ -74,9 +74,9 @@ class Program:
             if g.errors:
                 raise EmitError(f"{n}: the descent has errors: {g.errors[:3]}")
         self.forms = smc.load(images, root)
-        self.hle = image.rows("hle.csv", root) if (root / "hle.csv").exists() else []
-        if self.hle:
-            raise EmitError("annotations/hle.csv has rows: their lowering comes with item 16")
+        # the HLE rows (T15); hle=False lowers their guest code as translated, for the host
+        # tests, which hold each row against that code separately
+        self.hle_rows = H.load(root) if hle else []
         self.os = {a: "os_" + n.lower() for a, (n, _) in self.ann.os.items()}
         self.p, self.st, self.rt, self.fl, self.live, self.d = {}, {}, {}, {}, {}, {}
         for n in image.IMAGES:
@@ -95,6 +95,10 @@ class Program:
                              for n in image.IMAGES}
         self.atomic = {n: irq.atomic(self, n) for n in image.IMAGES}
         self.clock = {n: clock.Clock(self, n) for n in image.IMAGES}       # T16
+        try:
+            self.hle = {n: H.plan(self, n, self.hle_rows) for n in image.IMAGES}
+        except H.HleError as e:
+            raise EmitError(str(e)) from None
         self.far: set[tuple[str, int, str, str]] = set()    # (image, guest, mnemonic, target)
         self.far_labels: list[str] = []
         self.widened = 0
@@ -215,6 +219,27 @@ class Program:
                 cold = []
                 continue
             i = ins[a]
+            pl = self.hle[n]
+            if a in pl.skipped:                 # inside a replaced range (T15)
+                u.cycles.append((a, i.text(), 0, 0, 0, 0, 0, 0))
+                continue
+            if a in pl.replace:
+                entry, head, turn, ex = pl.replace[a]
+                lines = [f"\tmoveq\t#{head},d6", f"\tmoveq\t#{turn},d7", f"\tjsr\t{entry}"]
+                out.append(f"{lab}:\t\t\t\t; HLE {entry}: ${a:04X}-${ex - 1:04X}")
+                out += lines
+                u.main.setdefault(a, []).extend(lines)
+                u.stats["hle range"] += 1
+                u.sites.setdefault("hle range", []).append(a)
+                u.cycles.append((a, i.text(), cycles.path(lines), 0,
+                                 cycles.path(lines, bus=True), 0, 1, 0))
+                fs = State.canonical(self.tracked(n, ex))
+                if min((x for x in order if x > a and x not in pl.skipped), default=None) == ex:
+                    prev_falls_to = ex
+                else:
+                    out += self.wide(n, a, [f"\tbra.w\t{label(n, ex)}"])[0]
+                    prev_falls_to = None
+                continue
             if a in lead or prev_falls_to != a or fs is None:
                 fs = State.canonical(self.tracked(n, a))
             for depth in ((0, 2) if self.copies(n, a) else (None,)):
@@ -224,7 +249,8 @@ class Program:
                     lw = L.lower(i, c, fs if depth != 2 else State.canonical(self.tracked(n, a)))
                 except L.LowerError as e:
                     raise EmitError(f"{n}: {e}") from None
-                lw.out = self.timed(n, a, lw.out)
+                lw.out, hook = self.timed(n, a, lw.out, dl)
+                lw.cold += hook
                 lw.out, tr = self.wide(n, a, lw.out)
                 lw.cold, tr2 = self.wide(n, a, lw.cold)
                 lw.cold += tr + tr2
@@ -289,12 +315,27 @@ class Program:
         u.entries = [(a, label(n, a)) for a in sorted(rows)]
         return u
 
-    def timed(self, n: str, a: int, lines: list[str]) -> list[str]:
-        """The guest clock (T16, translator/clock.py): the leader's lea first, and before a
-        runtime entry that reads the clock, d6.w = the cycles its block counts after this
-        instruction (0 in handler code, which does not count)."""
-        ck = self.clock[n]
-        out = [f"\tlea\t{ck.charge[a]}(a5),a5"] if a in ck.charge else []
+    def timed(self, n: str, a: int, lines: list[str], lab: str) -> tuple[list[str], list[str]]:
+        """The guest clock and the HLE rows at one instruction (T15, T16; translator/clock.py,
+        translator/hle.py): a hook's wait check first, then the leader's lea; an entry an HLE
+        row substitutes; before a runtime entry that reads the clock, d6.w = the cycles its
+        block counts after this instruction (0 in handler code, which does not count). Returns
+        the lines and the cold lines of the wait's call."""
+        ck, pl = self.clock[n], self.hle[n]
+        out, cold = [], []
+        if a in pl.hooks:
+            out += ["\tcmpa.l\ta3,a5", f"\tbcc.w\t{lab}_wait", f"{lab}_back:"]
+            cold += [f"{lab}_wait:", f"\tjsr\t{pl.hooks[a]}", f"\tbra.w\t{lab}_back"]
+        if a in ck.charge:
+            out.append(f"\tlea\t{ck.charge[a]}(a5),a5")
+        sub = pl.subst.get(a)
+        if sub:
+            old, new, turn = sub
+            if not any(ln == f"\tjsr\t{old}" for ln in lines):
+                raise EmitError(f"{n} ${a:04X}: the HLE row's {old} is not in the lowering")
+            lines = [f"\tmoveq\t#{turn},d7\n\tjsr\t{new}" if ln == f"\tjsr\t{old}" else ln
+                     for ln in lines]
+            lines = [x for ln in lines for x in ln.split("\n")]
         calls = [ln for ln in lines if split(ln)[0] == "jsr" and split(ln)[2]
                  and split(ln)[2][0] in clock.TIMED]
         if calls and any("d6" in ln for ln in lines):
@@ -303,7 +344,7 @@ class Program:
             if ln in calls:
                 out.append(f"\tmove.w\t#{ck.remaining.get(a, 0)},d6")
             out.append(ln)
-        return out
+        return out, cold
 
     def wide(self, n: str, a: int, lines: list[str]) -> tuple[list[str], list[str]]:
         """The far branches of `self.far` (out of a .w branch's range, found by translator/
@@ -374,7 +415,7 @@ class Program:
     def program_text(self, units: dict[str, Unit]) -> list[str]:
         """The sections are the linker's standard names, so the Amiga link merges them into its
         own .text, .data and .bss, the three a debugger relocates (docs/amiga-build.md)."""
-        refs = set(RUNTIME) | set(self.os.values()) | set(chips.all_entries())
+        refs = set(RUNTIME) | set(self.os.values()) | set(chips.all_entries()) | set(H.ENTRIES)
         out = ["; the assembly root (docs/translator-design.md T3)", ""]
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]

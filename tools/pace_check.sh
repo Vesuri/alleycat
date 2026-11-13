@@ -1,0 +1,88 @@
+#!/bin/bash
+# make test-pace: the pacing rows and the guest clock (tests/pace_diff.py, docs/runtime.md
+# "Pacing", docs/translator-design.md T15 and T16).
+#  1. src/runtime/clock.cpp built for the host with tests/pace_shim.cpp: build/pace/libpace.dylib.
+#  2. The boot tape to its play state: OUTDIR/ref/play/ram.bin, the alley's RAM.
+#  3. tests/pace_diff.py: the rows against the translated loops they replace, on the host 68000
+#     core, and the clock's functions against their definitions; must end "ok".
+#  4. The plants: the runtime's pacing entries, the rows and clock.cpp with one deliberate error
+#     each; each must fail.
+# On the map's image captures (tmp/map/image), which translate.sh makes if they are missing.
+# usage: pace_check.sh [OUTDIR]   (default tmp/pace)
+set -u
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${1:-$root/tmp/pace}"
+cd "$root" || exit 3
+mkdir -p "$out" build/pace
+fail=0
+ok() { echo "pace: ok   $1"; }
+bad() { fail=1; echo "pace: FAIL $1"; }
+
+build() { # build OUT SOURCE
+	clang++ -std=c++17 -O1 -Wall -Wextra -Werror -shared -fPIC -include stdint.h \
+		-Isrc/runtime "$2" tests/pace_shim.cpp -o "$1"
+}
+build build/pace/libpace.dylib src/runtime/clock.cpp || { echo "pace: FAIL building the host library"; exit 1; }
+
+img="$root/tmp/map/image"
+if [ ! -f "$img/game-entry/ram.bin" ]; then
+	bash tools/translate.sh gen > "$out/gen.log" 2>&1 || { echo "pace: FAIL the map (see $out/gen.log)"; exit 1; }
+fi
+ram="$out/ref/play/ram.bin"
+if [ ! -f "$ram" ]; then
+	"$root/tools/atari800/ref_run.sh" "$out/ref" play "$root/reference/input/boot.txt" \
+		--max-frames 6000 > "$out/ref.log" 2>&1 || { echo "pace: FAIL the reference (see $out/ref.log)"; exit 1; }
+fi
+
+# diff NAME LIB [ARGS]: pace_diff.py, its last line
+diff_run() {
+	name="$1"; lib="$2"; shift 2
+	python3 tests/pace_diff.py "$img" "$lib" "$ram" --tmp "$out" "$@" > "$out/$name.log" 2>&1
+}
+if diff_run diff build/pace/libpace.dylib; then
+	grep -v '^pace: ok' "$out/diff.log" | tail -4
+	ok "the rows and the clock ($(tail -1 "$out/diff.log" | sed 's/.*(//; s/)//'))"
+else
+	cat "$out/diff.log" | tail -25
+	bad "the rows and the clock (see $out/diff.log)"
+fi
+
+for p in room-bound alley-x wait-carry alley-turn; do
+	if diff_run "plant-$p" build/pace/libpace.dylib --cases 40 --plant "$p" --expect-fail; then
+		ok "plant $p fails ($(tail -1 "$out/plant-$p.log" | sed 's/.*(//; s/)//'))"
+	else
+		bad "plant $p (see $out/plant-$p.log)"
+	fi
+done
+
+# plant NAME OLD NEW: clock.cpp with OLD (which must occur once) replaced by NEW must fail.
+plant() {
+	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib"
+	if ! python3 - "$2" "$3" src/runtime/clock.cpp "$src" <<'PY'
+import sys
+old, new, src, dst = sys.argv[1:]
+s = open(src).read()
+if s.count(old) != 1:
+    sys.exit(f"the plant's text occurs {s.count(old)} times")
+open(dst, "w").write(s.replace(old, new))
+PY
+	then bad "plant $1: its text is not in clock.cpp once"; return; fi
+	build "$lib" "$src" || { bad "plant $1 does not build"; return; }
+	if diff_run "plant-$1" "$lib" --cases 40 --expect-fail; then
+		ok "plant $1 fails ($(tail -1 "$out/plant-$1.log" | sed 's/.*(//; s/)//'))"
+	else
+		bad "plant $1 (see $out/plant-$1.log)"
+	fi
+}
+plant vcount41 'if (v == 0x41) {' 'if (v == 0x42) {'
+plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
+plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
+plant random-reset 'return 0xFF;' 'return 0x00;'
+plant lag-bound 'if (lag > (int32_t)kFrame) {' 'if (lag > (int32_t)(2 * kFrame)) {'
+plant wait-k 'g_k16 = k16;
+    g_pace.waits' 'g_pace.waits'
+plant unpaced 'const uint16_t kPaced = 4;' 'const uint16_t kPaced = 5;'
+plant wsync-line '+ kLine, 0};' '+ 2 * kLine, 0};'
+plant vbi-vcount 'rt_stop_service("VCOUNT read in the deferred VBI");' '(void)0;'
+plant scale-sign 't.cyc = -t.cyc - (t.frac ? 1 : 0);' 't.cyc = -t.cyc;'
+exit $fail

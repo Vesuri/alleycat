@@ -1,0 +1,225 @@
+// Guest time and the timing surfaces (docs/translator-design.md T16, docs/runtime.md "Pacing").
+//
+// Translated main code counts its 6502 cycles in a5 (translator/clock.py). Guest time is NTSC
+// machine cycles, as an integer and a 16-bit fraction:
+//     time = g_guest + (a5 - d6) x K
+// where K is the current screen's machine cycles per counted cycle (MEASURED by
+// `make feasibility --clock`, as K x 65536) and d6 the cycles the access's block counts after
+// it. Each fold moves a5's count into g_guest and a5 to 0: at a wait, with the row's K, and at
+// every VBI with the current K. Every function here runs with the VBI masked, since the VBI's
+// fold writes g_guest (entries.s masks around the calls; paceWait unmasks only to spin).
+//
+// - VCOUNT: the line of the guest time in its NTSC frame (29,868 cycles of 114), halved.
+// - WSYNC: guest time moves to the start of the next line.
+// - RANDOM: POKEY's 17-bit polynomial at the guest time, as atari800 reads it (the reference's
+//   POKEY_poly17_lookup and its RANDOM read in pokey.c); in the deferred VBI, the time is the
+//   interrupted guest time plus the real time since the delivery.
+// - The waits: real time (the platform's realNow) against guest time. Guest time ahead: spin
+//   until real time reaches it. Behind by more than one NTSC frame: the lag past one frame is
+//   dropped (O10).
+// - pace_alley's turns and pace_room's loop (translator/hle.py).
+
+#include "runtime.h"
+
+extern "C" uint8_t rt_chip_latch[0x50];
+
+namespace {
+
+const uint32_t kFrame = 29868;      // an NTSC frame: 262 lines of 114 machine cycles
+const uint32_t kLine = 114;
+const uint32_t kPoly17 = 131071;
+
+// K x 65536 per pacing row, MEASURED by make feasibility --clock (docs/translator-design.md
+// T16): alley, rooms, title; and "other", the screens without a row, until the first wait.
+const uint32_t kKAlley = 158196, kKRoom = 142513, kKTitle = 109220, kKOther = 119421;
+// 2^32 / K x 65536, rounded down: the limit's lag / K as a 16-bit product
+const uint16_t kRAlley = 27149, kRRoom = 30137, kRTitle = 39324;
+
+uint8_t s_poly17[16385];
+bool s_polyBuilt = false;
+// VBIs since the last wait: past kPaced, no pacing row runs, and guest time follows real time
+const uint16_t kPaced = 4;
+uint16_t s_vbisSinceWait = kPaced;
+
+}  // namespace
+
+GuestTime g_guest = {0, 0};
+uint32_t g_k16 = kKOther;
+GuestTime g_realAtDelivery = {0, 0};
+PaceStats g_pace = {};
+
+GuestTime timeScale(int32_t c, uint32_t k16)
+{
+    bool neg = c < 0;
+    uint32_t u = neg ? (uint32_t)-c : (uint32_t)c;
+    uint16_t ki = (uint16_t)(k16 >> 16), kf = (uint16_t)k16;
+    uint16_t uh = (uint16_t)(u >> 16), ul = (uint16_t)u;
+    uint32_t lo = mul16(ul, kf);
+    GuestTime t;
+    t.cyc = (mul16(uh, ki) << 16) + mul16(ul, ki) + mul16(uh, kf) + (lo >> 16);
+    t.frac = (uint16_t)lo;
+    if (neg) {
+        t.cyc = -t.cyc - (t.frac ? 1 : 0);
+        t.frac = (uint16_t)-t.frac;
+    }
+    return t;
+}
+
+GuestTime timeAdd(GuestTime a, GuestTime b)
+{
+    uint32_t f = (uint32_t)a.frac + b.frac;
+    a.cyc += b.cyc + (f >> 16);
+    a.frac = (uint16_t)f;
+    return a;
+}
+
+// a - b in whole cycles, rounded down
+static int32_t timeDiff(GuestTime a, GuestTime b)
+{
+    return (int32_t)(a.cyc - b.cyc) - (a.frac < b.frac ? 1 : 0);
+}
+
+GuestTime guestTime(uint32_t a5, uint16_t d6)
+{
+    return timeAdd(g_guest, timeScale((int32_t)(a5 - d6), g_k16));
+}
+
+void clockFold(uint32_t a5, uint32_t k16)
+{
+    g_guest = timeAdd(g_guest, timeScale((int32_t)a5, k16));
+}
+
+void clockSetPaced(bool paced) { s_vbisSinceWait = paced ? 0 : kPaced; }
+
+uint8_t clockVcount(GuestTime t)
+{
+    return (uint8_t)(div16(mod16(t.cyc, kFrame), kLine) >> 1);
+}
+
+void polyInit()
+{
+    // atari800's POKEY_Initialise: 8 steps of the 17-bit LFSR per byte
+    uint32_t reg = 0x1FFFF;
+    for (int i = 0; i < 16385; i++) {
+        reg = ((((reg >> 5) ^ reg) & 0xFF) << 9) + (reg >> 8);
+        s_poly17[i] = (uint8_t)(reg >> 1);
+    }
+    s_polyBuilt = true;
+}
+
+uint8_t clockRandom(GuestTime t)
+{
+    if (!(rt_chip_latch[0x2F] & 0x03))     // SKCTL: POKEY held in reset
+        return 0xFF;
+    if (!s_polyBuilt)
+        polyInit();
+    uint32_t i = (t.cyc & kPoly17) + (t.cyc >> 17);     // mod 2^17 - 1, by folding
+    i = (i & kPoly17) + (i >> 17);
+    if (i >= kPoly17)
+        i -= kPoly17;
+    const uint8_t* p = s_poly17 + (i >> 3);
+    i &= 7;
+    return (uint8_t)((p[0] >> i) + (p[1] << (8 - i)));
+}
+
+// ---- the entries (entries.s calls these with the VBI masked) ------------------------------
+
+extern "C" uint8_t rt_clock_vcount(uint32_t a5, uint32_t d6)
+{
+    g_pace.vcounts++;
+    if (g_inVbi)
+        rt_stop_service("VCOUNT read in the deferred VBI");
+    return clockVcount(guestTime(a5, (uint16_t)d6));
+}
+
+extern "C" uint8_t rt_clock_random(uint32_t a5, uint32_t d6)
+{
+    g_pace.randoms++;
+    if (rt_chip_latch[0x28] & 0x80)         // AUDCTL: poly9, never selected (external-surface.md)
+        rt_stop_service("RANDOM read with AUDCTL's poly9 selected");
+    if (g_inVbi)
+        return clockRandom(timeAdd(g_guest, timeScale(timeDiff(realNow(), g_realAtDelivery),
+                                                       0x10000)));
+    return clockRandom(guestTime(a5, (uint16_t)d6));
+}
+
+extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
+{
+    g_pace.wsyncs++;
+    if (g_inVbi)
+        rt_stop_service("WSYNC written in the deferred VBI");
+    GuestTime t = guestTime(a5, (uint16_t)d6);
+    GuestTime next = {t.cyc - mod16(t.cyc, kLine) + kLine, 0};
+    // g_guest moves by next - t, so that the same a5 - d6 gives next
+    GuestTime d = {next.cyc - t.cyc - (t.frac ? 1 : 0), (uint16_t)-t.frac};
+    g_guest = timeAdd(g_guest, d);
+}
+
+// The VBI's fold (entries.s, rt_level3): a5's count into g_guest with the current K, and the
+// real time of the delivery, for RANDOM in the deferred VBI. Where no pacing row has waited for
+// kPaced VBIs (the screens without a row, whose wait loops spin on RTCLOK at the 68000's own
+// speed), guest time is set to real time, as it is on the Atari.
+extern "C" void rt_clock_vbi(uint32_t a5)
+{
+    clockFold(a5, g_k16);
+    g_realAtDelivery = realNow();
+    if (s_vbisSinceWait < kPaced)
+        s_vbisSinceWait++;
+    else {
+        g_guest = g_realAtDelivery;
+        g_pace.unpaced++;
+    }
+}
+
+// pace_alley (translator/hle.py): the VCOUNT read at `a5 - d6`, X turns left counting this one
+// (0 for 256), a turn's counted cycles. Runs the turns that read anything but $41, up to the
+// last; returns the turns run in bits 8-16 and the VCOUNT of the turn it stops at in bits 0-7.
+extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_t turn)
+{
+    uint32_t turns = (x & 0xFF) ? (x & 0xFF) : 256;
+    GuestTime t = guestTime(a5, (uint16_t)d6);
+    GuestTime step = timeScale((int32_t)turn, g_k16);
+    uint32_t j = 0;
+    for (;; j++) {
+        uint8_t v = clockVcount(t);
+        if (v == 0x41) {
+            g_pace.calls66ba++;
+            return j << 8 | v;
+        }
+        if (j == turns - 1)
+            return j << 8 | v;
+        t = timeAdd(t, step);
+    }
+}
+
+// A pacing row's wait: fold a5's count with the row's K, which becomes the current one; spin
+// while guest time is ahead of real time; drop the lag past one NTSC frame. Returns the limit
+// for a3: the count from a5 = 0 at which guest time can next be ahead.
+extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
+{
+    static const uint32_t ks[3] = {kKAlley, kKRoom, kKTitle};
+    static const uint16_t rs[3] = {kRAlley, kRRoom, kRTitle};
+    uint32_t k16 = ks[row];
+    clockFold(a5, k16);
+    g_k16 = k16;
+    g_pace.waits[row]++;
+    if (s_vbisSinceWait >= kPaced) {    // into a paced screen: guest time starts at real time
+        g_guest = realNow();
+        g_pace.entered[row]++;
+    }
+    s_vbisSinceWait = 0;
+    int32_t lag = timeDiff(realNow(), g_guest);
+    if (lag < 0) {
+        g_pace.spins[row]++;
+        realWaitUntil(g_guest);
+        return 0;
+    }
+    if (lag > (int32_t)kFrame) {
+        GuestTime now = realNow();
+        g_guest.cyc = now.cyc - kFrame;
+        g_guest.frac = now.frac;
+        g_pace.dropped[row] += (uint32_t)(lag - (int32_t)kFrame);
+        lag = (int32_t)kFrame;
+    }
+    return mul16((uint16_t)lag, rs[row]) >> 16;
+}
