@@ -106,6 +106,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/static-map.md` | the static and live map: the images, the descent, the annotations, indirect transfers and code writes |
 | `docs/cpu-oracle.md` | the host 6502 oracle: atari800's core as a library, its cross-check, its one deviation, and the semantics differential against it |
 | `docs/m68k-core.md` | the host 68000 core: Unicorn's M68000 model, the 68000 checks it lacks, and their proof |
+| `docs/amiga-build.md` | the Amiga build: the framework copy, the entry, flags and link audit, the A500 setup, `run.sh`, `debug.sh`, `diag_run.sh` |
 
 ## Shared environment and knowledge
 
@@ -144,3 +145,6 @@ in lockstep with every tape (`tools/host.sh`, `tests/m68k_host.py`), with the OS
 host 6502 core as the runtime stub, and its plants. `make feasibility` predicts the 68000
 load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
 (`tools/feasibility.py`).
+`make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) with its link audit, and
+`make test-amiga` checks the audit's plants and boots the executable through `amiga/run.sh` on
+the A500 setup, which must quit with code 0 ([Amiga build](docs/amiga-build.md)).

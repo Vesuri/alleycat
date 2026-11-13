@@ -36,5 +36,7 @@ __pycache__/
 *.exe
 *.Slave
 /amiga/.run/
+/amiga/obj/
+/amiga/out/
 .replaced/
 .DS_Store

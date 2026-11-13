@@ -1,0 +1,17 @@
+# The Amiga build's and run's inputs from the shared environment (AmigaXDev make setup), checked
+# by tools/amiga_pins.sh before use (docs/amiga-build.md). group: build (amiga/Makefile) or run
+# (amiga/stage.sh). location: path:NAME on PATH after amiga/env.sh, gcc:NAME through
+# m68k-amiga-elf-gcc -print-prog-name, support:FILE next to the toolchain, share:FILE under
+# $AMIGA_SHARE.
+# group	name	location	version	sha256
+build	cc1plus	gcc:cc1plus	GCC 15.1.0 (amiga-debug 1.8.2)	3ad02a7d604266ddede15bd6d3fd167a36ea6c0c1172e318650a101fa8b07647
+build	cc1	gcc:cc1	GCC 15.1.0 (amiga-debug 1.8.2)	41433cd9b5dac281ad262f403a7b9c16a9b54160d210e96cda656e55f3ab84d5
+build	as	path:m68k-amiga-elf-as	GNU Binutils 2.44.50.20250202	b98e6d4f17b2692c02d30416d1889dc6e5eb9ca8729b2600bde6464bafc6d847
+build	ld	gcc:ld	GNU Binutils 2.44.50.20250202	c4a56dadb7708cfbfcd1b8e93273c9838a5ce60fdd8a925e1243e430908ddcd8
+build	vasm	path:vasmm68k_mot	vasm 1.9, M68k backend 2.5, motorola syntax 3.15d (as manifest/m68k-core.tsv)	414b5a8a3c6ee7cd6c9a648536c3099c2819fc8782fb283f8c8d02cc05e8c11c
+build	elf2hunk	path:elf2hunk	AROS elf2hunk, Bartman/Abyss 2018-2020	4109b76f6676c7d4378d2fda1a13f74276da7ab331c518c92f1f14d6ab6742b7
+build	gcc8_c_support.c	support:gcc8_c_support.c	amiga-debug 1.8.2 CRT	0c471ce697c3408aa2f9874f44458a32609f18a1c7470921fae099a0af7344b2
+build	gcc8_c_support.h	support:gcc8_c_support.h	amiga-debug 1.8.2 CRT	ca776b8585e44e09908c5f6ed0df7343095df7c4ed5b08b87c20a7246bef24f5
+build	gcc8_a_support.s	support:gcc8_a_support.s	amiga-debug 1.8.2 CRT	e50a01b8bcf31b7f2d0f696f975fc2d0659ff2e049a45daf90eff7c6009ca28c
+run	fs-uae	path:fs-uae	native arm64 FS-UAE with the gdb stub ($FSUAE_ARM)	f582f88316687b3409e518cc7aecec6b70318035a990d252894fb2a15d5a9f42
+run	kickstart	share:Kickstarts/kick40063.A600	Kickstart 3.1 (40.063), the a500 setup's	8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee

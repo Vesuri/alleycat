@@ -12,12 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 5: first vertical slice on the Amiga
 
-15. **Scaffold the builds** (AmigaXDev new-port playbook §6).
-    - The framework subset from `$AMIGA_FRAMEWORK`, `amiga/Makefile` with `-m68000`, and
-      `run.sh`, `debug.sh` and `diag_run.sh` on `$FSUAE_COMMON`.
-    - Rescue on Fractalus's `diag_run.sh` is the A500 template.
-    - Accept: an empty Amiga executable that `./run.sh` boots and quits cleanly on the A500
-      setup.
 16. **Runtime core.**
     - ATR load and SHA-256 check through DOS before takeover (error 20 otherwise).
     - Takeover and VERTB from Rescue on Fractalus.

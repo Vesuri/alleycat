@@ -27,7 +27,7 @@ from . import gen, image
 from .flags import split
 
 HAND = ("src", "amiga")
-SOURCES = {".c", ".h", ".s", ".asm", ".i", ".inc"}
+SOURCES = {".c", ".cpp", ".h", ".s", ".asm", ".i", ".inc"}
 # A guest-address name: the generated label style, and disassembler styles.
 GUEST_NAME = re.compile(r"\b(?:[bg]_[0-9A-Fa-f]{4}\w*"
                         r"|(?:sub|loc|lab|fn|func|byte|word|unk|code)_[0-9A-Fa-f]{4})\b")

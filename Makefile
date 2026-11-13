@@ -8,7 +8,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts gen gen-check test-m68k test-blocks test-host
+        contracts gen gen-check test-m68k test-blocks test-host amiga test-amiga
 
 all: inspect
 
@@ -122,3 +122,16 @@ test-blocks: $(REFRUN) $(ATR) $(ORACLE)
 # host plants; on the map's runs, which it makes if they are missing. Work in tmp/host/.
 test-host: $(REFRUN) $(ATR) $(ORACLE)
 	bash tools/host.sh
+
+# The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, linked with the link audit.
+# test-amiga checks the audit against its plants, builds, and boots the executable through
+# amiga/run.sh on the A500 setup: it must quit back to the shell with code 0, and the controls
+# (a plant returning 5, a truncated executable) must not. Work in tmp/link-audit/ and
+# tmp/amiga-quit/.
+amiga:
+	cd amiga && . ./env.sh && $(MAKE)
+
+test-amiga:
+	bash tools/link_audit_check.sh
+	cd amiga && . ./env.sh && $(MAKE)
+	bash tools/amiga_quit.sh
