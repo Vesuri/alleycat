@@ -1,6 +1,6 @@
 --- a/src/cpu.c
 +++ b/src/cpu.c
-@@ -370,6 +370,34 @@
+@@ -370,6 +370,37 @@
  
  #endif /* FALCON_CPUASM */
  
@@ -28,14 +28,17 @@
 +		if ((kind) != 2) ALLEYCAT_writer_pc = (kind) == 0 ? ALLEYCAT_WRITER_NMI : ALLEYCAT_WRITER_IRQ; \
 +		if (ALLEYCAT_irq_hook) ALLEYCAT_irq_hook(kind, pc); \
 +	} while (0)
++/* CPUCHECKIRQ runs inside CPU_GO, where the registers are its locals: the hook reads globals */
++#define ALLEYCAT_IRQ_REGS do { if (ALLEYCAT_irq_hook) { UPDATE_GLOBAL_REGS; } } while (0)
 +#else
 +#define ALLEYCAT_IRQ_NOTE(kind, pc)
++#define ALLEYCAT_IRQ_REGS
 +#endif
 +
  /* Triggers a Non-Maskable Interrupt */
  void CPU_NMI(void)
  {
-@@ -381,6 +409,7 @@
+@@ -381,6 +412,7 @@
  	if(CPU_delayed_nmi > 0)
  		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
  
@@ -43,15 +46,16 @@
  	S = CPU_regS;
  	PHW(CPU_regPC);
  	PHPB0;
-@@ -403,6 +432,7 @@
+@@ -403,6 +435,8 @@
  /* Check pending IRQ, helps in (not only) Lucasfilm games */
  #define CPUCHECKIRQ \
  	if (CPU_IRQ && !(CPU_regP & CPU_I_FLAG) && ANTIC_xpos < ANTIC_xpos_limit) { \
++		ALLEYCAT_IRQ_REGS; \
 +		ALLEYCAT_IRQ_NOTE(1, GET_PC()); \
  		CPUCHECKIRQ_SAVE_S; \
  		PHPC; \
  		PHPB0; \
-@@ -574,6 +604,10 @@
+@@ -574,6 +608,10 @@
  void CPU_GO(int limit)
  {
  #endif /* FALCON_CPUASM */
@@ -62,7 +66,7 @@
  
  /*
     This used to be in the main loop but has been removed to improve
-@@ -616,6 +650,9 @@
+@@ -616,6 +654,9 @@
  #endif /* NEW_CYCLE_EXACT */
  
  		ANTIC_wsync_halt = 0;
@@ -72,7 +76,7 @@
  	}
  	ANTIC_xpos_limit = limit;			/* needed for WSYNC store inside ANTIC */
  
-@@ -693,6 +730,15 @@
+@@ -693,6 +734,15 @@
  
  #if defined(WRAP_64K) && !defined(PC_PTR)
  		MEMORY_mem[0x10000] = MEMORY_mem[0];
@@ -88,7 +92,7 @@
  #endif
  
  		insn = GET_CODE_BYTE();
-@@ -902,6 +948,7 @@
+@@ -902,6 +952,7 @@
  #endif
  
  	OPCODE(00)				/* BRK */
@@ -96,21 +100,21 @@
  #ifdef LIBATARI800
  #ifdef HAVE_SETJMP
  		if (!libatari800_continue_on_brk)
-@@ -2457,6 +2504,13 @@
+@@ -2455,6 +2506,13 @@
+ 	}
+ #else
  	next:
- #endif
- 
++#endif
++
 +#ifdef ALLEYCAT_HOOKS
 +		if (ALLEYCAT_cycles_hook) {
 +			UPDATE_GLOBAL_REGS;
 +			ALLEYCAT_cycles_hook(ANTIC_xpos - alleycat_insn_xpos);
 +		}
-+#endif
-+
+ #endif
+ 
  #ifdef MONITOR_PROFILE
- 		{
- 			int cyc = ANTIC_xpos - old_xpos;
-@@ -2485,6 +2539,9 @@
+@@ -2485,6 +2543,9 @@
  
  #endif /* FALCON_CPUASM */
  	UPDATE_GLOBAL_REGS;

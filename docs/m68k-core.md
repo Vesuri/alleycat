@@ -29,6 +29,15 @@ a 68000 makes and that model leaves out. `make test-m68k-core` proves it.
 - **`verify_tools()`** checks vasm, the Unicorn library and Capstone's library against their
   SHA-256 pins in `manifest/m68k-core.tsv`, and Capstone's Python package against 5.0.7.
 
+- **Program mode** (`Core(program=True)`, `make test-host`): the same checks without a hook
+  on every instruction, which the whole program cannot afford.
+  - The first time a translated block runs, the block hook checks every instruction in it,
+    as the per-instruction check does. `blocks` counts each block's runs.
+  - A stub is a hook on its own address (`add_stub`).
+  - `code` makes any write into the program a fault, so the blocks checked are the code that
+    runs.
+  - `budget` makes a run that outruns its block count a fault.
+
 The A500 runs plain 68000 code (O2), so every check models a fault the target makes.
 Unicorn's model is used only for the instruction semantics.
 
@@ -52,6 +61,20 @@ controls; the third is the probe described in the commit that added this doc.
   with scale 0.
 - vasm `-m68000` rejects all 15 68020 forms in the plants below.
 
+The host run (`make test-host`) works around these; each was found with a probe there:
+
+- N, Z, V and C are computed lazily, and a hook doesn't sync them. Neither does the end of a
+  run. SR read in a hook after a `cmpi` that set Z reads `$2700`. X is exact.
+- The PC register isn't synced inside a hook. `at_stub` records the hooked address in
+  `Core.at`.
+- When a nested `uc_emu_start` ends by `uc_emu_stop`, the outer run's code hooks never fire
+  again (its block hooks still do). A nested run that reaches its end address restores them,
+  so the host run ends each nested delivery with a run over two `nop`s.
+- Adding a hook drops translated blocks. Dropping the running block restarts it at the PC,
+  without its lazy condition codes. So every hook is added before the run.
+- Writing PC inside a hook makes Unicorn leave the block. `uc_context_save` and
+  `uc_context_restore` around a nested run keep the lazy condition codes.
+
 ## The proof
 
 `tests/m68k_core_check.py` (`make test-m68k-core`, about 6 s) first checks the tool pins.
@@ -68,6 +91,9 @@ Then:
   - a corpus of 113 68000 forms, every addressing mode included. Each must assemble with
     `-m68000` and pass the instruction check.
 - **Plants:** each must stop with its named reason.
+- **Program mode:** the controls and plants again on a program-mode core, each control's
+  blocks counted. Two plants of its own: a write into the code, and a loop that outruns the
+  block budget.
 
 | Plant | Caught by |
 |---|---|

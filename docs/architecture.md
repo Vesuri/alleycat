@@ -82,10 +82,11 @@ Each layer compares with the original, never the port with itself (AmigaXDev's
    block (`make test-6502`, `make test-m68k`, `make test-blocks`), on the host 68000 core
    (Unicorn M68000 with odd-address, 68000-instruction and exception checks, [host 68000
    core](m68k-core.md)).
-2. **Whole program on the host:** the generated program on the host 68000 core.
-   - The reference's I/O read values and NMI points (by retired guest instruction count) are
-     replayed.
-   - Registers and RAM are compared with the reference's at every NMI and named state.
+2. **Whole program on the host:** the generated program on the host 68000 core (`make
+   test-host`), with the OS ROM on the host 6502 core as the runtime stub.
+   - The reference's chip accesses are replayed in order, and its NMIs and IRQs are taken at
+     its points (the guest PC and that PC's visit since the previous event).
+   - Registers and RAM are compared with the reference's at every interrupt and named state.
    - This checks the translation separately from the chip models.
 3. **Chip models:** the host ANTIC/GTIA, collision and POKEY models against atari800 on the
    same guest state.

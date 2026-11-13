@@ -4,9 +4,9 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: phase 4
-(68000 backend); phases 1–3, the reference loop, the static and live map and the 6502
-semantics, are done. Read `docs/open-work.md` first.
+product, and the original running under atari800 is the ground truth. Current scope: phase 5
+(first vertical slice); phases 1–4, the reference loop, the static and live map, the 6502
+semantics and the 68000 backend, are done. Read `docs/open-work.md` first.
 
 ## Rules
 
@@ -139,5 +139,8 @@ handlers' footprint.
 interrupt proof, the HLE table, the audit and the coverage; `make gen-check` holds G1 and G2.
 `make test-m68k` checks the lowering instruction by instruction and on short blocks, and
 `make test-blocks` the generated program block by block, against the oracle, each with its
-sabotage plants. `make feasibility` predicts the 68000 load per screen from `make budget`'s
-profiles and `build/gen/cycles.csv` (`tools/feasibility.py`).
+sabotage plants. `make test-host` runs the whole generated program on the host 68000 core
+in lockstep with every tape (`tools/host.sh`, `tests/m68k_host.py`), with the OS ROM on the
+host 6502 core as the runtime stub, and its plants. `make feasibility` predicts the 68000
+load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
+(`tools/feasibility.py`).

@@ -23,7 +23,7 @@ The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOK
 | Hook | Where | Fires |
 |---|---|---|
 | instruction | `CPU_GO`, before each opcode fetch, registers flushed as the monitor's break does | every instruction |
-| interrupt | `CPU_NMI`, `CPUCHECKIRQ`, BRK | NMI, IRQ and BRK entry, before the push |
+| interrupt | `CPU_NMI`, `CPUCHECKIRQ`, BRK | NMI, IRQ and BRK entry, before the push; at an IRQ the registers are flushed first (`ALLEYCAT_IRQ_REGS`), so A, X, Y and S are current |
 | chip read and write | `MEMORY_HwGetByte` (reads with side effects only), `MEMORY_HwPutByte` | every CPU access to the hardware pages |
 | code write | `MEMORY_dPutByte`, `MEMORY_PutByte` (as inline functions) | a RAM store to a byte marked as executed |
 | RAM writer | the same inline function; `CPU_NMI` and `CPUCHECKIRQ` | every RAM store records the storing instruction's PC, or a marker for an interrupt entry push |
@@ -58,7 +58,8 @@ reaches guest state. `make test-ref` checks the result.
 
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
-       [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N] [--trace pc,irq,io,code]
+       [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]
+       [--trace pc,irq,io,code,host]
        [--survey SPLIT] [--budget SPLIT --budget-table FILE [--budget-display FILE]]
 ```
 
@@ -136,6 +137,7 @@ Per requested state, in `OUTDIR/NAME/`:
 | `chips.txt` | the last value the CPU wrote to each GTIA, POKEY, PIA and ANTIC register, over all its mirrors; then the emulator's live state (the display-list counter, NMIST, collisions, IRQST, AUDF/AUDC, PIA ports) |
 | `info.txt` | the state, the reason, frame, line, machine cycle and retired instruction count |
 | `frame.ppm` | the first frame drawn wholly after the state (a `frame` state: that frame), 384 × 240 |
+| `coverage.bin` | (`--trace host`) the execution count of every address so far, as the run's `coverage.bin`; a state reached at an instruction is before it, so that instruction's own execution is not counted |
 
 Per run, in `OUTDIR/`: `run.txt` (the configuration), `coverage.bin` (the execution count of
 every address, 65,536 little-endian u32), and the traces `--trace` selects:
@@ -146,6 +148,8 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST |
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
+| `host` | `host-sync.txt` | the host run's sync log (`make test-host`): one line per NMI, IRQ, BRK and requested state, in order, with the guest PC, `visit` (the ordinal of that PC's execution since the previous line), A, X, Y, S, P, the instructions retired before it, the frame, and the CRC-32 of each 4 KB block of `$0000–$BFFF` with page one zeroed. An interrupt is before the instruction at PC, and so is a state reached at an instruction, which starts the next line's count with that PC at 1 |
+| `host` | `host-io.bin` | every CPU chip access in order, 10 bytes each: instruction count u32 (retired before it), PC u16, address u16, read 0 or write 1 u8, value u8 (little-endian) |
 | (`--budget`) | `budget.txt` | per frame: machine cycles, the CPU's cycles, the carry past the frame's end, NMIs, IRQs, DMACTL seen, cycles and instructions per class, main-loop passes; then the instruction mix per phase and class, and any self-check record |
 | (`--survey`) | `survey.txt` | one record per line: executed PCs per interrupt context with their first bytes, memory operands in OS RAM and ROM, chip accesses with their values and scanlines, OS transfers, decimal mode, code writes with their values, the traced control-flow edges, the RAM read before it is written, and each distinct display list ANTIC fetched in a frame |
 

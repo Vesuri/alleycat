@@ -31,6 +31,10 @@ uc.uc_version.restype = C.c_uint
 uc.uc_open.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_void_p)]
 uc.uc_close.argtypes = [C.c_void_p]
 uc.uc_mem_map.argtypes = [C.c_void_p, C.c_uint64, C.c_size_t, C.c_uint32]
+uc.uc_mem_map_ptr.argtypes = [C.c_void_p, C.c_uint64, C.c_size_t, C.c_uint32, C.c_void_p]
+uc.uc_context_alloc.argtypes = [C.c_void_p, C.POINTER(C.c_void_p)]
+uc.uc_context_save.argtypes = [C.c_void_p, C.c_void_p]
+uc.uc_context_restore.argtypes = [C.c_void_p, C.c_void_p]
 uc.uc_mem_write.argtypes = [C.c_void_p, C.c_uint64, C.c_char_p, C.c_size_t]
 uc.uc_mem_read.argtypes = [C.c_void_p, C.c_uint64, C.c_void_p, C.c_size_t]
 uc.uc_reg_write.argtypes = [C.c_void_p, C.c_int, C.c_void_p]
@@ -78,6 +82,24 @@ class Engine:
 
     def map(self, addr: int, size: int) -> None:
         check(uc.uc_mem_map(self.h, addr, size, PROT_ALL), "uc_mem_map")
+
+    def map_ptr(self, addr: int, size: int, ptr: int) -> None:
+        """Map host memory at `ptr` (shared with another user of it, such as the 6502 core)."""
+        check(uc.uc_mem_map_ptr(self.h, addr, size, PROT_ALL, ptr), "uc_mem_map_ptr")
+
+    def context(self) -> C.c_void_p:
+        """A saved CPU context: the whole CPU state, the lazy condition codes included, which a
+        register read of SR inside a block does not give."""
+        ctx = C.c_void_p()
+        check(uc.uc_context_alloc(self.h, C.byref(ctx)), "uc_context_alloc")
+        self.hooks.append(ctx)
+        return ctx
+
+    def save(self, ctx: C.c_void_p) -> None:
+        check(uc.uc_context_save(self.h, ctx), "uc_context_save")
+
+    def restore(self, ctx: C.c_void_p) -> None:
+        check(uc.uc_context_restore(self.h, ctx), "uc_context_restore")
 
     def write(self, addr: int, data: bytes) -> None:
         check(uc.uc_mem_write(self.h, addr, data, len(data)), "uc_mem_write")

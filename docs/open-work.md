@@ -10,16 +10,6 @@ plays from the title through its screens, with joystick and sound. All guest cod
 generated, the lockstep is clean at the reference milestones, and the speed is measured
 (item 24). Phases 7 and 8 follow it.
 
-## Phase 4: 68000 backend
-
-14. **Whole program on the host.**
-    - The generated program and a host runtime stub on the host 68000 core.
-    - NMIs are injected at the reference's instruction counts, and I/O reads are replayed
-      from the trace (address-checked, a loud stop on mismatch).
-    - Registers and RAM are compared at every NMI and named state.
-    - Accept: `make test-host` is clean on every tape, a one-flag sabotage diverges, and
-      coverage shows zero executed-but-unclassified instructions.
-
 ## Phase 5: first vertical slice on the Amiga
 
 15. **Scaffold the builds** (AmigaXDev new-port playbook §6).

@@ -426,14 +426,27 @@ writes are MEASURED and classified ([static map](static-map.md),
   lowering, and `make test-m68k` checks the masked form against the oracle and that INTENA ends
   at `$C000`. DERIVED cost: 40 cycles each, at six sites in one room's code.
 
-**Sync points in the test harness:** host and replay runs take the reference's NMIs at the
-reference's recorded points.
+**Sync points in the test harness:** host and replay runs take the reference's NMIs and IRQs
+at the reference's recorded points.
 - **The recorded point** is the interrupted guest PC and the number of times execution reached
-  that PC since the previous NMI or named state. `irq.log` gives the PC, and the `pc` trace
-  gives the count.
-- **On the host:** the run hooks the 68000 label of that guest instruction and delivers on the
-  given visit (lesson 56). So every guest instruction's lowering starts at its own label in
-  the sync build.
+  that PC since the previous interrupt or named state. refrun's `host` trace writes both, with
+  the registers and the RAM's block CRCs, to `host-sync.txt` ([reference
+  loop](reference-loop.md)).
+- **On the host** (`make test-host`, `tests/m68k_host.py`): the run hooks the 68000 label of
+  that guest instruction and delivers on the given visit (lesson 56). Every guest instruction's
+  lowering starts at its own label, except one that emits no code: it shares the next one's
+  label (a CLC before an RTS, whose C comes home in the RTS), and an event at the later one is
+  taken there.
+  - The delivery runs inside the label's hook, as nested runs of the host 68000 core, with
+    the CPU context saved and restored whole. Unicorn's lazy condition codes are not synced
+    at a hook, so a run that stopped mid-block and restarted would resume with stale flags
+    (MEASURED; [host 68000 core](m68k-core.md)).
+  - The runtime stub is the OS ROM on the host 6502 core, on the same 64 KB: the OS entries,
+    the interrupt entries and the ROM's VBI stages run there. A JMP (VVBLKD) or JMP (VDSLST)
+    enters the translated handler, which returns natively to the delivery.
+  - An OS entry gets only the flags live at its site (T6), so the stub carries the others as
+    not passed until the ROM writes them. MEASURED on every tape: the ROM writes each before
+    it reads it; SETVBV's PHP and PLP move them through the stack unread.
 
 ### T14 Undocumented opcodes and BRK (decided)
 
@@ -530,7 +543,7 @@ beyond the traced targets.
 | `make gen-check` | G1: headers, digests and byte-identical regeneration; G2: the register and CPU-directive lint of the generated text and the guest-name lint of hand-written code; with the generation and guardrail plants | — |
 | `make test-m68k` | each lowered instruction in test mode (forms, boundary, every decimal ADC/SBC immediate, masked shifts) and the images' short blocks; every exit through a stub, the live flags compared; with the lowering plants (`tests/m68k_sabotage.py`, lesson 41) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
 | `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks; with the program plants | the same |
-| `make test-host` | the whole program and a runtime stub on the host 68000 core, with the reference's I/O reads and NMIs replayed; registers and RAM at every NMI and named state | atari800 tapes (`reference/tapes.txt`) |
+| `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
 | `make test-amiga` | replay builds on the FS-UAE A500 model: RAM at the named states, decoded bitplanes and sprites | atari800 tapes and crops |
 
 Every comparison counts its cases; zero cases fails (lesson 36).

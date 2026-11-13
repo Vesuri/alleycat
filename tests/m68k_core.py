@@ -141,10 +141,22 @@ class Core:
     Stubs (`stubs`: address -> function(core) returning True to end the run there): the
     function runs when execution reaches the address, before the instruction there (an `rts`
     for a stub that returns). A run that ends at a stub sets `reached` and is no fault.
-    `watch` = (lo, hi): every byte the code writes in [lo, hi) is added to `written`."""
+    `watch` = (lo, hi): every byte the code writes in [lo, hi) is added to `written`.
 
-    def __init__(self):
+    Program mode (`program=True`, the whole program on the host): the same checks, without a
+    hook on every instruction. Each translated block is decoded once, every instruction in it,
+    the first time it runs (the block hook gives its start and size); a stub is a hook on its
+    own address (`add_stub`); `code` = (lo, hi) makes any write into [lo, hi) a fault, so the
+    blocks checked are the code that runs. `blocks` counts the runs of every (start, size),
+    and `last_block` is the one that ran last (a run that stops inside it ran only its head)."""
+
+    def __init__(self, program: bool = False):
         e = self.e = U.Engine(U.ARCH_M68K, U.MODE_BIG_ENDIAN, CPU_M68K_M68000)
+        self.program = program
+        self.budget: int | None = None      # program mode: blocks left before a loud stop
+        self.blocks: dict[tuple[int, int], int] = {}
+        self.last_block: tuple[int, int] | None = None
+        self.code: tuple[int, int] | None = None
         self.md = cs.Cs(cs.CS_ARCH_M68K, cs.CS_MODE_BIG_ENDIAN | cs.CS_MODE_M68K_000)
         self.md.detail = True
         self.checked: dict[int, str | None] = {}     # instruction address -> reason or None
@@ -162,12 +174,27 @@ class Core:
                 self.stop(f"address error: {size}-byte {rw} at ${addr:x}")
             if kind == 17 and self.watch and self.watch[0] <= addr < self.watch[1]:
                 self.written.update(range(addr, addr + size))
+            if kind == 17 and self.code and self.code[0] <= addr < self.code[1] \
+                    and self.fault is None:
+                self.stop(f"a write into the code at ${addr:x}")
             return True
 
         @U.CODE_CB
         def block(h, addr, size, user):
             if addr & 1 and self.fault is None:
                 self.stop(f"address error: odd PC ${addr:x}")
+            if self.budget is not None:
+                self.budget -= 1
+                if self.budget <= 0 and self.fault is None:
+                    self.stop(f"the block budget ran out at ${addr:x}")
+            if program:
+                key = self.last_block = (addr, size)
+                n = self.blocks.get(key, 0)
+                self.blocks[key] = n + 1
+                if n == 0:
+                    why = self.block_check(addr, size)
+                    if why and self.fault is None:
+                        self.stop(f"not 68000 in the block at ${addr:x}: {why}")
 
         @U.CODE_CB
         def code(h, addr, size, user):
@@ -190,10 +217,47 @@ class Core:
                 self.stop(f"exception {n} ({VECTORS.get(n, 'trap or other')}) "
                           f"at ${self.r('pc'):x}")
 
+        @U.CODE_CB
+        def at_stub(h, addr, size, user):
+            self.at = addr                  # the PC register is not synced inside a block
+            f = self.stubs.get(addr)
+            if f is not None and self.fault is None and f(self):
+                self.reached = addr
+                U.uc.uc_emu_stop(self.e.h)
+
+        self.at_stub = at_stub
         e.hook(U.HOOK_MEM_READ | U.HOOK_MEM_WRITE, access)
         e.hook(HOOK_BLOCK, block)
-        e.hook(U.HOOK_CODE, code)
+        if not program:
+            e.hook(U.HOOK_CODE, code)
         e.hook(U.HOOK_INTR, intr)
+
+    def add_stub(self, addr: int, fn) -> int:
+        """Program mode: a stub at `addr`, hooked there alone; returns the hook's handle."""
+        self.stubs[addr] = fn
+        hh = self.e.hook_range(U.HOOK_CODE, self.at_stub, addr, addr)
+        self.e.drop_blocks(addr, addr + 2)
+        return hh
+
+    def remove_stub(self, addr: int, hh: int) -> None:
+        self.stubs.pop(addr, None)
+        self.e.unhook(hh)
+        self.e.drop_blocks(addr, addr + 2)
+
+    def block_check(self, addr: int, size: int) -> str | None:
+        """Every instruction of a translated block, as the per-instruction check makes it."""
+        raw = self.e.read(addr, max(size, 2) + 8)
+        at = addr
+        for insn in self.md.disasm(raw, addr):
+            if at >= addr + max(size, 2):
+                break
+            why = not_68000(insn)
+            if why:
+                return f"${insn.address:x}: {why}"
+            at += insn.size
+        if at < addr + max(size, 2):
+            return f"${at:x}: not decodable"
+        return None
 
     def decode_check(self, addr: int) -> str | None:
         try:
@@ -226,7 +290,7 @@ class Core:
         self.e.reg_write(U.M68K[name], v)
 
     def run(self, begin: int, until: int, sr: int = 0x2700, sp: int | None = None,
-            count: int = 0) -> str | None:
+            count: int = 0, timeout_us: int = 0) -> str | None:
         """Run from `begin` to `until`; returns the fault or None. SR is written before A7
         (AmigaXDev port-toolchain: A7 is the active stack pointer)."""
         self.fault = None
@@ -235,7 +299,7 @@ class Core:
         self.w("sr", sr)
         if sp is not None:
             self.w("a7", sp)
-        err = self.e.start(begin, until, count)
+        err = self.e.start(begin, until, count, timeout_us)
         if err and self.fault is None:
             self.fault = f"unicorn: {U.uc.uc_strerror(err).decode()} at ${self.r('pc'):x}"
         if self.fault is None and self.reached is None and self.r("pc") != until:

@@ -39,7 +39,10 @@ BRK runs as the 6502's BRK (`libatari800_continue_on_brk`). A crashing opcode re
 - the extra write a read-modify-write instruction makes to a chip register, which
   `cpu.c` makes only for hardware addresses.
 
-The whole-game lockstep (item 14) checks those against atari800 itself.
+The whole program on the host (`make test-host`) checks those against atari800 itself. The
+interrupt entries come from atari800's log, the chip accesses are replayed from it, and the
+ROM runs on this core as the runtime stub ([translator design](translator-design.md), T13
+"Sync points").
 
 ## The inputs
 

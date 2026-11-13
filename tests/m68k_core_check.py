@@ -9,6 +9,9 @@ with the reason named with it, and every control must run clean. Exit 1 otherwis
   assembles and passes the 68000 instruction check.
 - Plants: odd word and long accesses, an odd PC and an odd stack fault; 68020 forms fail the
   build, a CPU directive fails the lint, and 68020 encodings written as data fail at run time.
+- Program mode (`Core(program=True)`, the whole program on the host): the same controls and
+  plants once more, the instruction check made per block; and its own plants, a write into
+  the code and a loop that outruns the block budget.
 """
 
 from __future__ import annotations
@@ -70,8 +73,10 @@ BARE_SKIP = {"rtd"}
 
 
 class Run:
-    def __init__(self, tmp: Path):
+    def __init__(self, tmp: Path, program: bool = False):
         self.tmp = tmp
+        self.program = program
+        self.mode = "program mode: " if program else ""
         self.n = 0
         self.passed = 0
         self.failed = 0
@@ -81,11 +86,11 @@ class Run:
 
     def ok(self, msg: str) -> None:
         self.passed += 1
-        print(f"m68k-core: ok   {msg}")
+        print(f"m68k-core: ok   {self.mode}{msg}")
 
     def bad(self, msg: str) -> None:
         self.failed += 1
-        print(f"m68k-core: FAIL {msg}")
+        print(f"m68k-core: FAIL {self.mode}{msg}")
 
     def asm(self, body: str, org: int = CODE) -> bytes:
         self.n += 1
@@ -96,8 +101,12 @@ class Run:
         code = self.asm(body + EXIT)
         c = self.c
         if c is None:
-            c = self.c = M.Core()
+            c = self.c = M.Core(program=self.program)
             c.map(0, 0x10000)
+        if self.program:
+            c.blocks = {}
+            c.code = (CODE, CODE + len(code))
+            c.budget = 1000
         # Memory cleared; every vector at an address that is never reached.
         c.write(0, (0xFF00).to_bytes(4, "big") * 256 + bytes(0x10000 - 1024))
         c.write(CODE, code)
@@ -114,10 +123,14 @@ class Run:
             self.bad(f"control {name}: {fault}")
         elif got != (expect or {}):
             self.bad(f"control {name}: registers {got}, expected {expect}")
-        elif c.executed == 0:
+        elif self.program and not c.blocks:
+            self.bad(f"control {name}: the block hook saw no block")
+        elif not self.program and c.executed == 0:
             self.bad(f"control {name}: the code hook saw no instruction")
         else:
-            self.ok(f"control {name}: clean ({c.executed} instructions)")
+            self.ok(f"control {name}: clean ("
+                    + (f"{len(c.blocks)} blocks checked)" if self.program
+                       else f"{c.executed} instructions)"))
 
     def plant(self, name: str, body: str, reason: str, regs=None) -> None:
         try:
@@ -201,7 +214,6 @@ def main(argv=None) -> int:
         tmp.mkdir(parents=True, exist_ok=True)
         r = Run(tmp)
         odd = {"a0": DATA + 1}
-
         bare(r, "an odd-address move.w read", "\tmove.w (a0),d0\n", odd)
         bare(r, "an odd-address move.w write", "\tmove.w d0,(a0)\n", odd)
         bare(r, "an odd-address move.l read", "\tmove.l (a0),d0\n", odd)
@@ -209,7 +221,24 @@ def main(argv=None) -> int:
             if name not in BARE_SKIP:
                 bare(r, f"{name} (written as data)", f"\tdc.w {words}\n", {"a0": DATA, "d0": 3})
 
-        r.control("a 68000 program", """
+        checks(r)
+        corpus(r)
+        prog = Run(tmp, program=True)
+        prog.n = r.n
+        checks(prog)
+        prog.plant("a write into the code", "\tlea *(pc),a0\n\tmove.b d0,(a0)\n",
+                   "a write into the code")
+        prog.plant("a loop past the block budget", "loop:\tbra.s loop\n",
+                   "the block budget ran out")
+        passed, failed = r.passed + prog.passed, r.failed + prog.failed
+    print(f"m68k-core: {passed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+def checks(r: Run) -> None:
+    """The controls and plants, on the core in r's mode."""
+    odd = {"a0": DATA + 1}
+    r.control("a 68000 program", """
 \tmoveq #0,d7
 \tlea data(pc),a0
 \tmove.w (a0)+,d0
@@ -238,38 +267,34 @@ data:\tdc.w $1234
 \tdc.w $ab00,$cd00
 out:
 """, expect={"d7": 0x1234 + 0x10002 + 3 + 2 + 1 + 0, "d4": 0x0000, "d6": 0xabcd,
-             "d5": 0xFFFF, "a7": STACK})
-        r.control("odd byte accesses", "\tmove.b (a0),d0\n\tmove.b d0,(a0)+\n"
-                  "\tmove.b d0,-(a0)\n\taddq.b #1,(a0)\n", odd)
-        r.control("a long at an address 2 mod 4", "\tmove.l (a0),d0\n\tmove.l d0,(a0)\n",
-                  {"a0": DATA + 2})
-        corpus(r)
-
-        r.plant("an odd-address move.w read", "\tmove.w (a0),d0\n",
-                "address error: 2-byte read", odd)
-        r.plant("an odd-address move.w write", "\tmove.w d0,(a0)\n",
-                "address error: 2-byte write", odd)
-        r.plant("an odd-address move.l read", "\tmove.l 2(a0),d0\n",
-                "address error: 4-byte read", odd)
-        r.plant("an odd-address add.w to memory", "\taddq.w #1,(a0)\n",
-                "address error: 2-byte", odd)
-        r.plant("an odd indexed word", "\tmoveq #3,d1\n\tmove.w (a0,d1.w),d0\n",
-                "address error: 2-byte read", {"a0": DATA})
-        r.plant("an odd PC", "\tjmp (a0)\n", "address error: odd PC", {"a0": CODE + 0x101})
-        r.plant("an odd stack", "\tsubq.l #1,a7\n\tbsr.w *+4\n", "address error: 4-byte write")
-        r.plant("an illegal instruction", "\tillegal\n", "exception 4")
-        r.plant("a divide by zero", "\tmoveq #0,d0\n\tdivu.w d0,d1\n", "exception 5")
-        r.plant("bfins under a CPU directive", "\tmachine 68020\n\tbfins d0,(a0){0:8}\n",
-                "a CPU directive")
-        r.plant("bfins under opt p=", "\topt p=68020\n\tbfins d0,(a0){0:8}\n",
-                "a CPU directive")
-        for name, src, words in NOT_68000:
-            r.plant(f"{name} (vasm -m68000)", f"\t{src}\n", "vasm -m68000 failed",
-                    {"a0": DATA})
-            r.plant(f"{name} (written as data)", f"\tdc.w {words}\n", "not 68000",
-                    {"a0": DATA})
-    print(f"m68k-core: {r.passed} passed, {r.failed} failed")
-    return 1 if r.failed else 0
+         "d5": 0xFFFF, "a7": STACK})
+    r.control("odd byte accesses", "\tmove.b (a0),d0\n\tmove.b d0,(a0)+\n"
+              "\tmove.b d0,-(a0)\n\taddq.b #1,(a0)\n", odd)
+    r.control("a long at an address 2 mod 4", "\tmove.l (a0),d0\n\tmove.l d0,(a0)\n",
+              {"a0": DATA + 2})
+    r.plant("an odd-address move.w read", "\tmove.w (a0),d0\n",
+            "address error: 2-byte read", odd)
+    r.plant("an odd-address move.w write", "\tmove.w d0,(a0)\n",
+            "address error: 2-byte write", odd)
+    r.plant("an odd-address move.l read", "\tmove.l 2(a0),d0\n",
+            "address error: 4-byte read", odd)
+    r.plant("an odd-address add.w to memory", "\taddq.w #1,(a0)\n",
+            "address error: 2-byte", odd)
+    r.plant("an odd indexed word", "\tmoveq #3,d1\n\tmove.w (a0,d1.w),d0\n",
+            "address error: 2-byte read", {"a0": DATA})
+    r.plant("an odd PC", "\tjmp (a0)\n", "address error: odd PC", {"a0": CODE + 0x101})
+    r.plant("an odd stack", "\tsubq.l #1,a7\n\tbsr.w *+4\n", "address error: 4-byte write")
+    r.plant("an illegal instruction", "\tillegal\n", "exception 4")
+    r.plant("a divide by zero", "\tmoveq #0,d0\n\tdivu.w d0,d1\n", "exception 5")
+    r.plant("bfins under a CPU directive", "\tmachine 68020\n\tbfins d0,(a0){0:8}\n",
+            "a CPU directive")
+    r.plant("bfins under opt p=", "\topt p=68020\n\tbfins d0,(a0){0:8}\n",
+            "a CPU directive")
+    for name, src, words in NOT_68000:
+        r.plant(f"{name} (vasm -m68000)", f"\t{src}\n", "vasm -m68000 failed",
+                {"a0": DATA})
+        r.plant(f"{name} (written as data)", f"\tdc.w {words}\n", "not 68000",
+                {"a0": DATA})
 
 
 if __name__ == "__main__":

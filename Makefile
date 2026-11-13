@@ -8,7 +8,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts gen gen-check test-m68k test-blocks
+        contracts gen gen-check test-m68k test-blocks test-host
 
 all: inspect
 
@@ -115,3 +115,10 @@ test-m68k: $(REFRUN) $(ATR) $(ORACLE)
 
 test-blocks: $(REFRUN) $(ATR) $(ORACLE)
 	bash tools/translate.sh test-blocks
+
+# The generated program on the host 68000 core in lockstep with the reference: every tape with
+# refrun --trace host, then tests/m68k_host.py on each (the OS ROM on the host 6502 core as the
+# runtime stub, the NMIs and IRQs at the reference's points, the chip reads replayed), then the
+# host plants; on the map's runs, which it makes if they are missing. Work in tmp/host/.
+test-host: $(REFRUN) $(ATR) $(ORACLE)
+	bash tools/host.sh

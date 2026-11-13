@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <zlib.h>
 
 #include "atari.h"
 #include "antic.h"
@@ -81,6 +82,13 @@ static int crashed;
 static int write_hit = -1;   /* a write state whose write happened in this instruction */
 
 static FILE *trace_pc, *trace_irq, *trace_io, *trace_code;
+/* --trace host: the sync log and the chip accesses the host run replays (tests/m68k_host.py).
+   An event's visit is the ordinal of its PC's execution since the previous event: the
+   interrupted instruction's next execution, or the state's instruction. */
+static FILE *trace_sync, *trace_hostio;
+static unsigned long vis[65536], vis_epoch[65536], epoch = 1;
+static int in_insn;          /* inside the instruction hook: the current instruction is counted */
+static void sync_event(const char *what, UWORD pc, int executing);
 static const char *survey_split_name;   /* --survey: the state that starts phase 1 */
 static const char *budget_split_name;   /* --budget: the same, for the CPU budget */
 
@@ -429,6 +437,11 @@ static void reach(State *s, const char *why)
 			states[i].base = pc_count[states[i].addr];
 	if (!s->requested)
 		return;
+	if (trace_sync) {
+		char what[80];
+		snprintf(what, sizeof what, "state %s", s->name);
+		sync_event(what, CPU_regPC, in_insn);
+	}
 	state_dir(s, dir, sizeof dir);
 	mkdir_p(dir);
 	f = open_out(dir, "ram.bin", "wb");
@@ -449,6 +462,15 @@ static void reach(State *s, const char *why)
 	write_latches(f);
 	write_live(f);
 	fclose(f);
+	if (trace_sync) {
+		/* the execution counts so far: the host run's coverage is the difference of two. A
+		   state reached in the instruction hook is before that instruction (as its event's
+		   instruction count is), so its own count is not in them. */
+		f = open_out(dir, "coverage.bin", "wb");
+		for (i = 0; i < 0x10000; i++)
+			put_u32(f, pc_count[i] - (in_insn && i == CPU_regPC ? 1 : 0));
+		fclose(f);
+	}
 	f = open_out(dir, "info.txt", "w");
 	fprintf(f, "state %s\nreason %s\nframe %lu\nline %d\ncycle %d\ninstructions %llu\n",
 	        s->name, why, frame_no, ANTIC_ypos, machine_cycle(), insn_count);
@@ -478,6 +500,45 @@ static void write_frame(const State *s)
 		fputc(c & 0xff, f);
 	}
 	fclose(f);
+}
+
+/* ---- the host trace ---- */
+
+/* One line of host-sync.txt: the event, its PC and visit, the registers, the instructions
+   retired before it (a state reached in the instruction hook is before its instruction), the
+   frame, and the CRC-32 of each 4 KB block of $0000-$BFFF with page one at and below S zeroed
+   (the dead stack, which the host's frames need not match: T13). */
+static void sync_event(const char *what, UWORD pc, int executing)
+{
+	static UBYTE ram[0xc000];
+	unsigned long visit = (vis_epoch[pc] == epoch ? vis[pc] : 0) + (executing ? 0 : 1);
+	int b;
+	CPU_GetStatus();
+	memcpy(ram, MEMORY_mem, sizeof ram);
+	memset(ram + 0x100, 0, (size_t) CPU_regS + 1);
+	fprintf(trace_sync, "%s pc=$%04X visit=%lu a=$%02X x=$%02X y=$%02X s=$%02X p=$%02X "
+	        "instructions=%llu frame=%lu crc=", what, pc, visit, CPU_regA, CPU_regX, CPU_regY,
+	        CPU_regS, CPU_regP, insn_count - (executing ? 1 : 0), frame_no);
+	for (b = 0; b < 12; b++)
+		fprintf(trace_sync, "%s%08lx", b ? "," : "",
+		        (unsigned long) crc32(0L, ram + b * 0x1000, 0x1000));
+	fputc('\n', trace_sync);
+	epoch++;
+	if (executing) {
+		vis_epoch[pc] = epoch;
+		vis[pc] = 1;
+	}
+}
+
+/* host-io.bin, 10 bytes per chip access: instruction count u32, PC u16, address u16, 0 read or
+   1 write u8, value u8 (little-endian) */
+static void host_io(int write, UWORD addr, UBYTE value)
+{
+	put_u32(trace_hostio, (unsigned long) insn_count);
+	put_u16(trace_hostio, cur_pc);
+	put_u16(trace_hostio, addr);
+	fputc(write, trace_hostio);
+	fputc(value, trace_hostio);
 }
 
 /* ---- hooks ---- */
@@ -549,6 +610,11 @@ static void insn_hook(void)
 	ALLEYCAT_writer_pc = pc;
 	insn_count++;
 	pc_count[pc]++;
+	if (vis_epoch[pc] != epoch) {
+		vis_epoch[pc] = epoch;
+		vis[pc] = 0;
+	}
+	vis[pc]++;
 	survey_insn(pc, op);
 	budget_insn(pc, op);
 	for (i = 0; i < len; i++)
@@ -562,7 +628,9 @@ static void insn_hook(void)
 		fputc(op, trace_pc);
 		fputc(0, trace_pc);
 	}
+	in_insn = 1;
 	check_insn_states();
+	in_insn = 0;
 }
 
 static void irq_hook(int kind, UWORD pc)
@@ -571,6 +639,8 @@ static void irq_hook(int kind, UWORD pc)
 	static const UWORD vectors[] = {0xfffa, 0xfffe, 0xfffe};
 	survey_irq(kind, pc);
 	budget_irq(kind, pc);
+	if (trace_sync)
+		sync_event(names[kind], pc, 0);
 	if (trace_irq)
 		fprintf(trace_irq, "%s instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X vector=$%04X nmist=$%02X irqst=$%02X\n",
 		        names[kind], insn_count, frame_no, ANTIC_ypos, machine_cycle(), pc,
@@ -587,6 +657,8 @@ static void hw_read_hook(UWORD addr, UBYTE value)
 {
 	survey_hw(0, addr, value);
 	budget_hw(0, addr, value);
+	if (trace_hostio)
+		host_io(0, addr, value);
 	if (trace_io)
 		io_line('r', addr, value);
 }
@@ -606,6 +678,8 @@ static void hw_write_hook(UWORD addr, UBYTE value)
 		if (states[i].kind[0] == 'w' && armed(&states[i]) && states[i].addr == addr
 		    && states[i].value == value)
 			write_hit = i;
+	if (trace_hostio)
+		host_io(1, addr, value);
 	if (trace_io)
 		io_line('w', addr, value);
 }
@@ -634,7 +708,7 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code] [--survey SPLIT] [--config FILE]\n"
+	        "              [--trace pc,irq,io,code,host] [--survey SPLIT] [--config FILE]\n"
 	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n");
 	exit(EXIT_USAGE);
 }
@@ -711,6 +785,10 @@ int main(int argc, char **argv)
 	if (strstr(trace, "irq")) trace_irq = open_out(out_dir, "irq.log", "w");
 	if (strstr(trace, "io")) trace_io = open_out(out_dir, "io.log", "w");
 	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
+	if (strstr(trace, "host")) {
+		trace_sync = open_out(out_dir, "host-sync.txt", "w");
+		trace_hostio = open_out(out_dir, "host-io.bin", "wb");
+	}
 	for (i = 0; i < 0x800; i++)
 		wr_latch[i] = -1;
 	for (i = 0; i < 0x10000; i++)
@@ -789,6 +867,8 @@ int main(int argc, char **argv)
 	if (trace_irq) fclose(trace_irq);
 	if (trace_io) fclose(trace_io);
 	if (trace_code) fclose(trace_code);
+	if (trace_sync) fclose(trace_sync);
+	if (trace_hostio) fclose(trace_hostio);
 	if (survey_split_name) {
 		f = open_out(out_dir, "survey.txt", "w");
 		survey_close(f);

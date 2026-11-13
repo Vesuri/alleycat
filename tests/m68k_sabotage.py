@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Sabotage the 68000 checks (lesson 41): each plant puts one fault into the lowering, the
-emission, the interrupt proof or a generated file, and the check named with it must fail.
-Exit 1 if a plant passes unnoticed (`make test-m68k` runs the lowering plants, `make
-test-blocks` the program plants, `make gen-check` the generation and guardrail plants).
+emission, the interrupt proof, a generated file or the host run's synchronisation, and the
+check named with it must fail. Exit 1 if a plant passes unnoticed (`make test-m68k` runs the
+lowering plants, `make test-blocks` the program plants, `make gen-check` the generation and
+guardrail plants, `make test-host` the host plants).
 
 Checks, each reduced for its plants:
   forms    tests/m68k_diff.py forms corpus
   bcd      tests/m68k_diff.py bcd corpus
   blocks   tests/m68k_diff.py blocks corpus (test mode, the T12 forms)
   program  tests/m68k_blocks.py (the generated program)
+  host     tests/m68k_host.py on the boot tape from game-entry (`make test-host`, --host-ref)
   gen      translator/gen.py build: generation must fail
   check    translator/check.py on a planted copy of build/gen
 """
@@ -17,9 +19,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import io
 import re
 import shutil
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -29,6 +33,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 import m68k_blocks as B  # noqa: E402
 import m68k_diff as D  # noqa: E402
+import m68k_host as H  # noqa: E402
 from translator import check as K, emit as E, flags as F, gen as G, irq as Q  # noqa: E402
 from translator import lower as L  # noqa: E402
 
@@ -84,6 +89,46 @@ class NoCanonical(F.Mover):
         return None
 
 
+HOST_REF: Path | None = None       # the boot tape's host reference (--host-ref)
+
+
+def one_flag_site() -> int:
+    """The first game CLC, by address, that the boot tape runs between game-entry and play
+    with an ADC after it: the C the ADC reads."""
+    def counts(state):
+        return struct.unpack("<65536I", (HOST_REF / state / "coverage.bin").read_bytes())
+    c0, c1 = counts("game-entry"), counts("play")
+    mem = (HOST_REF / "game-entry" / "ram.bin").read_bytes()
+    for a in range(0x2000, 0xC000):
+        if mem[a] == 0x18 and mem[a + 1] in (0x65, 0x69, 0x6D, 0x75, 0x79, 0x7D) \
+                and c1[a] > c0[a] and c1[a + 1] > c0[a + 1]:
+            return a
+    raise ValueError("no CLC before an ADC runs between game-entry and play")
+
+
+@contextlib.contextmanager
+def one_flag():
+    site = one_flag_site()
+
+    def lower(i, ctx, fs):
+        if i.addr == site and i.mnem == "CLC" and ctx.label.startswith("g_"):
+            i = dataclasses.replace(i, op=0x38, mnem="SEC")
+        return real_lower(i, ctx, fs)
+    with patched(L, "lower", lower):
+        yield
+
+
+@contextlib.contextmanager
+def php_read():
+    with patched(H.Host, "__init__", lambda self, *a, **k: (real_host_init(self, *a, **k),
+                                                            setattr(self, "php_unread",
+                                                                    False))[0]):
+        yield
+
+
+real_host_init = H.Host.__init__
+
+
 @contextlib.contextmanager
 def patched(target, name, value):
     old = getattr(target, name)
@@ -114,6 +159,12 @@ PLANTS = [
      lambda: patched(E, "Mover", NoCanonical)),
     ("no-mask", "gen", "the RTCLOK shifts lowered without the mask (T13)",
      lambda: patched(Q, "atomic", lambda prog, n="game": set())),
+    ("one-flag", "host", "one executed game CLC before an ADC lowered as SEC",
+     one_flag),
+    ("late-nmi", "host-late", "the sync control: every NMI delivered one visit late",
+     contextlib.nullcontext),
+    ("taint-php", "host", "a PHP counted as reading the flags the OS is not passed (T6, T8)",
+     php_read),
 ]
 
 CHECK_PLANTS = ("body-edit", "stale-inputs", "xy-word-write", "xy-moveq", "cpu-directive")
@@ -142,6 +193,11 @@ def run_check(kind: str, capdir: Path, survey: Path, tmp: Path) -> tuple[bool, s
     elif kind == "program":
         rc, out = quiet(B.main, [str(capdir), str(survey), "--per", "2", "--limit", "800",
                                  "--tmp", str(tmp / "blocks")])
+    elif kind in ("host", "host-late"):
+        rc, out = quiet(H.main, [str(capdir), str(HOST_REF), "--start", "game-entry", "--tmp",
+                                 str(tmp / "host")] + (["--late"] if kind == "host-late" else []))
+        lines = [ln for ln in out.splitlines() if ln.startswith("host: FAIL")]
+        return rc != 0 and bool(lines), lines[0] if lines else (out.splitlines() or [""])[-1]
     elif kind == "gen":
         try:
             quiet(G.build, capdir, tmp / "gen")
@@ -183,12 +239,18 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("capdir", type=Path)
     ap.add_argument("survey", type=Path)
-    ap.add_argument("--only", choices=("lowering", "program", "gen"), action="append",
-                    help="lowering: forms, bcd, blocks; program; gen: gen and check")
+    ap.add_argument("--only", choices=("lowering", "program", "gen", "host"), action="append",
+                    help="lowering: forms, bcd, blocks; program; gen: gen and check; host")
+    ap.add_argument("--host-ref", type=Path, help="the boot tape's reference with --trace host "
+                    "(the host plants)")
     a = ap.parse_args(argv)
-    groups = set(a.only or ("lowering", "program", "gen"))
+    groups = set(a.only or ("lowering", "program", "gen") + (("host",) if a.host_ref else ()))
+    if "host" in groups and a.host_ref is None:
+        ap.error("the host plants need --host-ref")
+    global HOST_REF
+    HOST_REF = a.host_ref
     group = {"forms": "lowering", "bcd": "lowering", "blocks": "lowering",
-             "program": "program", "gen": "gen"}
+             "program": "program", "gen": "gen", "host": "host", "host-late": "host"}
     caught = total = 0
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
