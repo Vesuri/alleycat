@@ -1,0 +1,584 @@
+; The runtime's entry points for the translated program (docs/runtime.md): running guest code,
+; the stops, the OS entries and the chip registers' entries.
+;
+; The contracts are the translator's (docs/translator-design.md): guest A, X and Y in d0, d1 and
+; d2 (X and Y zero-extended words), S as a4 = guest + $0100 + S + 1, the guest memory as
+; a6 = guest + $8000, the flags at an entry or exit canonical (C in X, N in d3 bit 7, Z as d4 = 0,
+; V in G_V; D and I in G_D and G_I). A chip entry takes a write's value in d7.b, returns a read's
+; in d7.b, takes an indexed or pointer access's guest address in d6.w, and keeps every register
+; but d6, d7, a0 and a1; the CCR and X are not kept (translator/chips.py).
+
+	xdef	rt_intena,rt_native_top,rt_run,rt_cpu,rt_guest,rt_stop
+	xdef	rt_stop_site,rt_stop_dispatch,rt_stop_ret,rt_stop_code,rt_stop_brk,rt_stop_service
+	xdef	os_siov,os_setvbv,os_xitvbv
+	xdef	rt_chip_rx,rt_chip_wx,rt_ind_r8,rt_ind_w8
+	xdef	rt_chip_latch
+	xdef	antic_r_nmist
+	xdef	antic_r_penh
+	xdef	antic_r_penv
+	xdef	antic_r_vcount
+	xdef	antic_w_chactl
+	xdef	antic_w_chbase
+	xdef	antic_w_dlisth
+	xdef	antic_w_dlistl
+	xdef	antic_w_dmactl
+	xdef	antic_w_hscrol
+	xdef	antic_w_nmien
+	xdef	antic_w_nmires
+	xdef	antic_w_pmbase
+	xdef	antic_w_vscrol
+	xdef	antic_w_wsync
+	xdef	gtia_r_consol
+	xdef	gtia_r_m0pf
+	xdef	gtia_r_m0pl
+	xdef	gtia_r_m1pf
+	xdef	gtia_r_m1pl
+	xdef	gtia_r_m2pf
+	xdef	gtia_r_m2pl
+	xdef	gtia_r_m3pf
+	xdef	gtia_r_m3pl
+	xdef	gtia_r_p0pf
+	xdef	gtia_r_p0pl
+	xdef	gtia_r_p1pf
+	xdef	gtia_r_p1pl
+	xdef	gtia_r_p2pf
+	xdef	gtia_r_p2pl
+	xdef	gtia_r_p3pf
+	xdef	gtia_r_p3pl
+	xdef	gtia_r_pal
+	xdef	gtia_r_trig0
+	xdef	gtia_r_trig1
+	xdef	gtia_r_trig2
+	xdef	gtia_r_trig3
+	xdef	gtia_w_colbk
+	xdef	gtia_w_colpf0
+	xdef	gtia_w_colpf1
+	xdef	gtia_w_colpf2
+	xdef	gtia_w_colpf3
+	xdef	gtia_w_colpm0
+	xdef	gtia_w_colpm1
+	xdef	gtia_w_colpm2
+	xdef	gtia_w_colpm3
+	xdef	gtia_w_consol
+	xdef	gtia_w_gractl
+	xdef	gtia_w_grafm
+	xdef	gtia_w_grafp0
+	xdef	gtia_w_grafp1
+	xdef	gtia_w_grafp2
+	xdef	gtia_w_grafp3
+	xdef	gtia_w_hitclr
+	xdef	gtia_w_hposm0
+	xdef	gtia_w_hposm1
+	xdef	gtia_w_hposm2
+	xdef	gtia_w_hposm3
+	xdef	gtia_w_hposp0
+	xdef	gtia_w_hposp1
+	xdef	gtia_w_hposp2
+	xdef	gtia_w_hposp3
+	xdef	gtia_w_prior
+	xdef	gtia_w_sizem
+	xdef	gtia_w_sizep0
+	xdef	gtia_w_sizep1
+	xdef	gtia_w_sizep2
+	xdef	gtia_w_sizep3
+	xdef	gtia_w_vdelay
+	xdef	pia_r_pactl
+	xdef	pia_r_pbctl
+	xdef	pia_r_porta
+	xdef	pia_r_portb
+	xdef	pia_w_pactl
+	xdef	pia_w_pbctl
+	xdef	pia_w_porta
+	xdef	pia_w_portb
+	xdef	pokey_r_allpot
+	xdef	pokey_r_irqst
+	xdef	pokey_r_kbcode
+	xdef	pokey_r_pot0
+	xdef	pokey_r_pot1
+	xdef	pokey_r_pot2
+	xdef	pokey_r_pot3
+	xdef	pokey_r_pot4
+	xdef	pokey_r_pot5
+	xdef	pokey_r_pot6
+	xdef	pokey_r_pot7
+	xdef	pokey_r_random
+	xdef	pokey_r_serin
+	xdef	pokey_r_skstat
+	xdef	pokey_w_audc1
+	xdef	pokey_w_audc2
+	xdef	pokey_w_audc3
+	xdef	pokey_w_audc4
+	xdef	pokey_w_audctl
+	xdef	pokey_w_audf1
+	xdef	pokey_w_audf2
+	xdef	pokey_w_audf3
+	xdef	pokey_w_audf4
+	xdef	pokey_w_irqen
+	xdef	pokey_w_potgo
+	xdef	pokey_w_serout
+	xdef	pokey_w_skctl
+	xdef	pokey_w_skrest
+	xdef	pokey_w_stimer
+	xref	G_V,G_D,G_I
+	xref	rt_os_siov
+
+; T13: the masked shifts write INTENA directly (user mode can).
+rt_intena	equ	$dff09a
+
+; runtime.h StopKind
+STOP_RETURNED	equ	1
+STOP_SITE	equ	2
+STOP_DISPATCH	equ	3
+STOP_RETURN	equ	4
+STOP_CODE	equ	5
+STOP_BRK	equ	6
+STOP_ENTRY	equ	7
+STOP_SERVICE	equ	8
+STOP_ACCESS	equ	9
+; runtime.h StopRecord
+SR_KIND		equ	0
+SR_ADDR		equ	2
+SR_NATIVE	equ	4
+SR_NAME		equ	8
+SR_REGS		equ	12
+
+	section	.text,code
+
+; ---- running guest code ------------------------------------------------------------------
+; uint16_t rt_run(const void* label): enter guest code at label with rt_cpu's registers and
+; flags. The guest code leaves only through a stop, which returns here with the stop's kind.
+rt_run:
+	move.l	4(a7),a0
+	movem.l	d2-d7/a2-a6,-(a7)
+	move.l	a7,rt_exit_sp
+	lea	-16(a7),a1
+	move.l	a1,rt_native_top	; the boot-to-game handoff resets a7 here (T10)
+	clr.w	rt_stop+SR_KIND
+	movea.l	rt_guest,a6
+	adda.l	#$8000,a6
+	moveq	#0,d0
+	move.b	rt_cpu+0,d0		; A
+	moveq	#0,d1
+	move.b	rt_cpu+1,d1		; X
+	moveq	#0,d2
+	move.b	rt_cpu+2,d2		; Y
+	moveq	#0,d7
+	move.b	rt_cpu+3,d7		; S
+	movea.l	rt_guest,a4
+	adda.w	#$0101,a4
+	adda.w	d7,a4			; guest + $0100 + S + 1
+	move.b	rt_cpu+4,d7		; P
+	move.b	d7,d3			; N: bit 7
+	btst	#1,d7
+	seq	d4			; Z: d4 = 0 when Z is set
+	btst	#6,d7
+	sne	G_V
+	btst	#3,d7
+	sne	G_D
+	btst	#2,d7
+	sne	G_I
+	moveq	#0,d5
+	suba.l	a1,a1
+	suba.l	a2,a2
+	suba.l	a3,a3
+	suba.l	a5,a5
+	moveq	#0,d6
+	btst	#0,d7
+	beq.s	.carry
+	moveq	#$10,d6			; C into X
+.carry:	move.w	d6,ccr
+	moveq	#0,d6			; moveq keeps X
+	moveq	#0,d7
+	jsr	(a0)
+	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
+	move.w	#STOP_RETURNED,rt_stop+SR_KIND
+	clr.w	rt_stop+SR_ADDR
+	clr.l	rt_stop+SR_NATIVE
+	clr.l	rt_stop+SR_NAME
+	bra.w	stop_exit
+
+; ---- the stops -----------------------------------------------------------------------------
+; The generated program's stops (T10-T14) jump here with the guest address in d7.w.
+STOPSITE	macro
+\1:	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
+	move.w	#\2,rt_stop+SR_KIND
+	bra.w	stop_guest
+	endm
+	STOPSITE	rt_stop_site,STOP_SITE
+	STOPSITE	rt_stop_dispatch,STOP_DISPATCH
+	STOPSITE	rt_stop_ret,STOP_RETURN
+	STOPSITE	rt_stop_code,STOP_CODE
+	STOPSITE	rt_stop_brk,STOP_BRK
+stop_guest:
+	move.w	d7,rt_stop+SR_ADDR
+	clr.l	rt_stop+SR_NATIVE
+	clr.l	rt_stop+SR_NAME
+	bra.w	stop_exit
+
+; An entry whose service or chip model is not built yet: a loud stop naming it, with the 68000
+; address after the call.
+UNBUILT	macro
+\1:	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
+	lea	n\@,a0
+	bra.w	stop_entry
+	section	.data,data
+n\@:	dc.b	"\1",0
+	even
+	section	.text,code
+	endm
+
+stop_entry:
+	move.w	#STOP_ENTRY,rt_stop+SR_KIND
+	clr.w	rt_stop+SR_ADDR
+	move.l	(a7),rt_stop+SR_NATIVE
+	move.l	a0,rt_stop+SR_NAME
+	bra.w	stop_exit
+
+; A chip access through an index or a pointer to an address that is no register of its
+; direction: the address in a0.w, the name of the stop in a1.
+stop_access:
+	move.w	#STOP_ACCESS,rt_stop+SR_KIND
+	move.w	a0,rt_stop+SR_ADDR
+	move.l	(a7),rt_stop+SR_NATIVE
+	move.l	a1,rt_stop+SR_NAME
+	bra.w	stop_exit
+
+; void rt_stop_service(const char* what): a C service's loud stop.
+rt_stop_service:
+	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
+	move.w	#STOP_SERVICE,rt_stop+SR_KIND
+	clr.w	rt_stop+SR_ADDR
+	move.l	(a7),rt_stop+SR_NATIVE
+	move.l	4(a7),rt_stop+SR_NAME
+stop_exit:
+	movea.l	rt_exit_sp,a7
+	movem.l	(a7)+,d2-d7/a2-a6
+	moveq	#0,d0
+	move.w	rt_stop+SR_KIND,d0
+	rts
+
+; ---- the OS entries (T8) -------------------------------------------------------------------
+; An OS call arrives as the guest's JSR: the return address - 1 is on the guest stack, and a
+; native jsr. The entry returns as the OS's RTS does: it pulls the two bytes and returns
+; natively to the instruction after the JSR.
+
+; SIOV ($E459): rt_os_siov serves the DCB's disk read from the ATR. Y = DSTATS, N and Z from Y;
+; A and X are kept; C and V are not passed (dead after the boot's only call site, T6).
+os_siov:
+	movem.l	d0-d1,-(a7)
+	jsr	rt_os_siov
+	moveq	#0,d2
+	move.b	d0,d2
+	movem.l	(a7)+,d0-d1
+	addq.l	#2,a4
+	move.b	d2,d3
+	move.b	d2,d4
+	rts
+
+	UNBUILT	os_setvbv
+	UNBUILT	os_xitvbv
+
+; ---- the chip registers (T8) ---------------------------------------------------------------
+; Indexed and pointer accesses: d6.w is the guest address. The page's descriptor gives the
+; register mask and the chip's entry table, in translator/chips.py's register order.
+rt_chip_wx:
+	move.w	d6,a0
+	subi.w	#$d000,d6
+	cmpi.w	#$0800,d6
+	bcc.s	.none
+	lsr.w	#5,d6
+	andi.w	#$38,d6
+	lea	chip_w_pages,a1
+	adda.w	d6,a1
+	move.w	a0,d6
+	and.w	(a1),d6
+	movea.l	4(a1),a1
+	cmpa.w	#0,a1
+	beq.s	.none
+	add.w	d6,d6
+	add.w	d6,d6
+	movea.l	(a1,d6.w),a1
+	jmp	(a1)
+.none:	lea	stop_text1,a1
+	bra.w	stop_access
+	section	.data,data
+stop_text1:	dc.b	"rt_chip_wx: no chip register",0
+	even
+	section	.text,code
+
+rt_chip_rx:
+	move.w	d6,a0
+	subi.w	#$d000,d6
+	cmpi.w	#$0800,d6
+	bcc.s	.none
+	lsr.w	#5,d6
+	andi.w	#$38,d6
+	lea	chip_r_pages,a1
+	adda.w	d6,a1
+	move.w	a0,d6
+	and.w	(a1),d6
+	movea.l	4(a1),a1
+	cmpa.w	#0,a1
+	beq.s	.none
+	add.w	d6,d6
+	add.w	d6,d6
+	movea.l	(a1,d6.w),a1
+	jmp	(a1)
+.none:	lea	stop_text2,a1
+	bra.w	stop_access
+	section	.data,data
+stop_text2:	dc.b	"rt_chip_rx: no chip register",0
+	even
+	section	.text,code
+
+chip_none_w:				; from rt_chip_wx: a0.w is the address
+	lea	stop_text3,a1
+	bra.w	stop_access
+	section	.data,data
+stop_text3:	dc.b	"a write to a chip register that is read-only",0
+	even
+	section	.text,code
+
+chip_none_r:				; from rt_chip_rx: a0.w is the address
+	lea	stop_text4,a1
+	bra.w	stop_access
+	section	.data,data
+stop_text4:	dc.b	"a read of a chip register that is write-only",0
+	even
+	section	.text,code
+
+; (zp),Y at $C000 and above (T8): the chip page goes to its register; ROM is not built yet.
+rt_ind_r8:
+	cmpi.w	#$d000,d6
+	bcs.s	.rom
+	cmpi.w	#$d800,d6
+	bcs.w	rt_chip_rx
+.rom:	move.w	d6,a0
+	lea	stop_text5,a1
+	bra.w	stop_access
+	section	.data,data
+stop_text5:	dc.b	"rt_ind_r8: a ROM read",0
+	even
+	section	.text,code
+
+; A store at $C000 and above: the chip page goes to its register; a store into ROM stops.
+rt_ind_w8:
+	cmpi.w	#$d000,d6
+	bcs.s	.rom
+	cmpi.w	#$d800,d6
+	bcs.w	rt_chip_wx
+.rom:	move.w	d6,a0
+	lea	stop_text6,a1
+	bra.w	stop_access
+	section	.data,data
+stop_text6:	dc.b	"rt_ind_w8: a store into ROM",0
+	even
+	section	.text,code
+
+; The registers the boot writes. They only latch the value: PMBASE and GRACTL take effect in
+; the presenter, SKCTL in the serial and keyboard model, which come later (docs/open-work.md).
+antic_w_pmbase:
+	move.b	d7,rt_chip_latch+$47
+	rts
+gtia_w_gractl:
+	move.b	d7,rt_chip_latch+$1d
+	rts
+pokey_w_skctl:
+	move.b	d7,rt_chip_latch+$2f
+	rts
+
+	UNBUILT	antic_r_nmist
+	UNBUILT	antic_r_penh
+	UNBUILT	antic_r_penv
+	UNBUILT	antic_r_vcount
+	UNBUILT	antic_w_chactl
+	UNBUILT	antic_w_chbase
+	UNBUILT	antic_w_dlisth
+	UNBUILT	antic_w_dlistl
+	UNBUILT	antic_w_dmactl
+	UNBUILT	antic_w_hscrol
+	UNBUILT	antic_w_nmien
+	UNBUILT	antic_w_nmires
+	UNBUILT	antic_w_vscrol
+	UNBUILT	antic_w_wsync
+	UNBUILT	gtia_r_consol
+	UNBUILT	gtia_r_m0pf
+	UNBUILT	gtia_r_m0pl
+	UNBUILT	gtia_r_m1pf
+	UNBUILT	gtia_r_m1pl
+	UNBUILT	gtia_r_m2pf
+	UNBUILT	gtia_r_m2pl
+	UNBUILT	gtia_r_m3pf
+	UNBUILT	gtia_r_m3pl
+	UNBUILT	gtia_r_p0pf
+	UNBUILT	gtia_r_p0pl
+	UNBUILT	gtia_r_p1pf
+	UNBUILT	gtia_r_p1pl
+	UNBUILT	gtia_r_p2pf
+	UNBUILT	gtia_r_p2pl
+	UNBUILT	gtia_r_p3pf
+	UNBUILT	gtia_r_p3pl
+	UNBUILT	gtia_r_pal
+	UNBUILT	gtia_r_trig0
+	UNBUILT	gtia_r_trig1
+	UNBUILT	gtia_r_trig2
+	UNBUILT	gtia_r_trig3
+	UNBUILT	gtia_w_colbk
+	UNBUILT	gtia_w_colpf0
+	UNBUILT	gtia_w_colpf1
+	UNBUILT	gtia_w_colpf2
+	UNBUILT	gtia_w_colpf3
+	UNBUILT	gtia_w_colpm0
+	UNBUILT	gtia_w_colpm1
+	UNBUILT	gtia_w_colpm2
+	UNBUILT	gtia_w_colpm3
+	UNBUILT	gtia_w_consol
+	UNBUILT	gtia_w_grafm
+	UNBUILT	gtia_w_grafp0
+	UNBUILT	gtia_w_grafp1
+	UNBUILT	gtia_w_grafp2
+	UNBUILT	gtia_w_grafp3
+	UNBUILT	gtia_w_hitclr
+	UNBUILT	gtia_w_hposm0
+	UNBUILT	gtia_w_hposm1
+	UNBUILT	gtia_w_hposm2
+	UNBUILT	gtia_w_hposm3
+	UNBUILT	gtia_w_hposp0
+	UNBUILT	gtia_w_hposp1
+	UNBUILT	gtia_w_hposp2
+	UNBUILT	gtia_w_hposp3
+	UNBUILT	gtia_w_prior
+	UNBUILT	gtia_w_sizem
+	UNBUILT	gtia_w_sizep0
+	UNBUILT	gtia_w_sizep1
+	UNBUILT	gtia_w_sizep2
+	UNBUILT	gtia_w_sizep3
+	UNBUILT	gtia_w_vdelay
+	UNBUILT	pia_r_pactl
+	UNBUILT	pia_r_pbctl
+	UNBUILT	pia_r_porta
+	UNBUILT	pia_r_portb
+	UNBUILT	pia_w_pactl
+	UNBUILT	pia_w_pbctl
+	UNBUILT	pia_w_porta
+	UNBUILT	pia_w_portb
+	UNBUILT	pokey_r_allpot
+	UNBUILT	pokey_r_irqst
+	UNBUILT	pokey_r_kbcode
+	UNBUILT	pokey_r_pot0
+	UNBUILT	pokey_r_pot1
+	UNBUILT	pokey_r_pot2
+	UNBUILT	pokey_r_pot3
+	UNBUILT	pokey_r_pot4
+	UNBUILT	pokey_r_pot5
+	UNBUILT	pokey_r_pot6
+	UNBUILT	pokey_r_pot7
+	UNBUILT	pokey_r_random
+	UNBUILT	pokey_r_serin
+	UNBUILT	pokey_r_skstat
+	UNBUILT	pokey_w_audc1
+	UNBUILT	pokey_w_audc2
+	UNBUILT	pokey_w_audc3
+	UNBUILT	pokey_w_audc4
+	UNBUILT	pokey_w_audctl
+	UNBUILT	pokey_w_audf1
+	UNBUILT	pokey_w_audf2
+	UNBUILT	pokey_w_audf3
+	UNBUILT	pokey_w_audf4
+	UNBUILT	pokey_w_irqen
+	UNBUILT	pokey_w_potgo
+	UNBUILT	pokey_w_serout
+	UNBUILT	pokey_w_skrest
+	UNBUILT	pokey_w_stimer
+
+	section	.data,data
+	even
+; the page descriptors $D0-$D7: register mask, pad, entry table (0: no chip)
+chip_w_pages:
+	dc.w	$1f,0
+	dc.l	chip_w_gtia
+	dc.w	0,0
+	dc.l	0
+	dc.w	$0f,0
+	dc.l	chip_w_pokey
+	dc.w	$03,0
+	dc.l	chip_w_pia
+	dc.w	$0f,0
+	dc.l	chip_w_antic
+	dc.w	0,0
+	dc.l	0
+	dc.w	0,0
+	dc.l	0
+	dc.w	0,0
+	dc.l	0
+chip_r_pages:
+	dc.w	$1f,0
+	dc.l	chip_r_gtia
+	dc.w	0,0
+	dc.l	0
+	dc.w	$0f,0
+	dc.l	chip_r_pokey
+	dc.w	$03,0
+	dc.l	chip_r_pia
+	dc.w	$0f,0
+	dc.l	chip_r_antic
+	dc.w	0,0
+	dc.l	0
+	dc.w	0,0
+	dc.l	0
+	dc.w	0,0
+	dc.l	0
+; each chip's entries by register index, in translator/chips.py's order
+chip_w_gtia:
+	dc.l	gtia_w_hposp0,gtia_w_hposp1,gtia_w_hposp2,gtia_w_hposp3
+	dc.l	gtia_w_hposm0,gtia_w_hposm1,gtia_w_hposm2,gtia_w_hposm3
+	dc.l	gtia_w_sizep0,gtia_w_sizep1,gtia_w_sizep2,gtia_w_sizep3
+	dc.l	gtia_w_sizem,gtia_w_grafp0,gtia_w_grafp1,gtia_w_grafp2
+	dc.l	gtia_w_grafp3,gtia_w_grafm,gtia_w_colpm0,gtia_w_colpm1
+	dc.l	gtia_w_colpm2,gtia_w_colpm3,gtia_w_colpf0,gtia_w_colpf1
+	dc.l	gtia_w_colpf2,gtia_w_colpf3,gtia_w_colbk,gtia_w_prior
+	dc.l	gtia_w_vdelay,gtia_w_gractl,gtia_w_hitclr,gtia_w_consol
+chip_w_pokey:
+	dc.l	pokey_w_audf1,pokey_w_audc1,pokey_w_audf2,pokey_w_audc2
+	dc.l	pokey_w_audf3,pokey_w_audc3,pokey_w_audf4,pokey_w_audc4
+	dc.l	pokey_w_audctl,pokey_w_stimer,pokey_w_skrest,pokey_w_potgo
+	dc.l	chip_none_w,pokey_w_serout,pokey_w_irqen,pokey_w_skctl
+chip_w_pia:
+	dc.l	pia_w_porta,pia_w_portb,pia_w_pactl,pia_w_pbctl
+chip_w_antic:
+	dc.l	antic_w_dmactl,antic_w_chactl,antic_w_dlistl,antic_w_dlisth
+	dc.l	antic_w_hscrol,antic_w_vscrol,chip_none_w,antic_w_pmbase
+	dc.l	chip_none_w,antic_w_chbase,antic_w_wsync,chip_none_w
+	dc.l	chip_none_w,chip_none_w,antic_w_nmien,antic_w_nmires
+chip_r_gtia:
+	dc.l	gtia_r_m0pf,gtia_r_m1pf,gtia_r_m2pf,gtia_r_m3pf
+	dc.l	gtia_r_p0pf,gtia_r_p1pf,gtia_r_p2pf,gtia_r_p3pf
+	dc.l	gtia_r_m0pl,gtia_r_m1pl,gtia_r_m2pl,gtia_r_m3pl
+	dc.l	gtia_r_p0pl,gtia_r_p1pl,gtia_r_p2pl,gtia_r_p3pl
+	dc.l	gtia_r_trig0,gtia_r_trig1,gtia_r_trig2,gtia_r_trig3
+	dc.l	gtia_r_pal,chip_none_r,chip_none_r,chip_none_r
+	dc.l	chip_none_r,chip_none_r,chip_none_r,chip_none_r
+	dc.l	chip_none_r,chip_none_r,chip_none_r,gtia_r_consol
+chip_r_pokey:
+	dc.l	pokey_r_pot0,pokey_r_pot1,pokey_r_pot2,pokey_r_pot3
+	dc.l	pokey_r_pot4,pokey_r_pot5,pokey_r_pot6,pokey_r_pot7
+	dc.l	pokey_r_allpot,pokey_r_kbcode,pokey_r_random,chip_none_r
+	dc.l	chip_none_r,pokey_r_serin,pokey_r_irqst,pokey_r_skstat
+chip_r_pia:
+	dc.l	pia_r_porta,pia_r_portb,pia_r_pactl,pia_r_pbctl
+chip_r_antic:
+	dc.l	chip_none_r,chip_none_r,chip_none_r,chip_none_r
+	dc.l	chip_none_r,chip_none_r,chip_none_r,chip_none_r
+	dc.l	chip_none_r,chip_none_r,chip_none_r,antic_r_vcount
+	dc.l	antic_r_penh,antic_r_penv,chip_none_r,antic_r_nmist
+
+	section	.bss,bss
+	even
+rt_guest:	ds.l	1		; the 64 KB guest memory
+rt_exit_sp:	ds.l	1		; a7 in rt_run, for the stops
+rt_native_top:	ds.l	1		; a7 for guest code after the handoff (T10)
+rt_stop:	ds.b	12+15*4		; runtime.h StopRecord
+rt_cpu:		ds.b	6		; runtime.h GuestCpu (a, x, y, s, p)
+; the last value written to each register, by its page offset: GTIA $00-$1F, POKEY $20-$2F,
+; PIA $30-$33, ANTIC $40-$4F
+rt_chip_latch:	ds.b	$50

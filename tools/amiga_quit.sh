@@ -1,11 +1,17 @@
 #!/bin/bash
-# make test-amiga's run: amiga/run.sh boots the executable on the A500 setup and the program
-# quits cleanly, back to the boot shell with return code 0 (docs/amiga-build.md).
-#  1. The build's executable through run.sh, headless and in warp (WINDOW=none WARP=1): the
-#     startup-sequence must write "rc 0" to dh1/quit.txt within the deadline.
-#  2. Controls, which must not: a plant program whose main returns 5 must write "rc 5" (the
-#     code reaches DOS through _start), and the executable cut in half must fail to load.
-# Each run has its own FSUAE_RUN under OUTDIR, and only the emulator a run recorded is stopped.
+# make test-amiga's launch checks: amiga/run.sh boots an executable on the A500 setup, headless and
+# in warp (WINDOW=none WARP=1), and the startup-sequence writes its return code to dh1/quit.txt
+# and its output to dh1/out.txt (docs/amiga-build.md, docs/runtime.md).
+#  1. The build refuses a disk that is not the pinned ATR before it takes the machine (O8): with
+#     no AlleyCat.atr, and with the ATR one byte changed, it must say so and return 20.
+#  2. The return code reaches DOS: a plant program whose main returns 5 must write "rc 5".
+#  3. The stop path: a plant that takes the machine and runs guest code calling an entry that is
+#     not built (gtia_w_colbk, with A = $42) must get that stop with A in its record, give the
+#     machine back and return 10.
+#  4. The executable cut in half must fail to load (not rc 0, and not a timeout).
+# The build with the right disk runs the boot and then waits in the game for the VBI, which is not
+# built yet; tools/amiga_boot.sh checks that run. Each run has its own FSUAE_RUN under OUTDIR,
+# and only the emulator a run recorded is stopped.
 # usage: amiga_quit.sh [OUTDIR]   (default tmp/amiga-quit; the deadline is QUIT_SECONDS, 90)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,15 +40,74 @@ m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-section
 	obj/GCCRuntime.o "$out/plants/rc5.o" obj/gcc8_c_support.o obj/gcc8_a_support.o -o "$out/plants/rc5.elf" &&
 elf2hunk "$out/plants/rc5.elf" "$out/plants/rc5" -s > /dev/null ||
 	{ echo "amiga-quit: FAIL building the rc 5 plant"; exit 1; }
+cat > "$out/plants/stop_entry.s" <<'S'
+	xref	gtia_w_colbk
+	xdef	plant_entry
+	section	.text,code
+plant_entry:
+	moveq	#$42,d0
+	move.b	d0,d7
+	jsr	gtia_w_colbk
+	rts
+S
+cat > "$out/plants/stop.cpp" <<'C'
+#include <proto/dos.h>
+#include <proto/exec.h>
+#include <exec/memory.h>
+#include "runtime.h"
+#include "Takeover.h"
+struct DosLibrary* DOSBase = 0;
+extern "C" void plant_entry();
+int main()
+{
+    DOSBase = (struct DosLibrary*)OpenLibrary((CONST_STRPTR) "dos.library", 0);
+    rt_guest = (uint8_t*)AllocMem(0x10000, MEMF_ANY | MEMF_CLEAR);
+    if (!DOSBase || !rt_guest || !takeover())
+        return 20;
+    uint16_t kind = rt_run((const void*)plant_entry);
+    handBack();
+    const char* n = rt_stop.name ? rt_stop.name : "";
+    const char* want = "gtia_w_colbk";
+    int i = 0;
+    while (want[i] && n[i] == want[i])
+        i++;
+    bool named = !want[i] && !n[i];
+    bool ok = kind == kStopEntry && named && (rt_stop.regs[0] & 0xFF) == 0x42 && rt_stop.nativePc;
+    Write(Output(), (APTR)(ok ? "stop gtia_w_colbk A=$42\n" : "stop record wrong\n"), ok ? 24 : 18);
+    return ok ? 10 : 5;
+}
+C
+inc="-include ../src/platform/amiga/framework/SASCCompat.h -I../src/platform/amiga/framework -I../src/platform/amiga/framework/compat-include -I../src/platform/amiga -I../src/runtime"
+vasmm68k_mot -m68000 -Felf -quiet -no-opt -o "$out/plants/stop_entry.o" "$out/plants/stop_entry.s" &&
+m68k-amiga-elf-gcc -m68000 -msoft-float -O2 -nostdlib -ffunction-sections -fno-rtti -fno-exceptions \
+	-std=gnu++17 -fpermissive -Wno-write-strings $inc -c -o "$out/plants/stop.o" "$out/plants/stop.cpp" &&
+m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-sections,-Ttext=0 \
+	obj/GCCRuntime.o "$out/plants/stop.o" "$out/plants/stop_entry.o" obj/Takeover.o obj/entries.o \
+	obj/os.o obj/atr.o obj/sha256.o obj/AmigaHardware.o obj/CopperList.o obj/AmigaHardwareAssembler.o \
+	obj/CopperListAssembler.o obj/Util.o obj/UtilAssembler.o obj/gcc8_c_support.o obj/gcc8_a_support.o \
+	../build/gen/program.o -o "$out/plants/stop.elf" &&
+elf2hunk "$out/plants/stop.elf" "$out/plants/stop" -s > /dev/null ||
+	{ echo "amiga-quit: FAIL building the stop plant"; exit 1; }
 size=$(wc -c < "$exe" | tr -d ' ')
 head -c $((size / 2)) "$exe" > "$out/plants/half"
+# The pinned ATR with one byte changed: the last byte of the boot record's first sector.
+atr="$root/ref/$(awk '{print $2}' "$root/manifest/originals.sha256")"
+[ -f "$atr" ] || { echo "amiga-quit: FAIL no $atr (make fetch)"; exit 1; }
+python3 - "$atr" "$out/plants/changed.atr" <<'PY' || { echo "amiga-quit: FAIL writing the changed ATR"; exit 1; }
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+d[16 + 127] ^= 0x01
+open(sys.argv[2], "wb").write(d)
+PY
 
-# run NAME EXE: boot EXE through run.sh; prints what quit.txt says, or "timeout".
+# run NAME EXE [ATR]: boot EXE through run.sh (with ATR as its disk, "none" for none); prints
+# what quit.txt says, or "timeout".
 run() {
-	local name="$1" bin="$2" dir="$out/$1" pid i
+	local name="$1" bin="$2" disk="${3:-}" dir="$out/$1" pid i
 	mkdir -p "$dir"
 	# FSUAE_RUN is relative to amiga/, where the launcher puts FS-UAE's base directory.
 	( export FSUAE_RUN="$rel/$1" ALLEYCAT_EXE="$bin" WINDOW=none WARP=1 SOUND=0
+	  [ -n "$disk" ] && export ALLEYCAT_ATR="$disk"
 	  exec ./run.sh ) > "$dir/run.log" 2>&1 &
 	pid=$!
 	for i in $(seq 1 "$deadline"); do
@@ -61,21 +126,30 @@ run() {
 }
 
 fail=0
+# check NAME EXE WANT [ATR [SAYS]]: WANT is quit.txt's line ("!x": anything but x and timeout);
+# SAYS, if given, must be in the program's output.
 check() {
-	local name="$1" bin="$2" want="$3" got
-	got="$(run "$name" "$bin")"
+	local name="$1" bin="$2" want="$3" disk="${4:-}" says="${5:-}" got said=""
+	got="$(run "$name" "$bin" "$disk")"
+	[ -f "$out/$name/dh1/out.txt" ] && said="$(tr -d '\r' < "$out/$name/dh1/out.txt" | head -1)"
 	case "$want" in
 	!*)	[ "$got" != "${want#!}" ] && [ "$got" != timeout ] ;;
 	*)	[ "$got" = "$want" ] ;;
 	esac
-	if [ $? -eq 0 ]; then
-		echo "amiga-quit: ok   $name: $got"
+	local ok=$?
+	if [ $ok -eq 0 ] && [ -n "$says" ]; then
+		case "$said" in *"$says"*) ;; *) ok=1 ;; esac
+	fi
+	if [ $ok -eq 0 ]; then
+		echo "amiga-quit: ok   $name: $got${said:+ ($said)}"
 	else
-		echo "amiga-quit: FAIL $name: $got (want $want; see $out/$name/run.log)"
+		echo "amiga-quit: FAIL $name: $got${said:+ ($said)} (want $want${says:+, saying $says}; see $out/$name/run.log)"
 		fail=1
 	fi
 }
-check build "$exe" "rc 0"
+check nodisk "$exe" "rc 20" none "AlleyCat.atr cannot be opened"
+check changed "$exe" "rc 20" "$out/plants/changed.atr" "its SHA-256 differs"
 check rc5 "$out/plants/rc5" "rc 5"
+check stop "$out/plants/stop" "rc 10" "" "stop gtia_w_colbk A=\$42"
 check half "$out/plants/half" "!rc 0"
 exit $fail

@@ -106,13 +106,18 @@ def check_gen(capdir: Path, regen: bool, out: Path = gen.OUT) -> list[str]:
     return bad
 
 
+# The Amiga build's outputs (ignored): its objects and the disassembly of the linked program.
+BUILD_OUTPUTS = (("amiga", "obj"), ("amiga", "out"))
+
+
 def lint(paths: list[Path]) -> list[str]:
     bad = []
     for root in paths:
         if not root.exists():
             continue
         for f in sorted([root] if root.is_file() else root.rglob("*")):
-            if f.suffix.lower() not in SOURCES or "gen" in f.relative_to(image.REPO).parts[:2]:
+            parts = f.relative_to(image.REPO).parts
+            if f.suffix.lower() not in SOURCES or "gen" in parts[:2] or parts[:2] in BUILD_OUTPUTS:
                 continue
             for k, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
                 for m in GUEST_NAME.finditer(line):

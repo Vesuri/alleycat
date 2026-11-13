@@ -1,23 +1,28 @@
 # Amiga build
 
 How the Amiga executable is built, run and probed on the target model (AmigaXDev's new-port
-playbook §6 and §10; its port toolchain and headless FS-UAE references). The program is still
-empty: it returns to DOS with code 0. `make test-amiga` proves the build and the run.
+playbook §6 and §10; its port toolchain and headless FS-UAE references). What the program does
+is in [runtime](runtime.md): so far, the translated boot from the user's ATR to the game's
+entry. `make test-amiga` proves the build, the launch and the boot.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/platform/amiga/GCCRuntime.cpp` | the program's entry (`_start`), `SysBase`, the C++ heap over `AllocMem` and `FreeMem`, `__cxa_pure_virtual` |
-| `src/platform/amiga/main.cpp` | `main` |
+| `src/platform/amiga/main.cpp`, `Takeover.cpp` | `main` and the takeover ([runtime](runtime.md)) |
+| `src/runtime/` | the runtime: the entries the generated program calls, the ATR, the OS ([runtime](runtime.md)) |
+| `build/gen/program.o` | the translated program, as `make gen` assembled it (`-m68000 -Felf`) |
 | `src/platform/amiga/framework/` | the framework, copied unchanged from `$AMIGA_FRAMEWORK` (`UPSTREAM.md`) |
 | `amiga/Makefile` | the build: `out/AlleyCat` (the executable), `out/AlleyCat.elf`, `.map` and `.s` |
 | `amiga/env.sh` | sources the shared environment |
 | `amiga/stage.sh` | the machine and the boot volumes, sourced by the three launchers |
 | `amiga/run.sh`, `debug.sh`, `diag_run.sh` | the launchers, on the shared `$FSUAE_COMMON` |
-| `amiga/main.gdb` | `diag_run.sh`'s default probe |
+| `amiga/boot.gdb` | the boot probe, `diag_run.sh`'s default ([runtime](runtime.md)) |
 | `tools/link_audit.sh`, `tools/link_audit_check.sh` | the link audit and its plants |
-| `tools/amiga_quit.sh` | the quit check |
+| `tools/amiga_quit.sh` | the launch checks |
+| `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check ([runtime](runtime.md)) |
+| `tools/runtime_entries_check.py` | the runtime's chip tables against `translator/chips.py` |
 | `manifest/amiga.tsv`, `tools/amiga_pins.sh` | the pinned toolchain, emulator and Kickstart, and their check |
 
 Everything under `src/` and `amiga/` is hand-written runtime code: `make gen-check`'s G2 lint
@@ -25,7 +30,8 @@ Everything under `src/` and `amiga/` is hand-written runtime code: `make gen-che
 
 ## The build
 
-`make amiga`, or `cd amiga && . ./env.sh && make`.
+`make amiga` runs `make gen`'s generation, then `cd amiga && . ./env.sh && make`; the
+Makefile alone needs `build/gen/program.o` to exist.
 
 - **Pins:** the build first checks the compilers, the assembler, the linker, vasm, `elf2hunk`
   and the toolchain's CRT against their SHA-256 pins in `manifest/amiga.tsv`. Each launch
@@ -37,6 +43,13 @@ Everything under `src/` and `amiga/` is hand-written runtime code: `make gen-che
   the debuggers read the ELF.
   - The framework's assembly goes through vasm `-m68010 -no-opt`; the one 68010 instruction
     is `getVBR`'s `movec`.
+  - The runtime's assembly (`src/runtime/entries.s`) goes through vasm `-m68000 -no-opt`.
+  - The generated program is linked as `make gen` assembled it. Its sections are `.text`,
+    `.data` and `.bss`, so the link merges them with the runtime's into the three sections a
+    debugger relocates, and its labels (`b_0706`, `g_932D`) are in the ELF for gdb.
+  - The pinned ATR's SHA-256 is compiled in from `manifest/originals.sha256`.
+  - `-Wno-volatile-register-var`: the OS's inline library calls pass their arguments in
+    register variables, which GCC 15 warns about at every call.
   - `elf2hunk -s` writes the executable without its symbol table.
 - **Paths:** the recipes use paths relative to `amiga/`, because the repository's own path
   may contain spaces. The toolchain's (`~/.local`) has none, as GCC needs.
@@ -59,9 +72,11 @@ Everything under `src/` and `amiga/` is hand-written runtime code: `make gen-che
 with a 7 MHz cycle-exact 68000, 512 KB Chip and 512 KB slow RAM (owner decision O5), on
 Kickstart 3.1, which boots directory drives.
 
-- `dh1` holds the executable (`ALLEYCAT_EXE` names another).
-- `dh0` boots it. Its startup-sequence is `FAILAT 21`, `cd dh1:`, `AlleyCat`, then an echo of
-  `$RC` into `dh1/quit.txt`.
+- `dh1` holds the executable (`ALLEYCAT_EXE` names another) and the user's disk,
+  `AlleyCat.atr`: the pinned ATR from `ref/`, checked against `manifest/originals.sha256`.
+  `ALLEYCAT_ATR` names another file, or `none` for no disk (the controls).
+- `dh0` boots it. Its startup-sequence is `FAILAT 21`, `cd dh1:`, `AlleyCat >out.txt`, then an
+  echo of `$RC` into `dh1/quit.txt`.
   - `cd dh1:` and the bare name stay on separate lines: the gdb stub's trigger matches the
     name the shell runs.
   - `FAILAT 21` lets the echo run after a failed load or a nonzero code.
@@ -72,26 +87,36 @@ Kickstart 3.1, which boots directory drives.
 
 | Script | Does |
 |---|---|
-| `./run.sh` | windowed, with sound. `WINDOW=none WARP=1` runs it headless; the return code is in `.run/dh1/quit.txt` |
+| `./run.sh` | windowed, with sound. `WINDOW=none WARP=1` runs it headless; the return code is in `.run/dh1/quit.txt` and the output in `.run/dh1/out.txt` |
 | `./debug.sh [script.gdb]` | the gdb stub and `m68k-amiga-elf-gdb` on the ELF; with a script, gdb runs it after connecting and the script's `quit` status is the exit status. The emulator is stopped on exit |
-| `./diag_run.sh [SECONDS]` | headless, gdb running `$GDBSCRIPT` (default `main.gdb`) in the background into `.run/gdb-out.log`; the deadline (default 30 s) is a ceiling, not a success |
+| `./diag_run.sh [SECONDS]` | headless, gdb running `$GDBSCRIPT` (default `boot.gdb`) in the background into `.run/gdb-out.log`; the deadline (default 30 s) is a ceiling, not a success |
 
 They follow Rescue on Fractalus's, whose `diag_run.sh` is the A500 template, on the shared
 launcher. Each starts only its own emulator, records it, and stops only that one. A run's
 work directory is `FSUAE_RUN` (default `.run`), relative to `amiga/`.
 
-`main.gdb` breaks at `main`'s first instruction (`ALLEYCAT_MAIN`), then at the return
-address main was entered with (`ALLEYCAT_RETURNED`, with d0). gdb's `finish` cannot do the
-second, since `main` is the outermost frame it knows. On the a500 setup, the program loads
-into slow RAM (`main` at `$C17890`, the return at `$C17866`).
+`boot.gdb` records the guest state and dumps the guest memory at the boot record's entry and at
+the game's ([runtime](runtime.md), "The boot check"); its dumps go to `$dumpdir`, by default
+`.run`. On the a500 setup the program loads into slow RAM.
 
 ## make test-amiga
 
 1. `tools/link_audit_check.sh`: a clean object passes the link audit, and each of seven plants
    fails it: `__mulsi3`, `__divdi3`, `__mulsf3`, `_start` not at 0, and, compiled
    `-m68020`, `muls.l` and a scaled index.
-2. The build, with its link audit.
-3. `tools/amiga_quit.sh`: `run.sh` boots the executable headless and in warp, and
-   `quit.txt` must say `rc 0` within 90 s (`QUIT_SECONDS`). The controls must not:
+2. `tools/runtime_entries_check.py`: the runtime's chip tables follow `translator/chips.py`; its
+   plant, two entries swapped, fails.
+3. `make gen`'s generation, then the build, with its link audit.
+4. `tools/amiga_quit.sh`: `run.sh` boots an executable headless and in warp, and `quit.txt`
+   must give the expected code within 90 s (`QUIT_SECONDS`):
+   - with no `AlleyCat.atr`, and with the ATR one byte changed, the build must say so in
+     `out.txt` and return 20;
    - a plant whose `main` returns 5, linked from the build's runtime objects, must say `rc 5`;
+   - a plant that takes the machine and runs guest code calling an entry that is not built
+     (`gtia_w_colbk`, A = `$42`) must get that stop, with A in its record, give the machine
+     back and return 10;
    - the executable cut in half must fail to load (`rc 10`).
+
+   The build with the right disk is not among them: it waits in the game for the VBI, which is
+   not built yet.
+5. `tools/amiga_boot.sh`: the boot check and its controls ([runtime](runtime.md)).

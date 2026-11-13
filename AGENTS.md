@@ -107,6 +107,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/cpu-oracle.md` | the host 6502 oracle: atari800's core as a library, its cross-check, its one deviation, and the semantics differential against it |
 | `docs/m68k-core.md` | the host 68000 core: Unicorn's M68000 model, the 68000 checks it lacks, and their proof |
 | `docs/amiga-build.md` | the Amiga build: the framework copy, the entry, flags and link audit, the A500 setup, `run.sh`, `debug.sh`, `diag_run.sh` |
+| `docs/runtime.md` | the runtime: the ATR check, the guest memory, the OS cold start, SIOV, the entries and stops, the takeover, the boot check |
 
 ## Shared environment and knowledge
 
@@ -145,6 +146,8 @@ in lockstep with every tape (`tools/host.sh`, `tests/m68k_host.py`), with the OS
 host 6502 core as the runtime stub, and its plants. `make feasibility` predicts the 68000
 load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
 (`tools/feasibility.py`).
-`make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) with its link audit, and
-`make test-amiga` checks the audit's plants and boots the executable through `amiga/run.sh` on
-the A500 setup, which must quit with code 0 ([Amiga build](docs/amiga-build.md)).
+`make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
+the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
+plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused) and the
+boot: the translated boot reaches `$932D` with the reference's RAM ([Amiga
+build](docs/amiga-build.md), [runtime](docs/runtime.md)).

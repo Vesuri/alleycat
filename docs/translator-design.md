@@ -3,7 +3,7 @@
 The translator, runtime and test contract. The decoder, the images and the CFG are built
 ([static map](static-map.md)), and so are the host 6502 oracle, the IR semantics checked
 against it ([6502 oracle](cpu-oracle.md)), the host 68000 core ([host 68000
-core](m68k-core.md)) and the 68000 backend (`make gen`); the runtime is not. The structure follows
+core](m68k-core.md)) and the 68000 backend (`make gen`); the runtime is in part ([runtime](runtime.md)). The structure follows
 Secret Weapons of the Luftwaffe's `docs/translator-design.md` at the commit pinned in
 `manifest/donors.tsv`; its x86 contract does not carry over, so every contract below is
 written for the 6502 and the 68000 ([donor changes](donor-changes.md)). Guardrails G1–G8
@@ -73,7 +73,11 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
 - Generated files: `build/gen/<image>.s`, `support.s`, `program.s` (equates, runtime
   references, the dispatch table). Header: the SHA-256 of the translator sources, the
   annotations and the input image (G1, `make gen-check`).
-- One assembly unit: `vasm -Felf` for the host core, `-Fhunk` for the Amiga.
+- One assembly unit, `program.s`, assembled by `make gen` with vasm `-m68000 -Felf` into
+  `program.o`. The Amiga build links that object with the runtime, and its sections are `.text`,
+  `.data` and `.bss`, so they merge into the three a debugger relocates ([Amiga
+  build](amiga-build.md)). The host core assembles the images' text with stub entries
+  (`tests/m68k_blocks.py`).
 - Branches are `.w`. Cold paths (return mismatches, code-write stops, flag trampolines, the
   checked paths' hits) follow the next point the text does not fall into, so they stay in a
   `.w` branch's range. A branch vasm still finds out of range is widened and the program
@@ -487,7 +491,7 @@ oracle](cpu-oracle.md)).
 ## Components
 
 Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`,
-`interp`, the host 68000 core and the 68000 backend. The runtime is to be built from phase 5
+`interp`, the host 68000 core and the 68000 backend. The runtime is being built in phase 5
 ([open work](open-work.md)). Copied where [donors](donors.md) says the donor module is
 neutral; the rest is new.
 
@@ -512,7 +516,7 @@ neutral; the rest is new.
 | `translator/cycles.py` | built: the static 68000 cycle table | new |
 | `translator/gen.py`, `check.py` | built: `make gen`, coverage, audit, G1 header and regeneration check, G2 lint | donor |
 | `translator/compute.py` | `kind=compute` HLE rows, if any are authorized | donor |
-| `src/runtime/` | OS services, SIO from the ATR, chip models, interrupt delivery | RoF for the chip models ([donors](donors.md)); the rest new |
+| `src/runtime/` | in part ([runtime](runtime.md)): the entries, the ATR, the OS's cold start and SIOV; to come: the OS VBI services, chip models, interrupt delivery | RoF for the chip models ([donors](donors.md)); the rest new |
 | `tests/` | the oracles below | donor harness structure |
 
 ## Annotations (`annotations/`, CSV)
@@ -544,6 +548,6 @@ beyond the traced targets.
 | `make test-m68k` | each lowered instruction in test mode (forms, boundary, every decimal ADC/SBC immediate, masked shifts) and the images' short blocks; every exit through a stub, the live flags compared; with the lowering plants (`tests/m68k_sabotage.py`, lesson 41) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
 | `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks; with the program plants | the same |
 | `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
-| `make test-amiga` | replay builds on the FS-UAE A500 model: RAM at the named states, decoded bitplanes and sprites | atari800 tapes and crops |
+| `make test-amiga` | the Amiga build on the FS-UAE A500 model: the link audit, the ATR refused unless it is the pinned one, and the translated boot from the boot record's entry to `$932D`, with the RAM and registers at both states, each with its controls ([runtime](runtime.md)) | atari800's boot-loader and game-entry dumps |
 
 Every comparison counts its cases; zero cases fails (lesson 36).

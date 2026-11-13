@@ -352,15 +352,17 @@ class Program:
 
     # -- the program -------------------------------------------------------------------
     def program_text(self, units: dict[str, Unit]) -> list[str]:
+        """The sections are the linker's standard names, so the Amiga link merges them into its
+        own .text, .data and .bss, the three a debugger relocates (docs/amiga-build.md)."""
         refs = set(RUNTIME) | set(self.os.values()) | set(chips.all_entries())
         out = ["; the assembly root (docs/translator-design.md T3)", ""]
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
-        out += ["\tsection\tcode,code", "\tinclude\t\"support.s\""]
+        out += ["\tsection\t.text,code", "\tinclude\t\"support.s\""]
         out += [f"\tinclude\t\"{n}.s\"" for n in image.IMAGES]
-        out += ["", "\tsection\tstate,bss", "G_V:\tds.b\t1", "G_D:\tds.b\t1", "G_I:\tds.b\t1",
+        out += ["", "\tsection\t.bss,bss", "G_V:\tds.b\t1", "G_D:\tds.b\t1", "G_I:\tds.b\t1",
                 "\teven", f"rt_dirty:\tds.b\t${0x10000 >> L.MARK_SHIFT:x}", "",
-                "\tsection\ttables,data", "; guest address, image (0 boot, 1 game), label",
+                "\tsection\t.data,data", "; guest address, image (0 boot, 1 game), label",
                 "dispatch_table:"]
         n_rows = 0
         for n in image.IMAGES:

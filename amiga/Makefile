@@ -23,7 +23,12 @@ SDKDIR  := $(dir $(shell which $(CC)))../m68k-amiga-elf/sys-include
 
 REPO      := ..
 AMIGA_SRC := $(REPO)/src/platform/amiga
+RUNTIME   := $(REPO)/src/runtime
 FRAMEWORK := $(AMIGA_SRC)/framework
+# The translated program, as make gen assembled and proved it (translator/gen.py).
+PROGRAM   := $(REPO)/build/gen/program.o
+# The pinned ATR's digest: the executable checks the user's disk against it (O8).
+ATR_SHA256 := $(shell awk '{print $$1}' $(REPO)/manifest/originals.sha256)
 
 $(shell mkdir -p obj out)
 
@@ -31,6 +36,10 @@ $(shell mkdir -p obj out)
 CXX_SRCS := \
     $(AMIGA_SRC)/GCCRuntime.cpp \
     $(AMIGA_SRC)/main.cpp \
+    $(AMIGA_SRC)/Takeover.cpp \
+    $(RUNTIME)/atr.cpp \
+    $(RUNTIME)/os.cpp \
+    $(RUNTIME)/sha256.cpp \
     $(FRAMEWORK)/AmigaHardware.cpp \
     $(FRAMEWORK)/Bitmap.cpp \
     $(FRAMEWORK)/CopperList.cpp \
@@ -44,26 +53,33 @@ FRAMEWORK_ASM_SRCS := \
     $(FRAMEWORK)/CopperListAssembler.s \
     $(FRAMEWORK)/UtilAssembler.s
 
+RUNTIME_ASM_SRCS := $(RUNTIME)/entries.s
+
 CXX_OBJS           := $(addprefix obj/,$(notdir $(CXX_SRCS:.cpp=.o)))
 FRAMEWORK_ASM_OBJS := $(addprefix obj/,$(notdir $(FRAMEWORK_ASM_SRCS:.s=.o)))
+RUNTIME_ASM_OBJS   := $(addprefix obj/,$(notdir $(RUNTIME_ASM_SRCS:.s=.o)))
 SUPPORT_OBJS       := obj/gcc8_c_support.o obj/gcc8_a_support.o
-OBJECTS            := $(CXX_OBJS) $(SUPPORT_OBJS) $(FRAMEWORK_ASM_OBJS)
+OBJECTS            := $(CXX_OBJS) $(SUPPORT_OBJS) $(FRAMEWORK_ASM_OBJS) $(RUNTIME_ASM_OBJS) $(PROGRAM)
 
-vpath %.cpp $(AMIGA_SRC) $(FRAMEWORK)
-vpath %.s   $(FRAMEWORK)
+vpath %.cpp $(AMIGA_SRC) $(RUNTIME) $(FRAMEWORK)
+vpath %.s   $(FRAMEWORK) $(RUNTIME)
 
 OPT      ?= -O2 -fomit-frame-pointer
-WARN     := -Wall -Wno-unused-function -Wno-unused-parameter
+# -Wno-volatile-register-var: the OS's inline library calls pass their arguments in register
+# variables, which GCC 15 warns about at every call.
+WARN     := -Wall -Wno-unused-function -Wno-unused-parameter -Wno-volatile-register-var
 CCFLAGS  := -g -MP -MMD -m68000 -msoft-float $(OPT) -nostdlib \
             -fno-tree-loop-distribution -ffunction-sections -fdata-sections $(WARN)
 CPPFLAGS := $(CCFLAGS) -fno-rtti -fno-exceptions -fno-use-cxa-atexit -std=gnu++17 \
             -fpermissive -Wno-write-strings -Wno-pointer-arith \
             -include $(FRAMEWORK)/SASCCompat.h -I$(FRAMEWORK) -I$(FRAMEWORK)/compat-include \
-            -I$(AMIGA_SRC)
+            -I$(AMIGA_SRC) -I$(RUNTIME)
 ASFLAGS  := -mcpu=68000 -g --register-prefix-optional -I$(SDKDIR)
 # -m68010 only for the framework's getVBR (movec vbr,d0); the link audit still rejects any
 # post-68000 instruction that reaches the executable.
 VASMFLAGS := -m68010 -Felf -quiet -x -no-opt -nowarn=62
+# The runtime's entry points: plain 68000, as written.
+RUNTIME_VASMFLAGS := -m68000 -Felf -quiet -no-opt
 LDFLAGS  := -Wl,--emit-relocs,--gc-sections,-Ttext=0,-Map=$(OUT).map
 
 .PHONY: all clean pins
@@ -88,6 +104,12 @@ $(OUT).elf: $(OBJECTS) $(REPO)/tools/link_audit.sh
 obj/%.o: %.cpp
 	$(CC) $(CPPFLAGS) -c -o $@ $<
 
+obj/atr.o: $(REPO)/manifest/originals.sha256
+obj/atr.o: CPPFLAGS += -DALLEYCAT_ATR_SHA256='"$(ATR_SHA256)"'
+
+$(PROGRAM):
+	@echo "$(PROGRAM) is missing: run make gen at the repository root first"; exit 1
+
 # The toolchain's CRT, with its _start renamed: GCCRuntime.cpp's returns main's code.
 obj/gcc8_c_support.o: $(SUPPORT)/gcc8_c_support.c
 	$(CC) $(CCFLAGS) -D_start=alleyCatUnusedSharedStart -c -o $@ $<
@@ -97,6 +119,9 @@ obj/gcc8_a_support.o: $(SUPPORT)/gcc8_a_support.s
 
 $(FRAMEWORK_ASM_OBJS): obj/%.o: %.s
 	$(VASM) $(VASMFLAGS) -o $@ $<
+
+$(RUNTIME_ASM_OBJS): obj/%.o: %.s
+	$(VASM) $(RUNTIME_VASMFLAGS) -o $@ $<
 
 clean:
 	rm -rf obj out

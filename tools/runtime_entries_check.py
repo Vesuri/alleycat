@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""The runtime's chip tables against the translator's register map (make test-amiga).
+
+Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant]
+
+src/runtime/entries.s dispatches indexed and pointer chip accesses (rt_chip_rx, rt_chip_wx)
+through a table per chip and direction, by register index. Each table must name, at every
+index, the entry translator/chips.py gives that register (`entry()`), or chip_none_w/_r where
+the register has no such direction; the page descriptors must carry chips.py's masks. The linker
+already proves every entry the program references exists; this proves the indexed path reaches
+the same entry as the constant path. --plant swaps two GTIA write entries in a copy, so the
+check's control fails.
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from translator import chips  # noqa: E402
+
+TABLE = re.compile(r"^chip_([wr])_(gtia|pokey|pia|antic):$")
+PAGES = re.compile(r"^chip_([wr])_pages:$")
+
+
+def parse(text):
+    tables, pages, cur, page = {}, {}, None, None
+    for ln in text.splitlines():
+        s = ln.split(";", 1)[0].rstrip()
+        m, p = TABLE.match(s), PAGES.match(s)
+        if m:
+            cur, page = (m.group(1), m.group(2)), None
+            tables[cur] = []
+            continue
+        if p:
+            page, cur = p.group(1), None
+            pages[page] = []
+            continue
+        if s and not s[0].isspace():
+            cur = page = None
+            continue
+        f = s.split(None, 1)
+        if len(f) < 2:
+            continue
+        if cur and f[0] == "dc.l":
+            tables[cur] += [x.strip() for x in f[1].split(",")]
+        elif page and f[0] in ("dc.w", "dc.l"):
+            pages[page] += [(f[0], [x.strip() for x in f[1].split(",")])]
+    return tables, pages
+
+
+def check(text):
+    tables, pages = parse(text)
+    bad, n = 0, 0
+    for page, (chip, mask) in sorted(chips.CHIP.items()):
+        for rw in "wr":
+            got = tables.get((rw, chip))
+            if got is None or len(got) != mask + 1:
+                print(f"entries: FAIL chip_{rw}_{chip}: {0 if got is None else len(got)} "
+                      f"entries, chips.py has {mask + 1} registers")
+                bad += 1
+                continue
+            for i in range(mask + 1):
+                addr = page << 8 | i
+                try:
+                    want = chips.entry(addr, rw)
+                except chips.ChipError:
+                    want = f"chip_none_{rw}"
+                n += 1
+                if got[i] != want:
+                    print(f"entries: FAIL chip_{rw}_{chip}[{i}] (${addr:04X}) is {got[i]}, "
+                          f"chips.py says {want}")
+                    bad += 1
+    for rw in "wr":
+        rows = pages.get(rw, [])
+        desc = [(rows[k][1][0], rows[k + 1][1][0]) for k in range(0, len(rows) - 1, 2)]
+        if len(desc) != 8:
+            print(f"entries: FAIL chip_{rw}_pages has {len(desc)} descriptors, not 8 ($D0-$D7)")
+            bad += 1
+            continue
+        for k, (m, table) in enumerate(desc):
+            c = chips.CHIP.get(0xD0 + k)
+            want = (f"${c[1]:02x}", f"chip_{rw}_{c[0]}") if c else ("0", "0")
+            n += 1
+            if (m.lower(), table) != want:
+                print(f"entries: FAIL chip_{rw}_pages ${0xD0 + k:02X}: {m} {table}, "
+                      f"chips.py says {want[0]} {want[1]}")
+                bad += 1
+    return bad, n
+
+
+def main(argv):
+    args = [a for a in argv[1:] if a != "--plant"]
+    path = Path(args[0]) if args else ROOT / "src/runtime/entries.s"
+    text = path.read_text()
+    if "--plant" in argv:
+        text = text.replace("gtia_w_hposp0,gtia_w_hposp1", "gtia_w_hposp1,gtia_w_hposp0", 1)
+    bad, n = check(text)
+    if n == 0 or bad:
+        print(f"entries: FAIL {bad} of {n} table entries differ from translator/chips.py")
+        return 1
+    print(f"entries: ok, {n} table entries and page descriptors follow translator/chips.py")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

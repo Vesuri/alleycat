@@ -12,12 +12,14 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 5: first vertical slice on the Amiga
 
-16. **Runtime core.**
-    - ATR load and SHA-256 check through DOS before takeover (error 20 otherwise).
-    - Takeover and VERTB from Rescue on Fractalus.
-    - The guest image, and the OS RAM the game reads before writing it ([external
-      surface](external-surface.md)).
-    - SIO served from the ATR, the OS VBI services, and the I/O entry points.
+16. **Runtime core.** The translated boot runs on the A500 model from the user's ATR to `$932D`,
+    and the guest RAM there equals the reference capture ([runtime](runtime.md), `make
+    test-amiga`). After `$932D` the game waits for RTCLOK (`$733D`). Remaining:
+    - VBI delivery from VERTB (T13), with the game's deferred VBI.
+    - The OS VBI services: stages 1 and 2, SETVBV and XITVBV. This includes CDTMV1, SIO's timeout,
+      which the cold start leaves counting and which calls CDTMA1 at zero.
+    - The I/O entry points the game reaches, which stop as not built yet.
+    - A way to quit from the running game.
     - **Pacing (O6):** passes at the original NTSC rate.
       - Each translated block adds its static 6502 cycle count to a guest clock.
       - At the alley and room delay loops (`$55FE`, `$1E41`) the runtime waits until the
@@ -26,8 +28,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       - The title loop (`$5726`) has no delay loop, so it needs the same wait at its pass head.
       - These are HLE rows (T15), each with its owner authorization; the oracle is passes per
         frame against `make budget`.
-    - Accept: on the A500 model the translated boot runs to `$932D`, and the guest RAM there
-      equals the reference capture (gdb probe).
 17. **Presenter for the loading screen and the title.**
     - A display-list walker builds the copper list.
     - Lookup-table conversion of the dirty lines, for modes 2, 4, 6, 7 and 8, and the palette.

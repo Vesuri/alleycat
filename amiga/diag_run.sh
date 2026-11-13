@@ -1,6 +1,6 @@
 #!/bin/bash
 # A headless probe run on the A500 setup, after Rescue on Fractalus's diag_run.sh: FS-UAE with the
-# gdb stub, gdb running GDBSCRIPT (default main.gdb) in the background, then stopped after the
+# gdb stub, gdb running GDBSCRIPT (default boot.gdb) in the background, then stopped after the
 # deadline.
 #   ./diag_run.sh [SECONDS]      (default 30; a ceiling, not a success)
 # gdb's output is in .run/gdb-out.log; the tail is printed (GDBTAIL lines, default 40). A
@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 . "$FSUAE_COMMON"
 . ./stage.sh
 GDB="${GDB:-m68k-amiga-elf-gdb}"
-GDBSCRIPT="${GDBSCRIPT:-main.gdb}"
+GDBSCRIPT="${GDBSCRIPT:-boot.gdb}"
 DELAY="${1:-30}"
 GDBHOME="$RUN/gdbhome"
 mkdir -p "$GDBHOME"

@@ -1,0 +1,92 @@
+// The runtime the translated program calls (docs/translator-design.md T4-T13, docs/runtime.md):
+// the guest memory, the guest CPU state at entry, the stop record, and the services written in
+// C++. The entry points themselves are in entries.s.
+#pragma once
+
+// uint8_t and the rest come from the framework's SASCCompat.h, which the Makefile includes first.
+
+// ---- guest memory (T5) -------------------------------------------------------------------
+// The 64 KB guest image, byte-exact and little-endian. Generated code addresses it as
+// d16(a6) with a6 = rt_guest + $8000.
+extern "C" uint8_t* rt_guest;
+// One dirty byte per 8 guest bytes (T9), defined by the generated program.s.
+extern "C" uint8_t rt_dirty[0x2000];
+
+static inline uint8_t guestRead(uint16_t a) { return rt_guest[a]; }
+static inline uint16_t guestRead16(uint16_t a)
+{
+    return (uint16_t)(rt_guest[a] | rt_guest[(uint16_t)(a + 1)] << 8);
+}
+// A runtime store into guest memory marks its granule, as a translated store does (T9).
+static inline void guestWrite(uint16_t a, uint8_t v)
+{
+    rt_guest[a] = v;
+    rt_dirty[a >> 3] = 0xFF;
+}
+static inline void guestWrite16(uint16_t a, uint16_t v)
+{
+    guestWrite(a, (uint8_t)v);
+    guestWrite((uint16_t)(a + 1), (uint8_t)(v >> 8));
+}
+
+// ---- the guest CPU at entry (rt_run) -----------------------------------------------------
+struct GuestCpu {
+    uint8_t a, x, y, s, p;
+};
+extern "C" GuestCpu rt_cpu;
+
+// ---- the program's labels (program.s's dispatch table) -----------------------------------
+enum GuestImage : uint16_t { kImageBoot = 0, kImageGame = 1 };
+// The label of a guest entry, handoff or indirect target; 0 if the table has none.
+const void* guestLabel(uint16_t address, GuestImage image);
+
+// ---- running guest code ------------------------------------------------------------------
+// The kinds of stop: every way out of guest code is a named stop (entries.s).
+enum StopKind : uint16_t {
+    kStopNone = 0,
+    kStopReturned,   // a native rts out of the entry label: no guest code returns there
+    kStopSite,       // rt_stop_site: a stop site of annotations/stops.csv ran
+    kStopDispatch,   // rt_stop_dispatch: an indirect target outside the traced set (T11)
+    kStopReturn,     // rt_stop_ret: a guest return to another address than its JSR's (T10)
+    kStopCode,       // rt_stop_code: a code write that changes an opcode (T12)
+    kStopBrk,        // rt_stop_brk: BRK (T14)
+    kStopEntry,      // an entry point whose service or chip model is not built yet
+    kStopService,    // a service met a request it does not implement (rt_stop.name says which)
+    kStopAccess,     // an indexed or pointer access to no register of its direction, or to ROM
+};
+struct StopRecord {
+    uint16_t kind;
+    uint16_t guestAddr;     // a stop site's guest PC (d7), or the address of an access
+    uint32_t nativePc;      // the 68000 address the stop was called from, else 0
+    const char* name;       // the entry or the request, else 0
+    uint32_t regs[15];      // d0-d7/a0-a6 at the stop
+};
+extern "C" StopRecord rt_stop;
+
+// Run guest code from `label` with rt_cpu's registers and flags, until a stop. Returns the
+// stop's kind; rt_stop holds the rest.
+extern "C" uint16_t rt_run(const void* label);
+
+// A service's loud stop: records `what` and leaves guest code through the stop path.
+extern "C" void rt_stop_service(const char* what) __attribute__((noreturn));
+
+// ---- the ATR (atr.cpp) -------------------------------------------------------------------
+// The user's disk image, read through DOS before the takeover and checked by SHA-256 (O8).
+struct Atr {
+    uint8_t* data;          // the whole file
+    uint32_t size;
+    uint16_t sectors;       // 128-byte sectors
+};
+// Reads and checks `path`. On failure, returns false and sets `why` to a message.
+bool atrLoad(const char* path, Atr& atr, const char*& why);
+void atrFree(Atr& atr);
+// Sector n (1-based) of the disk, or 0 if there is none.
+const uint8_t* atrSector(uint16_t n);
+extern Atr g_atr;
+
+// ---- the Atari OS (os.cpp) ---------------------------------------------------------------
+// The guest memory the boot record's code finds: AltirraOS's RAM after its cold start and its
+// disk boot of the ATR's boot sectors. Returns the boot record's run address and sets rt_cpu.
+uint16_t osColdStart();
+// SIOV for a disk read (called by entries.s's os_siov). Returns DSTATS.
+extern "C" uint8_t rt_os_siov();

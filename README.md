@@ -4,7 +4,8 @@ A port of *Alley Cat* (Synapse Software, 1983) from the Atari 8-bit to the Amiga
 translating the original 6502 code to 68000 assembly. No game data is in this repository; the
 port uses your own copy of the original.
 
-Status: setup. The original is pinned and inspected; nothing runs yet.
+Status: phase 5. The translated boot runs on the Amiga from your ATR to the game's entry; the
+game itself does not run yet.
 
 ## The original
 

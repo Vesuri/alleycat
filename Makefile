@@ -123,15 +123,21 @@ test-blocks: $(REFRUN) $(ATR) $(ORACLE)
 test-host: $(REFRUN) $(ATR) $(ORACLE)
 	bash tools/host.sh
 
-# The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, linked with the link audit.
-# test-amiga checks the audit against its plants, builds, and boots the executable through
-# amiga/run.sh on the A500 setup: it must quit back to the shell with code 0, and the controls
-# (a plant returning 5, a truncated executable) must not. Work in tmp/link-audit/ and
-# tmp/amiga-quit/.
-amiga:
+# The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, the runtime (docs/runtime.md)
+# linked with make gen's program and the link audit. test-amiga checks the audit and the
+# runtime's chip tables against their plants, builds, then on the A500 setup: the launch checks
+# (a disk that is not the pinned ATR is refused with code 20; a plant returning 5, a truncated
+# executable) and the boot check (the translated boot reaches $932D with the reference's RAM,
+# with its controls). Work in tmp/link-audit/, tmp/amiga-quit/ and tmp/amiga-boot/.
+amiga: $(REFRUN) $(ATR)
+	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)
 
-test-amiga:
+test-amiga: $(REFRUN) $(ATR)
 	bash tools/link_audit_check.sh
+	python3 tools/runtime_entries_check.py
+	! python3 tools/runtime_entries_check.py --plant > /dev/null
+	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)
 	bash tools/amiga_quit.sh
+	bash tools/amiga_boot.sh
