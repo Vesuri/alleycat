@@ -82,12 +82,13 @@ budget", `make budget`).
   character sets as fast as they can. On the Amiga each such change takes about twice as long.
   The cost is in the runtime estimate, not the translated code (87.3%): 123,000 of the
   runtime's 171,000 cycles a frame are screen and character-set granules.
-- **For the owner to decide before phase 5.** The ways out:
-  - translator optimisations: a cheaper call and return where T10's checks can be proved away;
-    chip reads and writes inlined into the lowering;
-  - HLE rows for the title's polling loop;
-  - accepting O6 as decided, which lets the game run slower where the 68000 cannot keep up:
-    the title and attract mode at about 80%, and screen changes at about half speed.
+- **Owner decision: translator optimisations, in item 25.** The title's and the screen
+  changes' shortfall is to be met by optimising the translator, not by HLE rows. They wait
+  for item 25, after the whole-program check of item 14 and a measured runtime. Two
+  optimisations are named: a cheaper call and return where T10's checks can be proved away,
+  and chip reads and writes inlined into the lowering. Until then O6 applies as decided: the
+  game runs slower where the 68000 cannot keep up, so the title and attract mode run at about
+  80% and screen changes at about half speed.
 
 Two consequences of the 68000 shape the memory contract: a word access at an odd address
 faults, so the x86 ports' byte-reversed guest RAM with native little-endian words cannot be
