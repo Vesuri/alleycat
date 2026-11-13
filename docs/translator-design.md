@@ -35,6 +35,7 @@ Changing a decided contract needs a new measurement or proof, recorded here.
 | T13 | Interrupts | decided (MEASURED: the handlers' footprint, `make contracts`) | — |
 | T14 | Undocumented opcodes and BRK | decided (MEASURED: LAX against the oracle, `make test-6502`) | — |
 | T15 | HLE | decided (G3) | — |
+| T16 | Pacing and the timing surfaces | **open: a proposal for the owner** | O6; the owner's choice among the options, and authorization of its HLE rows |
 
 Secret Weapons of the Luftwaffe's decisions, and where each went:
 
@@ -471,7 +472,119 @@ differential checks it. No BRK runs, so the lowering makes BRK a loud stop.
 `annotations/hle.csv` (G3): guest range, service, reason, oracle. Empty by default; each
 row authorized by the owner. At the range's first instruction `jsr rt_hle_<service>`;
 callers stay generated. The first rows O6 calls for are the pass pacing at the delay loops
-(open work, item 16); each still needs its own authorization.
+(open work, item 16; proposed in T16); each still needs its own authorization.
+
+### T16 Pacing and the timing surfaces (open: a proposal for the owner)
+
+O6 (decided) runs the passes at the original's NTSC rate, by the original's cycle time, with the
+runtime waiting at the delay loops. The VBI runs at 50 Hz. This contract says how. It also covers
+the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The game stops at its first
+RANDOM read until it is decided ([runtime](runtime.md)). Nothing below is built.
+
+**What it rests on.** MEASURED by `make budget` and DERIVED from the code ([source
+inventory](source-inventory.md), "CPU budget"; [external surface](external-surface.md),
+"Timing"):
+
+- **The alley's pass** (`$55E3`) ends in its delay loop (`$55FB–$560E`): X = `$9800` turns (20
+  in play). Each turn reads VCOUNT, and where it reads `$41` it calls `$66BA`. That routine is
+  game logic: it reads RANDOM and moves state. It ran 8,904 times in 10,718 alley frames (0.83
+  a frame). So the delay loop's game effect depends on where in the frame its turns fall.
+- **The rooms' pass** (`$1E31`) ends in `DEX`/`BPL` at `$1E41`: X = 4 × `$9800` less a
+  per-room bias, with no other effect.
+- **The title's pass** (`$5726`) has no delay: it polls, and every 81 passes it takes an
+  attract step.
+- **Passes a second** on NTSC: alley 1,121, rooms 1,091, title 13,892. An alley frame holds 1
+  to 35 passes: their length follows their work.
+- **VCOUNT** is read by main code only: the delay loop, and the Oops! colours at `$38CB`.
+- **WSYNC** is written by main code on a few lines (45 writes on the tapes), and by the DLIs
+  before their register writes.
+- **RANDOM** is read in main code (114,902 reads) and in the game's VBI (19,803).
+
+**The proposal (option A, recommended).**
+
+1. **A guest clock.** `a5` holds a 32-bit count of the 6502 cycles of translated main code.
+   - `a5` leaves T4's carriers. MEASURED: the generated program uses none of `a2`, `a3` and `a5`.
+   - At every leader of main code, `lea n(a5),a5` adds the block's cycles: the NMOS base timing
+     of its instructions. `lea` leaves the CCR alone, so the flags in flight are safe. It
+     takes 8 cycles.
+   - A JSR's return point, when the JSR is its only predecessor, is counted by the JSR's own
+     block, since the callee returns there or stops (T10).
+   - Handlers do not count: they run per Amiga frame, and the conversion below already
+     accounts for their NTSC share.
+2. **Guest time.** NTSC machine cycles = the clock × K. K is a per-screen constant: the
+   screen's machine cycles over its main code's charged cycles (`make budget`). K includes DMA
+   and the NTSC interrupts' share. It also corrects the static count's bias: base timing
+   under-counts by 2.4–3.3%, the taken branches and page crossings (MEASURED, below).
+3. **The waits, three HLE rows (T15), each needing your authorization:**
+   - `pace_alley`, `$55FB–$560E`, the alley's delay loop:
+     - computes the X turns natively on guest time: the VCOUNT each turn would read, and for
+       each turn at `$41` the translated `$66BA`, called as the loop calls it (TXA, PHA, JSR,
+       PLA, TAX);
+     - leaves A, X and the flags as the loop leaves them;
+     - adds the loop's cycles to the clock;
+     - then waits. The `JMP $55E3` stays translated.
+   - `pace_room`, `$1E40–$1E43`: the X + 1 turns' cycles, X and the flags as the loop leaves
+     them, then the wait.
+   - `pace_title`, at `$5726`: a wait at the pass head that replaces no code. This needs a new
+     T15 form, a hook that runs before an instruction's own lowering.
+   - **The wait** spins until real time reaches guest time. Real time is the VBI count plus
+     VPOSR and VHPOSR's beam position. When guest time falls behind by more than one NTSC frame
+     (the 68000 cannot keep up), the origin moves up, so the lag does not pile up into a later
+     burst. INFERRED: this lag policy is a choice, yours to change.
+4. **VCOUNT** in main code: the guest time's line. Line = (time mod 29,868) / 114, and VCOUNT
+   is the line / 2. Guest NTSC frames run free of the Amiga's 50 Hz VBI, so VCOUNT's phase
+   against RTCLOK is not the Atari's. The delay loop's `$66BA` calls keep their NTSC rate.
+5. **WSYNC** in main code moves guest time to the next line's start. In a DLI it belongs to
+   the DLI delivery (item 20).
+6. **RANDOM**: POKEY's 17-bit polynomial at the guest machine time. A 128 KB table of the
+   sequence is indexed by the time modulo 131,071, stepped by the time since the last read.
+   - In a handler, the time is the interrupted guest time plus the Amiga time since the
+     delivery.
+   - Rescue on Fractalus's `rof_pokey_random` steps one place per read instead. That is
+     cheaper, but blind to time.
+7. **The oracles:**
+   - each row on the host 68000 core against the translated loop it replaces, with the same
+     guest clock and VCOUNT: the same `$66BA` calls, exit state and clock;
+   - on the A500, passes a second per screen against `make budget`'s NTSC rate, and the
+     `$66BA` calls a frame against 0.83, where the load is under 100%.
+
+**Its cost, MEASURED by `make feasibility --clock`.** The clock's share of the A500 and the load
+with it. "Folded" is with the JSR return points counted by the call:
+
+| Screen | Leaders a pass | Every leader | Folded | Load with it, folded |
+|---|---|---|---|---|
+| alley | 50.2 | 6.3% (bus grid 9.5%) | 5.1% | 96.9% |
+| rooms | 64.4 | 7.9% (11.9%) | 6.6% | 101.1% |
+| title, attract | 8.3 | 13.1% (19.6%) | 9.9% | 134.4% |
+| other | — | 8.7% (13.0%) | 8.2% | 215.8% |
+
+The static count against the busy cycles atari800 charged:
+
+| Screen | Base timing | With the taken branches |
+|---|---|---|
+| alley | −2.37% | −0.17% |
+| rooms | −3.34% | −0.28% |
+| title | −2.72% | −0.01% |
+
+So the alley fits with about 3% to spare. Rooms run about 1% late in their passes, the title at
+75% of its rate instead of 80%. Item 25's optimisations would win this back.
+
+**Other options:**
+
+- **B: pace by each screen's mean NTSC pass time, with no clock.**
+  - Every pass waits until a CIA timer reaches the screen's mean pass time.
+  - VCOUNT comes from the Amiga's beam through a line mapping, and RANDOM from the Amiga's time.
+  - It costs no translated cycles. But every pass gets the same time, where the Atari's follow
+    their work (1 to 35 an alley frame). That departs from O6's "the original's cycle time".
+- **C: option A with the adds placed only on the edges outside a spanning tree** of each
+  routine's CFG. A read of the clock (VCOUNT, WSYNC, RANDOM, the waits) adds the static
+  offset of its own block. The total is the same with fewer adds. Its saving is not measured.
+
+**Your decisions:**
+
+1. A, B or C.
+2. The three rows, and T15's hook form for the title.
+3. The lag policy.
 
 ## IR and semantics
 

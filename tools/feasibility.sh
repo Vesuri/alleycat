@@ -3,8 +3,9 @@
 #  1. The inputs: make budget's profiles and display granules (tools/budget.sh, run when
 #     missing) and a current build/gen/cycles.csv (translator/check.py gen holds its headers;
 #     make gen runs when they are stale or missing).
-#  2. tools/feasibility.py weighs the profiles by the static cycles; the report goes to
-#     OUTDIR/report.txt.
+#  2. tools/feasibility.py weighs the profiles by the static cycles, and with --clock the guest
+#     clock's cost (docs/translator-design.md T16) from the map's image captures; the report
+#     goes to OUTDIR/report.txt.
 #  3. Control: a cycles.csv without the row of the alley pass head ($55E3) fails on a
 #     profiled address without a cycles row.
 #  4. Control: a cycles.csv that names the title's branch at $5732 a NOP fails on taken
@@ -35,7 +36,7 @@ if ! python3 -m translator.check gen "$map/image" > "$out/gen-check.txt" 2>&1 ||
 	"$root/tools/translate.sh" gen > "$out/gen.log" 2>&1 || { bad "make gen (see $out/gen.log)"; exit 1; }
 fi
 
-if python3 tools/feasibility.py "$bud" "$cycles" > "$out/report.txt" 2>&1; then
+if python3 tools/feasibility.py "$bud" "$cycles" --clock "$map/image" > "$out/report.txt" 2>&1; then
 	cat "$out/report.txt"
 	ok "the report ($out/report.txt)"
 else

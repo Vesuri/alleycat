@@ -2,7 +2,7 @@
 """The feasibility checkpoint (docs/design.md, "Feasibility"): the 68000 cycles the port needs
 per second at the original's NTSC pass rate (O6), against the A500's.
 
-usage: feasibility.py BUDGETDIR CYCLES [--runtime-only]
+usage: feasibility.py BUDGETDIR CYCLES [--clock CAPDIR]
 
 BUDGETDIR is `make budget`'s output (tools/budget.sh): per NTSC tape, the game phase's profile
 (per screen, class and address of game code, the instructions run and the branches taken) and
@@ -25,7 +25,19 @@ Per tape and screen (alley, room, title, and the frames without a main loop):
   amiga-hardware.md, "The Chip bus"). Under 100% the screen runs at the NTSC pass rate;
   over it, the passes run at 100 / load of it.
 Every profiled address must have a cycles row of the game image, and taken counts only at
-branches; otherwise exit 1. The per-frame percentiles are INFERRED: each frame's work
+branches; otherwise exit 1.
+
+--clock CAPDIR adds the cost of a guest cycle clock (the pacing proposal, docs/
+translator-design.md T16): one CCR-neutral `lea d16(an),an` (8 cycles, 12 on the bus grid) at
+every leader of translated main code, the leaders as translator/emit.py's Program gives them
+from the map's image captures in CAPDIR. Per screen: the leaders run per pass and per second at
+the NTSC pass rate, the clock's share of the A500, and the load with it; and the same with the
+JSR return points folded (a leader whose every predecessor is the JSR before it needs no lea of
+its own: the JSR's block can count it, since the callee returns there or stops, T10). And the
+static count's
+error: each block's 6502 cycles by the NMOS base timing of its instructions (no page crossing,
+branches not taken), with and without the taken branches' cycle, against the busy cycles
+atari800 charged. The per-frame percentiles are INFERRED: each frame's work
 instructions times its screen's mean cycles per instruction.
 """
 import collections
@@ -263,10 +275,97 @@ def report(runs, rows):
     return out
 
 
+CLOCK = 8, 12        # lea d16(an),an: 8 cycles (2 reads), 12 on the bus grid
+RMW = {'ASL', 'LSR', 'ROL', 'ROR', 'INC', 'DEC'}
+IMPLIED = {'PHA': 3, 'PHP': 3, 'PLA': 4, 'PLP': 4, 'RTS': 6, 'RTI': 6, 'BRK': 7}
+
+
+def base_cycles(mnem, mode):
+    """The NMOS 6502's cycles without a page crossing or a taken branch."""
+    if mode in ('imp', 'acc'):
+        return IMPLIED.get(mnem, 2)
+    if mode == 'abs':
+        return {'JMP': 3, 'JSR': 6}.get(mnem, 6 if mnem in RMW else 4)
+    if mode in ('abx', 'aby'):
+        return 7 if mnem in RMW else 5 if mnem in ('STA', 'STX', 'STY') else 4
+    if mode == 'izy':
+        return 6 if mnem == 'STA' else 5
+    return {'imm': 2, 'zp': 5 if mnem in RMW else 3, 'zpx': 6 if mnem in RMW else 4,
+            'zpy': 4, 'izx': 6, 'rel': 2, 'ind': 5}[mode]
+
+
+def clock_report(runs, out, capdir):
+    """The guest clock's cost per screen: CLOCK cycles at every main-code leader run."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from translator import emit, image
+    from translator.decode import decode
+    images = image.load(capdir)
+    prog = emit.Program(images)
+    lead = prog.leaders('game')
+    g, fl = prog.cfgs['game'], prog.fl['game']
+    preds = collections.defaultdict(list)
+    for a, i in g.insns.items():
+        if i.mnem not in ('JMP', 'RTS', 'RTI', 'BRK') and a + i.size in g.insns:
+            preds[a + i.size].append(a)
+        for t in fl.succ[a]:
+            preds[t].append(a)
+    returns = {x for x in lead if preds[x] and all(
+        g.insns[a].mnem == 'JSR' and a + 3 == x for a in preds[x])}
+    mem = images['game'].mem
+    n, folded = collections.Counter(), collections.Counter()
+    static, taken, charged = collections.Counter(), collections.Counter(), collections.Counter()
+    for r in runs:
+        for (scr, cls, pc), (k, tk) in r.prof.items():
+            if cls not in MAIN:
+                continue
+            if pc in lead:
+                n[scr] += k
+                if pc not in returns:
+                    folded[scr] += k
+            i = decode(mem, pc)
+            static[scr] += k * base_cycles(i.mnem, i.mode)
+            taken[scr] += tk
+        for f in r.game:
+            charged[f['screen']] += sum(f['cyc'][c] for c in MAIN)
+    print()
+    print('## The guest clock (--clock): one lea at every main-code leader run')
+    print()
+    print('%-7s %10s %12s %12s %8s %8s %12s %8s %12s' % (
+        'screen', 'leaders/f', 'per pass', 'per second', 'clock', 'bus', 'load with it',
+        'folded', 'load with it'))
+    for scr in SCREENS:
+        if ('all', scr) not in out:
+            continue
+        s, b = out[('all', scr)]
+        per_s = n[scr] / s['frames'] * NTSC_HZ
+        per_pass = per_s / s['passes'] if s['passes'] else 0.0
+        c, cb = per_s * CLOCK[0] / AMIGA, per_s * CLOCK[1] / AMIGA
+        f = folded[scr] / s['frames'] * NTSC_HZ * CLOCK[0] / AMIGA
+        print('%-7s %10.0f %12s %12.0f %7.1f%% %7.1f%% %11.1f%% %7.1f%% %11.1f%%' % (
+            scr, n[scr] / s['frames'], '%.1f' % per_pass if per_pass else '-', per_s,
+            100 * c, 100 * cb, 100 * (s['load'] + c), 100 * f, 100 * (s['load'] + f)))
+    print()
+    print('The static count against the busy cycles atari800 charged (base: NMOS timing without page')
+    print('crossings or taken branches; +taken: with the taken branches\' cycle):')
+    print()
+    print('%-7s %12s %12s %8s %12s %8s' % ('screen', 'charged', 'base', 'error', '+taken', 'error'))
+    for scr in SCREENS:
+        if charged[scr]:
+            b, t = static[scr], static[scr] + taken[scr]
+            print('%-7s %12d %12d %7.2f%% %12d %7.2f%%' % (
+                scr, charged[scr], b, 100 * (b - charged[scr]) / charged[scr], t,
+                100 * (t - charged[scr]) / charged[scr]))
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
+    capdir = None
+    if '--clock' in argv:
+        i = argv.index('--clock')
+        capdir = argv[i + 1]
+        del argv[i:i + 2]
     runs = [r for r in budget.load(argv[0]) if r.video == 'ntsc']
     if not runs:
         print('feasibility: no NTSC runs in %s; run make budget' % argv[0])
@@ -277,7 +376,9 @@ def main(argv):
             return 1
     try:
         rows = load_cycles(argv[1])
-        report(runs, rows)
+        out = report(runs, rows)
+        if capdir:
+            clock_report(runs, out, capdir)
     except CostError as e:
         print('feasibility: FAIL %s' % e)
         return 1

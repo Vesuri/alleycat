@@ -96,7 +96,8 @@ contracts: $(REFRUN) $(ATR)
 	bash tools/contracts.sh
 
 # The feasibility checkpoint: make budget's profiles weighed by build/gen/cycles.csv, with the
-# runtime estimate; the report in tmp/feasibility/report.txt (docs/design.md, "Feasibility").
+# runtime estimate and the guest clock's cost (T16); the report in tmp/feasibility/report.txt
+# (docs/design.md, "Feasibility").
 feasibility: $(REFRUN) $(ATR)
 	bash tools/feasibility.sh
 

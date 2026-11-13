@@ -17,9 +17,10 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     XITVBV and the quit are built ([runtime](runtime.md), `make test-os`, `make test-amiga`).
     The chip registers the game writes latch. The game then runs to its first RANDOM read
     (`$6A58`). Remaining:
-    - RANDOM, VCOUNT and WSYNC, which need the guest clock below. The proposal goes to the owner
-      with the pacing contract, before any code.
-    - **Pacing (O6):** passes at the original NTSC rate.
+    - RANDOM, VCOUNT and WSYNC, which need the guest clock below.
+    - **Pacing (O6):** passes at the original NTSC rate. The contract is proposed in T16
+      ([translator design](translator-design.md)) and waits for the owner's decision; no code
+      before it.
       - Each translated block adds its static 6502 cycle count to a guest clock.
       - At the alley and room delay loops (`$55FE`, `$1E41`) the runtime waits until the
         guest clock reaches the NTSC time the pass would have taken (DMA included, from the
