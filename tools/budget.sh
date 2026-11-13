@@ -12,7 +12,10 @@
 #  4. Control: the boot tape with the NMI entries dropped fails it on frame mismatches.
 #  5. Control: a table that marks the alley delay loop's call to $66BA as idle fails it on
 #     idle stores.
-#  6. The budget only observes: the boot tape's dumps with it on equal a run without it.
+#  6. Control: the boot tape with the DLI class dropped from the profile fails it on
+#     prof-mismatch (the profile, and the display granules of annotations/display.csv, are what
+#     tools/feasibility.py weighs).
+#  7. The budget only observes: the boot tape's dumps with it on equal a run without it.
 # usage: budget.sh [OUTDIR]   (default tmp/budget)
 set -u
 
@@ -24,17 +27,18 @@ ok() { pass=$((pass + 1)); echo "budget: ok   $1"; }
 bad() { fail=$((fail + 1)); echo "budget: FAIL $1"; }
 # relative: REFRUN_OPTS is word-split, and the repository path may hold spaces
 table="reference/budget.tsv"
+display="annotations/display.csv"
 cd "$root" || exit 3
 
 rm -rf "$out"
 mkdir -p "$out"
-if REFRUN_OPTS="--budget game-entry --budget-table $table" "$root/tools/atari800/ref_tapes.sh" \
+if REFRUN_OPTS="--budget game-entry --budget-table $table --budget-display $display" "$root/tools/atari800/ref_tapes.sh" \
 	"$out/ntsc" > "$out/ntsc.log" 2>&1; then
 	ok "every tape reaches its states with the budget on (NTSC)"
 else
 	bad "an NTSC tape failed (see $out/ntsc.log)"
 fi
-REF_VIDEO=pal REFRUN_OPTS="--budget game-entry --budget-table $table" "$root/tools/atari800/ref_tapes.sh" \
+REF_VIDEO=pal REFRUN_OPTS="--budget game-entry --budget-table $table --budget-display $display" "$root/tools/atari800/ref_tapes.sh" \
 	"$out/pal" > "$out/pal.log" 2>&1
 python3 "$root/tools/budget.py" "$out" > "$out/report.txt" || bad "budget.py report failed"
 
@@ -47,7 +51,8 @@ fi
 control() {   # name, expected record, env value or "", table
 	local s="$out/control-$1"
 	mkdir -p "$s"
-	ALLEYCAT_BUDGET_SABOTAGE="$3" REFRUN_OPTS="--budget game-entry --budget-table $4" \
+	ALLEYCAT_BUDGET_SABOTAGE="$3" \
+		REFRUN_OPTS="--budget game-entry --budget-table $4 --budget-display $display" \
 		"$root/tools/atari800/ref_tapes.sh" "$s/ntsc" boot > "$s/run.log" 2>&1
 	if python3 "$root/tools/budget.py" "$s" --check > "$s/check.txt" 2>&1; then
 		bad "control $1: the check passed"
@@ -59,6 +64,7 @@ control() {   # name, expected record, env value or "", table
 }
 control page cycle-mismatch page "$table"
 control nmi frame-mismatch nmi "$table"
+control prof prof-mismatch prof "$table"
 mkdir -p "$out/control-idle"
 { cat "$table"; printf 'wait\t$5605-$560B\tcontrol\t-\n'; } > "$out/control-idle/budget.tsv"
 control idle idle-store "" "${out#$root/}/control-idle/budget.tsv"

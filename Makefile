@@ -6,7 +6,7 @@ ATR_URL  := https://archive.org/download/a8b_Alley_Cat_1983_Synapse_Software_US_
 REFRUN   := build/atari800/refrun
 REF_BOOT_STATES := loading-screen,game-entry,title,play
 
-.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget map \
+.PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
         contracts gen gen-check test-m68k test-blocks
 
@@ -94,6 +94,11 @@ test-m68k-core:
 # makes if they are missing. Report in tmp/contracts/.
 contracts: $(REFRUN) $(ATR)
 	bash tools/contracts.sh
+
+# The feasibility checkpoint: make budget's profiles weighed by build/gen/cycles.csv, with the
+# runtime estimate; the report in tmp/feasibility/report.txt (docs/design.md, "Feasibility").
+feasibility: $(REFRUN) $(ATR)
+	bash tools/feasibility.sh
 
 # The translator (docs/translator-design.md): gen writes build/gen/ and prints the HLE table,
 # the audit and the coverage; gen-check holds G1 and G2; test-m68k runs the lowering against the

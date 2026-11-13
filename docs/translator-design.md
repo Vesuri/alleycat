@@ -79,8 +79,13 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
   `.w` branch's range. A branch vasm still finds out of range is widened and the program
   generated again until it assembles: a `bra` becomes a `jmp`, and a conditional branch goes to
   a `jmp` in the cold lines, so its not-taken path is unchanged. MEASURED: 21 in the game.
-- `build/gen/cycles.csv` holds the static 68000 cycles of each emitted guest instruction,
-  not taken and taken (`translator/cycles.py`, from Motorola's timing tables).
+- `build/gen/cycles.csv` holds the static 68000 cycles of each emitted guest instruction's
+  main path, not taken and taken, with its fall-through lines (`translator/cycles.py`, from
+  Motorola's timing tables). It also holds both with every 68000 instruction rounded up to a
+  multiple of 4 cycles, an upper bound for the A500's Chip bus, where the 68000's accesses take
+  alternate slots. The support helpers count by their straight path; the runtime entries are
+  not counted (their calls are). `make feasibility` weighs it ([design](design.md),
+  "Feasibility").
 - `make gen` prints the coverage (G6), the HLE table (G3) and the audits against
   `tests/audit.csv`, where a count above its expected value fails. They are full-flag
   materialisations, dispatcher exits, stop sites, code-write checks, decimal helpers, run-time D

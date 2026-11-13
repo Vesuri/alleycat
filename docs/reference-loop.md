@@ -59,7 +59,7 @@ reaches guest state. `make test-ref` checks the result.
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N] [--trace pc,irq,io,code]
-       [--survey SPLIT] [--budget SPLIT --budget-table FILE]
+       [--survey SPLIT] [--budget SPLIT --budget-table FILE [--budget-display FILE]]
 ```
 
 `tools/atari800/ref_run.sh OUTDIR STOPS INPUT [refrun options]` adds the ATR check, the fresh
@@ -77,8 +77,12 @@ code (`edge`: a taken branch, jump, call or return; not an interrupt entry or an
 CPU budget of every frame. FILE gives the idle code and the main-loop heads
 (`reference/budget.tsv`); phases are as for `--survey`. The [source
 inventory](source-inventory.md) ("CPU budget") describes it, and `tools/budget.py` reads it.
-`make budget` (`tools/budget.sh`) runs every tape with it in NTSC and PAL, with its self-checks
-and controls.
+It also writes the game phase's profile: per screen, class and address of game code, the
+instructions run and the branches taken. `--budget-display FILE` (`annotations/display.csv`)
+adds each frame's count of the 8-byte granules the CPU stored into, per kind of display range.
+`make budget` (`tools/budget.sh`) runs every tape with both in NTSC and PAL, with its
+self-checks and controls; `make feasibility` weighs the profiles ([design](design.md),
+"Feasibility").
 
 ### States (`reference/states.txt`)
 

@@ -12,15 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 4: 68000 backend
 
-13. **Feasibility checkpoint.**
-    - Predicted 68000 cycles per frame: the reference's instruction counts per tape times the
-      static cost of their lowering, plus the runtime estimate. Compare with the 141,876-cycle
-      PAL frame.
-    - The game is paced by main-loop passes ([source inventory](source-inventory.md), "CPU
-      budget"). So the figure that matters is the work per pass at the NTSC pass rate O6
-      sets, not the work per frame.
-    - Accept: the figures are recorded. If a tape is over budget, raise it with the owner
-      before phase 5: translator optimisations, HLE rows, or O6.
 14. **Whole program on the host.**
     - The generated program and a host runtime stub on the host 68000 core.
     - NMIs are injected at the reference's instruction counts, and I/O reads are replayed

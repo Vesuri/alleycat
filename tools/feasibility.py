@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""The feasibility checkpoint (docs/design.md, "Feasibility"): the 68000 cycles the port needs
+per second at the original's NTSC pass rate (O6), against the A500's.
+
+usage: feasibility.py BUDGETDIR CYCLES [--runtime-only]
+
+BUDGETDIR is `make budget`'s output (tools/budget.sh): per NTSC tape, the game phase's profile
+(per screen, class and address of game code, the instructions run and the branches taken) and
+its frames. CYCLES is build/gen/cycles.csv (`make gen`): per guest instruction, the static
+68000 cycles of its lowering, not taken and taken, also rounded up to the Chip bus's 4-cycle
+grid, and its runtime calls.
+
+Per tape and screen (alley, room, title, and the frames without a main loop):
+- translated main code: the busy class, sum of count x cost (taken branches at their taken
+  cost). O6 runs it at the NTSC pass rate, so it is needed per second as often as on NTSC.
+  Idle code (wait and delay) is left out: O6 replaces the delay loops by the runtime's wait,
+  and a wait loop spins until an interrupt either way;
+- translated interrupt code: the VBI, DLI and IRQ classes, per Atari frame. The Amiga runs the
+  VBI and the DLIs of one frame per 50 Hz frame (O6);
+- the runtime: the unit costs of RUNTIME (INFERRED: the runtime is not written yet) times
+  MEASURED counts: runtime calls (count x the row's runtime calls), interrupts delivered,
+  the OS ROM's instructions, display granules stored per kind;
+- the load: the sum per second over the A500's 7,093,790 cycles (141,876 per 50 Hz frame;
+  with at most four lores bitplanes the display DMA takes no 68000 cycles, AmigaXDev's
+  amiga-hardware.md, "The Chip bus"). Under 100% the screen runs at the NTSC pass rate;
+  over it, the passes run at 100 / load of it.
+Every profiled address must have a cycles row of the game image, and taken counts only at
+branches; otherwise exit 1. The per-frame percentiles are INFERRED: each frame's work
+instructions times its screen's mean cycles per instruction.
+"""
+import collections
+import csv
+import os
+import statistics
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import budget  # noqa: E402
+
+AMIGA = 7093790              # PAL A500 68000 clock
+AMIGA_HZ = 50
+NTSC_HZ = 1789773 / 29868    # the measured NTSC frame: 29,868 machine cycles
+FRAME = AMIGA // AMIGA_HZ    # 141,876 cycles
+MAIN = ('busy',)
+INTR = ('vbi', 'dli', 'irq')
+SCREENS = ('alley', 'room', 'title', 'waiting', 'other')
+BRANCHES = {'BPL', 'BMI', 'BVC', 'BVS', 'BCC', 'BCS', 'BNE', 'BEQ'}
+
+# The runtime's unit costs in 68000 cycles, INFERRED (docs/design.md, "Feasibility"): the
+# runtime is items 16-22. (name, unit, cycles, reason)
+RUNTIME = (
+    ('call', 'runtime call', 60,
+     'a chip-register or OS entry: its body and rts (the jsr is in the static cost)'),
+    ('delivery', 'interrupt', 400,
+     'exception 44, movem.l save and restore of 15 registers 260, rte 20, INTREQ and dispatch'),
+    ('os', 'OS ROM instruction', None,
+     'the OS VBI and keyboard services natively, at the mean cost of a translated instruction'),
+    ('display', 'frame', 5000,
+     'walk the display list, rebuild the changed copper moves'),
+    ('screen', 'screen granule', 4500,
+     '8 character cells of mode 4: 8 glyph rows each, a word table look-up to 2 planes'),
+    ('charset', 'charset granule', 3200,
+     'one glyph re-converted (8 rows) and an assumed 5 cells that show it redrawn'),
+    ('pm', 'PM granule', 320,
+     '8 player bytes to sprite words through the bit-doubling table'),
+    ('fixed', 'frame', 4000,
+     'collisions between HITCLR and the read 3,000, Paula and input 1,000'),
+)
+
+
+class CostError(Exception):
+    pass
+
+
+def load_cycles(path):
+    """address -> the cost row: the game image's, else the boot image's (the mover's last
+    pass runs in the frame of the game-entry split, which counts as the game phase)."""
+    rows = {'game': {}, 'boot': {}}
+    with open(path, newline='') as f:
+        for r in csv.DictReader(f):
+            a = int(r['address'][1:], 16)
+            v = (int(r['cycles']), int(r['taken']), int(r['cycles_bus']), int(r['taken_bus']),
+                 int(r['runtime_calls']), r['instruction'])
+            img = rows[r['image']]
+            # a depth-2 copy (T10) has a second row: count the dearer
+            if a not in img or v[:4] > img[a][:4]:
+                img[a] = v
+    if not rows['game']:
+        raise CostError('%s: no game rows' % path)
+    out = dict(rows['boot'])
+    out.update(rows['game'])
+    return out, set(rows['game'])
+
+
+class Tally:
+    def __init__(self):
+        self.n = collections.Counter()        # class -> guest instructions
+        self.cyc = collections.Counter()      # class -> 68000 cycles
+        self.bus = collections.Counter()
+        self.calls = 0
+
+    def add(self, cls, n, taken, row):
+        cyc, tk, cb, tb, rt, text = row
+        if taken and text.split()[0] not in BRANCHES:
+            raise CostError('%s taken %d times' % (text, taken))
+        self.n[cls] += n
+        self.cyc[cls] += (n - taken) * cyc + taken * tk
+        self.bus[cls] += (n - taken) * cb + taken * tb
+        if cls in MAIN + INTR:
+            self.calls += n * rt
+
+
+def tally(run, costs):
+    rows, game = costs
+    t = collections.defaultdict(Tally)
+    missing = []
+    for (scr, cls, pc), (n, taken) in sorted(run.prof.items()):
+        row = rows.get(pc)
+        if pc not in game:
+            t['boot rows'].n[cls] += n
+        if row is None or row[5] == 'stop':
+            missing.append('%s %s $%04X (%d)' % (scr, cls, pc, n))
+            continue
+        t[scr].add(cls, n, taken, row)
+        t['game'].add(cls, n, taken, row)
+    if missing:
+        raise CostError('%s: %d profiled addresses without a cycles row, e.g. %s' % (
+            run.tape, len(missing), ', '.join(missing[:3])))
+    return t
+
+
+def figures(frames, t, bus):
+    """The per-second figures of one screen (frames: its game frames, t: its Tally)."""
+    nf = len(frames)
+    cyc = t.bus if bus else t.cyc
+    main = sum(cyc[c] for c in MAIN)
+    intr = sum(cyc[c] for c in INTR)
+    nmain = sum(t.n[c] for c in MAIN)
+    nintr = sum(t.n[c] for c in INTR)
+    cpi = (main + intr) / (nmain + nintr) if nmain + nintr else 0.0
+    mean = lambda k: sum(f[k] for f in frames) / nf      # noqa: E731
+    os_insns = sum(sum(f['insns'][c] for c in ('os-nmi', 'os-irq', 'os-main'))
+                   for f in frames) / nf
+    dirty = collections.Counter()
+    for f in frames:
+        dirty.update(f['dirty'])
+    rt = {}
+    unit = {k: c for k, _, c, _ in RUNTIME}
+    unit['os'] = round(cpi)
+    rt['call'] = t.calls / nf * unit['call']
+    rt['delivery'] = (mean('nmi') + mean('irq')) * unit['delivery']
+    rt['os'] = os_insns * unit['os']
+    rt['display'] = unit['display']
+    for k in ('screen', 'charset', 'pm'):
+        rt[k] = dirty[k] / nf * unit[k]
+    rt['fixed'] = unit['fixed']
+    # per second: main at the NTSC frame rate, interrupts and the runtime per 50 Hz frame
+    main_s = main / nf * NTSC_HZ
+    intr_s = intr / nf * AMIGA_HZ
+    rt_s = sum(rt.values()) * AMIGA_HZ
+    passes = {}
+    for f in frames:
+        for k, v in f['passes'].items():
+            passes[k] = passes.get(k, 0) + v
+    p = max(passes.values()) if passes else 0
+    per_frame = []
+    for f in frames:            # INFERRED: the frame's work instructions at the mean cost
+        w = sum(f['insns'][c] for c in MAIN) * (main / nmain if nmain else 0)
+        per_frame.append((w * NTSC_HZ + intr_s + rt_s) / AMIGA)
+    return {
+        'frames': nf, 'insns': (nmain + nintr) / nf, 'cpi': cpi,
+        'main': main / nf, 'intr': intr / nf, 'rt': rt, 'rt_frame': sum(rt.values()),
+        'passes': p / nf * NTSC_HZ if p else 0.0, 'per_pass': main / p if p else 0.0,
+        'translated': (main_s + intr_s) / AMIGA, 'load': (main_s + intr_s + rt_s) / AMIGA,
+        'load_half': (main_s + intr_s + rt_s / 2) / AMIGA,
+        'load_double': (main_s + intr_s + 2 * rt_s) / AMIGA,
+        'p95': budget.q(per_frame, 0.95), 'max': max(per_frame),
+        'pass_budget': ((AMIGA - intr_s - rt_s) / (p / nf * NTSC_HZ)) if p else 0.0,
+        'dirty': {k: dirty[k] / nf for k in ('screen', 'charset', 'pm')},
+    }
+
+
+def report(runs, rows):
+    print('# Feasibility checkpoint (tools/feasibility.py)')
+    print()
+    print('NTSC game frames of every tape. Main code at the NTSC pass rate (O6), interrupts and the')
+    print('runtime per 50 Hz frame; load = 68000 cycles needed per second / %d. "bus": every' % AMIGA)
+    print('68000 instruction rounded up to the Chip bus grid (an upper bound). Runtime INFERRED.')
+    print()
+    by = collections.defaultdict(lambda: ([], Tally()))
+    boot = 0
+    for r in runs:
+        t = tally(r, rows)
+        boot += sum(t['boot rows'].n.values())
+        frames = collections.defaultdict(list)
+        for f in r.game:
+            frames[f['screen']].append(f)
+        for scr in SCREENS:
+            if frames[scr]:
+                by[(r.tape, scr)] = (frames[scr], t[scr])
+                acc = by[('all', scr)]
+                acc[0].extend(frames[scr])
+                for c in t[scr].n:
+                    acc[1].n[c] += t[scr].n[c]
+                    acc[1].cyc[c] += t[scr].cyc[c]
+                    acc[1].bus[c] += t[scr].bus[c]
+                acc[1].calls += t[scr].calls
+    hdr = ('%-10s %-7s %6s %6s %5s %7s %6s %7s %6s %8s %8s %7s %6s %6s %6s %6s' % (
+        'tape', 'screen', 'frames', 'insns', 'cpi', 'main/f', 'intr/f', 'rt/f', 'pass/s',
+        'per-pass', 'budget', 'transl', 'load', 'p95', 'max', 'bus'))
+    print(hdr)
+    out = {}
+    for tape in sorted({k[0] for k in by}, key=lambda x: (x == 'all', x)):
+        for scr in SCREENS:
+            if (tape, scr) not in by:
+                continue
+            frames, t = by[(tape, scr)]
+            s = figures(frames, t, False)
+            b = figures(frames, t, True)
+            out[(tape, scr)] = (s, b)
+            print('%-10s %-7s %6d %6.0f %5.1f %7.0f %6.0f %7.0f %6.0f %8.0f %8.0f %6.1f%% %5.1f%% '
+                  '%5.1f%% %5.1f%% %5.1f%%' % (
+                      tape, scr, s['frames'], s['insns'], s['cpi'], s['main'], s['intr'],
+                      s['rt_frame'], s['passes'], s['per_pass'], s['pass_budget'],
+                      100 * s['translated'], 100 * s['load'], 100 * s['p95'], 100 * s['max'],
+                      100 * b['load']))
+    print()
+    print('Columns: insns = guest work instructions per frame (main and interrupts); cpi = 68000')
+    print('cycles per guest instruction; main/f, intr/f, rt/f = 68000 cycles per Atari frame;')
+    print('pass/s = NTSC passes a second; per-pass = main cycles per pass; budget = main cycles a')
+    print('pass may take at the NTSC pass rate; transl = translated code alone; bus = load on')
+    print('the bus grid.')
+    print()
+    print('Sensitivity, all tapes: the load with the runtime at half and at double its estimate,')
+    print('and the share of the NTSC pass rate the screen reaches (100 / load, at most 100%).')
+    print()
+    print('%-7s %7s %7s %7s %7s %10s' % ('screen', 'transl', 'half', 'load', 'double', 'pass rate'))
+    for scr in SCREENS:
+        if ('all', scr) in out:
+            s = out[('all', scr)][0]
+            print('%-7s %6.1f%% %6.1f%% %6.1f%% %6.1f%% %9.0f%%' % (
+                scr, 100 * s['translated'], 100 * s['load_half'], 100 * s['load'],
+                100 * s['load_double'], min(100.0, 100 / s['load'])))
+    print()
+    print('%d profiled instructions are costed from boot rows (the mover in the frame of the '
+          'split).' % boot)
+    print()
+    print('## The runtime estimate per 50 Hz frame, all tapes (INFERRED unit costs)')
+    print()
+    print('%-8s %-18s %6s  %s' % ('item', 'unit', 'cycles', 'reason'))
+    for k, unit, c, why in RUNTIME:
+        print('%-8s %-18s %6s  %s' % (k, unit, c if c is not None else 'cpi', why))
+    print()
+    print('%-7s ' % 'screen' + ' '.join('%8s' % k for k, *_ in RUNTIME) + ' %8s | %s' % (
+        'total', 'granules a frame: screen charset pm'))
+    for scr in SCREENS:
+        if ('all', scr) not in out:
+            continue
+        s = out[('all', scr)][0]
+        print('%-7s ' % scr + ' '.join('%8.0f' % s['rt'][k] for k, *_ in RUNTIME) +
+              ' %8.0f | %.1f %.1f %.1f' % (s['rt_frame'], s['dirty']['screen'],
+                                          s['dirty']['charset'], s['dirty']['pm']))
+    return out
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    runs = [r for r in budget.load(argv[0]) if r.video == 'ntsc']
+    if not runs:
+        print('feasibility: no NTSC runs in %s; run make budget' % argv[0])
+        return 1
+    for r in runs:
+        if not r.prof or not r.display:
+            print('feasibility: %s has no profile or display granules; run make budget' % r.tape)
+            return 1
+    try:
+        rows = load_cycles(argv[1])
+        report(runs, rows)
+    except CostError as e:
+        print('feasibility: FAIL %s' % e)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

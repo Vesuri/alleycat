@@ -72,8 +72,11 @@ in PAL, with `refrun --budget game-entry` ([reference loop](reference-loop.md)),
   - every instruction's charge equals the NMOS 6502 timing that `tools/atari800/budget.c`
     derives from its mode, page crossing and branch outcome;
   - every frame's classes add up to the CPU's cycles.
-- Three controls each fail the check: a dropped page-crossing cycle, dropped NMI entries,
-  and a table that marks a storing call as idle.
+- The game phase's profile (the instructions run and branches taken per screen, class and
+  address, which `make feasibility` weighs) adds up to the frames' instructions per screen and
+  class.
+- Four controls each fail the check: a dropped page-crossing cycle, dropped NMI entries,
+  a table that marks a storing call as idle, and the DLI class dropped from the profile.
 - In the 387 frames with ANTIC DMA off, DMA is exactly 9 refresh cycles per line.
 - The budget only observes: the boot dumps equal a run without it.
 

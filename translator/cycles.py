@@ -1,5 +1,6 @@
 """The static 68000 cycle count of an emitted line (docs/translator-design.md T3, "the static
-cycle table"; open work item 13 multiplies it by the reference's instruction counts).
+cycle table"; `make feasibility`, tools/feasibility.py, weighs it by the reference's
+instruction counts).
 
 DERIVED from the M68000 user's manual's instruction timing tables (8 MHz, no wait states, the
 68000 on the A500): the effective-address times, MOVE by source and destination, and the
@@ -10,6 +11,11 @@ taken cost (10); vasm picks the branch size, so a branch without a size counts a
 separately (the support helpers by their straight path, runtime entries not at all).
 
 A form outside the tables raises, so the table can not silently miss what the lowering emits.
+
+`bus=True` rounds each instruction up to a multiple of 4 cycles: on the A500 the 68000's bus
+cycles take the Chip bus's alternate slots, so an instruction whose internal cycles leave it
+off that grid can wait up to 2 cycles for its next access. Counting every instruction rounded
+up is an upper bound (DERIVED; consecutive internal cycles can realign).
 """
 
 from __future__ import annotations
@@ -158,6 +164,10 @@ def cost(line: str, taken: bool = False) -> int:
     raise CycleError(f"no timing for: {line.strip()}")
 
 
-def path(lines: list[str]) -> int:
+def on_bus(c: int) -> int:
+    return (c + 3) // 4 * 4
+
+
+def path(lines: list[str], bus: bool = False) -> int:
     """The cost of lines run in order, conditional branches not taken."""
-    return sum(cost(ln) for ln in lines)
+    return sum(on_bus(cost(ln)) if bus else cost(ln) for ln in lines)

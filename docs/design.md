@@ -32,22 +32,62 @@ budget", `make budget`).
 - **Instruction mix:** 3.60 cycles per instruction; JSR and RTS are 13.3% of the instructions
   and 22% of the cycles.
 
-**The estimate** (INFERRED from those figures). At the original's NTSC pass rate, the 68000
-must run this many guest instructions a second:
+**The checkpoint** (`make feasibility`, `tools/feasibility.py`, report in
+`tmp/feasibility/report.txt`).
 
-| Screen | Guest instructions a second | 68000 cycles per guest instruction, if all 7.09 MHz goes to translated code |
-|---|---|---|
-| alley | 189,500 | 37 |
-| rooms | 220,000 | 32 |
-| title | 329,000 | 22 |
+- **Method.** The game phase of every NTSC tape. Each guest instruction's executions (MEASURED,
+  `make budget`'s profile, with its branches taken) are multiplied by the static 68000 cost of
+  its lowering (DERIVED, `build/gen/cycles.csv`).
+- **Pacing.** O6 runs main code at the NTSC pass rate, so it is needed as often per second as on
+  NTSC. The VBI and DLI code runs once per 50 Hz frame.
+- **Left out:** idle code. O6 replaces the delay loops with the runtime's wait, and a wait loop
+  spins until an interrupt either way.
+- **The runtime estimate** is INFERRED unit costs (the runtime is items 16–22) times MEASURED
+  counts. The counts are:
+  - runtime calls, at 60 cycles each;
+  - interrupts delivered, at 400;
+  - OS ROM instructions, at the mean cost of a translated instruction;
+  - display granules stored per frame, at 4,500 per screen granule, 3,200 per character-set
+    granule and 320 per PM granule;
+  - a fixed 5,000 per frame for the display list and copper, and 4,000 for collisions, Paula
+    and input.
+- **The CPU.** The load is the 68000 cycles needed per second over the A500's 7,093,790, which
+  is 141,876 per 50 Hz frame. With at most four lores bitplanes, the display DMA takes no 68000
+  cycles (AmigaXDev's amiga-hardware.md, "The Chip bus").
+- **Bounds.** "Bus" rounds every 68000 instruction up to the Chip bus's 4-cycle grid, an upper
+  bound. The p95 assumes each frame's work instructions cost the screen's mean, which is
+  INFERRED.
 
-- **Not yet counted:** the runtime (the presenter, sprites, collisions, audio, the OS
-  services) and the chip bus contention, both still unmeasured.
-- **At the 40 cycles per instruction assumed earlier**, the alley would run at most 94% of
-  NTSC speed, rooms 81% and the title 54%, before the runtime.
-- **So the port reaches the NTSC pass rate O6 sets only if** the lowering averages well under
-  30 68000 cycles per guest instruction. Otherwise heavy frames run slower.
-- **Checkpoint:** item 13 replaces this estimate with the static cost of the actual lowering.
+| Screen | Frames | 68000 cycles per guest instruction | Main cycles per pass (budget at the NTSC rate) | Translated code alone | With the runtime (bus bound) | Runtime at half, double | p95 frame | NTSC pass rate reached |
+|---|---|---|---|---|---|---|---|---|
+| alley | 10,718 | 24.1 | 3,113 (3,633) | 55.8% | 91.8% (93.6%) | 73.8%, 127.7% | 100.3% | 100% |
+| rooms | 3,828 | 22.8 | 3,890 (4,246) | 63.9% | 94.5% (96.8%) | 79.2%, 125.2% | 105.5% | 100% |
+| title, attract | 6,431 | 20.9 | 454 (329) | 91.3% | 124.5% (125.5%) | 107.9%, 157.6% | 125.1% | 80% |
+| other (screen changes, bonus, love screen, Oops!) | 1,179 | 19.1 | — | 87.3% | 207.7% (211.8%) | 147.5%, 328.0% | 214.7% | 48% |
+| pause | 1,523 | 17.6 | — | 1.1% | 13.2% | | | 100% |
+
+- **Alley and rooms fit**, with 5–8% to spare against the runtime estimate. Their heaviest
+  frames run over: the p95 is 100–106% and the maximum 121–126%. Those passes run late. O6's
+  wait at the delay loop counts from the guest clock, so lighter passes make the time back
+  (INFERRED).
+- **Over budget: the title and attract mode, on every tape.** The title would run its passes at
+  about 80% of the NTSC rate. Its attract steps, one every 81 passes, slow down with them.
+  - Translated code alone takes 91.3% of the 68000: a pass is 21.4 main-code guest
+    instructions at 454 cycles, 13,892 times a second.
+  - Two JSR/RTS pairs cost about 116 cycles each (T10's return push, check and pop), out of
+    454 per pass.
+  - The console check's CONSOL write and read at `$7488` and `$748B` are 464 of the title's
+    466 runtime calls a frame.
+- **"Other" runs at about half speed.** These screens clear and redraw the screen and the
+  character sets as fast as they can. On the Amiga each such change takes about twice as long.
+  The cost is in the runtime estimate, not the translated code (87.3%): 123,000 of the
+  runtime's 171,000 cycles a frame are screen and character-set granules.
+- **For the owner to decide before phase 5.** The ways out:
+  - translator optimisations: a cheaper call and return where T10's checks can be proved away;
+    chip reads and writes inlined into the lowering;
+  - HLE rows for the title's polling loop;
+  - accepting O6 as decided, which lets the game run slower where the 68000 cannot keep up:
+    the title and attract mode at about 80%, and screen changes at about half speed.
 
 Two consequences of the 68000 shape the memory contract: a word access at an odd address
 faults, so the x86 ports' byte-reversed guest RAM with native little-endian words cannot be

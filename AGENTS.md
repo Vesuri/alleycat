@@ -139,4 +139,5 @@ handlers' footprint.
 interrupt proof, the HLE table, the audit and the coverage; `make gen-check` holds G1 and G2.
 `make test-m68k` checks the lowering instruction by instruction and on short blocks, and
 `make test-blocks` the generated program block by block, against the oracle, each with its
-sabotage plants.
+sabotage plants. `make feasibility` predicts the 68000 load per screen from `make budget`'s
+profiles and `build/gen/cycles.csv` (`tools/feasibility.py`).

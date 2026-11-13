@@ -9,8 +9,16 @@
  *    to WSYNC is not checked: its charge is the store and the halt together);
  *  - per frame, the classes add up to the CPU's cycles (ALLEYCAT_go_cycles plus 7 per NMI).
  * A mismatch is a record in budget.txt; tools/budget.py fails on any.
- * ALLEYCAT_BUDGET_SABOTAGE=page drops the page-crossing cycle, =nmi the NMI entries, so that
- * each self-check is seen to fail (make budget).
+ *
+ * For the feasibility checkpoint (tools/feasibility.py), game phase only:
+ *  - the profile: per screen (the frame's main loop, as tools/budget.py names it), class and
+ *    address of game code, the instructions run and the branches taken;
+ *  - per frame, the 8-byte granules the CPU stored into, per kind of the display ranges given
+ *    with budget_display (annotations/display.csv, docs/translator-design.md T9).
+ * tools/budget.py checks that the profile adds up to the frames' instructions per class.
+ *
+ * ALLEYCAT_BUDGET_SABOTAGE=page drops the page-crossing cycle, =nmi the NMI entries, =prof the
+ * DLI class from the profile, so that each self-check is seen to fail (make budget).
  */
 #include "config.h"
 #include <stdio.h>
@@ -36,6 +44,9 @@ static signed char base_cycles[256];   /* -1: not an opcode the game is known to
 static unsigned char op_mode[256], op_use[256];
 
 #define NPASS 8
+#define NGAME (B_IRQ + 1)   /* the classes of game code: busy, wait, delay, vbi, dli, irq */
+#define NKEY (NPASS + 2)    /* screens: a pass name, then waiting, other */
+#define NDK 4               /* display kinds */
 static int npass;
 static UWORD pass_pc[NPASS];
 static char pass_name[NPASS][32];
@@ -49,9 +60,21 @@ typedef struct {
 	unsigned long long cyc[NB];
 	unsigned long insns[NB];
 	unsigned passes[NPASS];
+	unsigned dirty[NDK];
 } Frame;
 static Frame *frames, cur;
 static unsigned long n_frames, cap_frames;
+
+/* the profile: this frame's counts, then the game phase's per screen */
+static unsigned *f_n, *f_t;                       /* [NGAME][65536] */
+static unsigned *touched;                         /* cls << 16 | pc */
+static unsigned long n_touched;
+static unsigned long long *p_n, *p_t;             /* [NKEY][NGAME][65536] */
+/* the display ranges, and the granules stored into this frame */
+static int ndk;
+static char dk_name[NDK][16];
+static unsigned char dk_byte[65536];              /* bit k: in a range of kind k */
+static unsigned char dk_seen[NDK][8192];
 
 static unsigned long mix_n[2][NB][256];
 static unsigned long long mix_c[2][NB][256];
@@ -63,13 +86,13 @@ static Rec recs[NREC];
 static int n_recs;
 static unsigned long recs_dropped;
 
-static int enabled, phase, sabotage_page, sabotage_nmi;
+static int enabled, phase, sabotage_page, sabotage_nmi, sabotage_prof;
 static const char *split_name;
 static struct { int ctx; int s_in; } cstack[64];
 static int csp, pop_pending;
 
 /* the instruction in flight */
-static int in_insn, i_cls, i_exp, i_irq, i_wsync, i_ctx;
+static int in_insn, i_cls, i_exp, i_irq, i_wsync, i_ctx, i_taken;
 static UWORD i_pc;
 static UBYTE i_op;
 /* a JSR from a wait loop: its callee is waiting too, until the RTS back to S */
@@ -244,12 +267,56 @@ void budget_open(const char *path, const char *split)
 	s = getenv("ALLEYCAT_BUDGET_SABOTAGE");
 	sabotage_page = s && !strcmp(s, "page");
 	sabotage_nmi = s && !strcmp(s, "nmi");
+	sabotage_prof = s && !strcmp(s, "prof");
+	f_n = calloc((size_t) NGAME * 65536, sizeof *f_n);
+	f_t = calloc((size_t) NGAME * 65536, sizeof *f_t);
+	touched = malloc((size_t) NGAME * 65536 * sizeof *touched);
+	p_n = calloc((size_t) NKEY * NGAME * 65536, sizeof *p_n);
+	p_t = calloc((size_t) NKEY * NGAME * 65536, sizeof *p_t);
+	if (!f_n || !f_t || !touched || !p_n || !p_t)
+		fail("out of memory");
 	split_name = split;
 	enabled = 1;
 	last_clock = ANTIC_screenline_cpu_clock;
 	last_xpos = ANTIC_xpos;
 	last_go = ALLEYCAT_go_cycles;
 	last_wsync = ALLEYCAT_wsync_cycles;
+}
+
+void budget_display(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	char line[256];
+	if (!f)
+		fail("cannot read the display ranges");
+	while (fgets(line, sizeof line, f)) {
+		char kind[16];
+		const char *s, *t;
+		unsigned lo, hi, a;
+		int k;
+		char *c1 = strchr(line, ','), *c2;
+		if (line[0] == '#' || line[0] == '\n' || !strncmp(line, "kind,", 5))
+			continue;
+		c2 = c1 ? strchr(c1 + 1, ',') : NULL;
+		if (!c1 || !c2 || c1 - line >= (int) sizeof kind)
+			fail("display ranges: a row is kind,first,last");
+		memcpy(kind, line, (size_t) (c1 - line));
+		kind[c1 - line] = 0;
+		lo = parse_addr(c1 + 1, &s);
+		hi = parse_addr(c2 + 1, &t);
+		if (s != c2 || (*t && *t != '\n' && *t != '\r') || hi < lo)
+			fail("display ranges: bad range");
+		for (k = 0; k < ndk && strcmp(dk_name[k], kind); k++)
+			;
+		if (k == ndk) {
+			if (ndk == NDK)
+				fail("display ranges: too many kinds");
+			snprintf(dk_name[ndk++], sizeof dk_name[0], "%s", kind);
+		}
+		for (a = lo; a <= hi; a++)
+			dk_byte[a] |= (unsigned char) (1 << k);
+	}
+	fclose(f);
 }
 
 void budget_split(unsigned long frame)
@@ -286,6 +353,7 @@ void budget_insn(UWORD pc, UBYTE op)
 	i_op = op;
 	i_irq = 0;
 	i_wsync = 0;
+	i_taken = 0;
 	if (base_cycles[op] < 0) {
 		rec(R_UNKNOWN, pc, op, 0, 0);
 		i_exp = -1;
@@ -312,6 +380,14 @@ void budget_insn(UWORD pc, UBYTE op)
 			unsigned next = (pc + 2) & 0xffff, target = (next + (SBYTE) MEMORY_mem[(pc + 1) & 0xffff]) & 0xffff;
 			if (taken)
 				i_exp += 1 + (((next ^ target) & 0xff00) && !sabotage_page);
+			i_taken = taken;
+		}
+		if ((op_use[op] == U_WRITE || op_use[op] == U_RMW) && dk_byte[ea]) {
+			for (k = 0; k < ndk; k++)
+				if (dk_byte[ea] & (1 << k) && !dk_seen[k][ea >> 3]) {
+					dk_seen[k][ea >> 3] = 1;
+					cur.dirty[k]++;
+				}
 		}
 	}
 
@@ -366,6 +442,12 @@ void budget_cycles(int cycles)
 	cur.cyc[B_ENTRY] += 7 * i_irq;
 	cur.cyc[B_HALT] += halt;
 	cur.insns[i_cls]++;
+	if (i_cls < NGAME && !(sabotage_prof && i_cls == B_DLI)) {
+		unsigned x = (unsigned) i_cls << 16 | i_pc;
+		if (!f_n[x]++)
+			touched[n_touched++] = x;
+		f_t[x] += (unsigned) i_taken;
+	}
 	mix_n[phase][i_cls][i_op]++;
 	mix_c[phase][i_cls][i_op] += cost;
 	if (inherit_s >= 0 && i_op == 0x60 && i_ctx == C_MAIN && CPU_regS == inherit_s)
@@ -441,6 +523,26 @@ void budget_frame(unsigned long frame)
 			fail("out of memory");
 	}
 	frames[n_frames++] = cur;
+	{
+		/* the screen as tools/budget.py names it: the first main loop that ran, else
+		   waiting (more wait than busy cycles), else other */
+		int key = 0;
+		unsigned long t;
+		while (key < npass && !cur.passes[key])
+			key++;
+		if (key == npass && !(cur.cyc[B_WAIT] && cur.cyc[B_BUSY] < cur.cyc[B_WAIT]))
+			key++;
+		for (t = 0; t < n_touched; t++) {
+			unsigned x = touched[t];
+			if (phase == 1) {
+				p_n[(size_t) key * NGAME * 65536 + x] += f_n[x];
+				p_t[(size_t) key * NGAME * 65536 + x] += f_t[x];
+			}
+			f_n[x] = f_t[x] = 0;
+		}
+		n_touched = 0;
+	}
+	memset(dk_seen, 0, sizeof dk_seen);
 	memset(&cur, 0, sizeof cur);
 }
 
@@ -457,7 +559,12 @@ void budget_close(FILE *f)
 	fprintf(f, "# frame N phase machine cpu carry nmi irq dmactl-or, cycles per class (");
 	for (c = 0; c < NB; c++)
 		fprintf(f, "%s%s", c ? " " : "", b_name[c]);
-	fprintf(f, "), instructions per class, passes\n");
+	fprintf(f, "), instructions per class, passes, display granules stored per kind (");
+	for (k = 0; k < ndk; k++)
+		fprintf(f, "%s%s", k ? " " : "", dk_name[k]);
+	fprintf(f, ")\n");
+	for (k = 0; k < ndk; k++)
+		fprintf(f, "displaydef %s\n", dk_name[k]);
 	for (i = 0; i < n_frames; i++) {
 		Frame *r = &frames[i];
 		fprintf(f, "frame %lu %d %u %u %d %u %u $%02X", r->frame, r->phase, r->machine, r->cpu,
@@ -468,8 +575,20 @@ void budget_close(FILE *f)
 			fprintf(f, " %lu", r->insns[c]);
 		for (k = 0; k < npass; k++)
 			fprintf(f, " %u", r->passes[k]);
+		for (k = 0; k < ndk; k++)
+			fprintf(f, " %u", r->dirty[k]);
 		fputc('\n', f);
 	}
+	fprintf(f, "# prof screen class pc instructions taken (game phase, game code)\n");
+	for (k = 0; k < npass + 2; k++)
+		for (c = 0; c < NGAME; c++)
+			for (o = 0; o < 65536; o++) {
+				size_t x = ((size_t) k * NGAME + (size_t) c) * 65536 + (size_t) o;
+				if (p_n[x])
+					fprintf(f, "prof %s %s $%04X %llu %llu\n",
+					        k < npass ? pass_name[k] : k == npass ? "waiting" : "other",
+					        b_name[c], o, p_n[x], p_t[x]);
+			}
 	for (p = 0; p < 2; p++)
 		for (c = 0; c < NB; c++)
 			for (o = 0; o < 256; o++)

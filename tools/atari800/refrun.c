@@ -635,7 +635,7 @@ static void usage(void)
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
 	        "              [--trace pc,irq,io,code] [--survey SPLIT] [--config FILE]\n"
-	        "              [--budget SPLIT --budget-table FILE]\n");
+	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n");
 	exit(EXIT_USAGE);
 }
 
@@ -643,6 +643,7 @@ int main(int argc, char **argv)
 {
 	const char *atr = NULL, *states_path = NULL, *stop = NULL, *input_path = NULL;
 	const char *video = "ntsc", *trace = "", *config = NULL, *budget_table = NULL;
+	const char *budget_display_path = NULL;
 	unsigned long seed = 0, max_frames = 6000;
 	char *a8argv[16];
 	int a8argc = 0, i, next_event = 0, rc;
@@ -664,6 +665,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(o, "--survey")) survey_split_name = argv[++i];
 		else if (!strcmp(o, "--budget")) budget_split_name = argv[++i];
 		else if (!strcmp(o, "--budget-table")) budget_table = argv[++i];
+		else if (!strcmp(o, "--budget-display")) budget_display_path = argv[++i];
 		else if (!strcmp(o, "--seed")) { if (!parse_num(argv[++i], &seed)) usage(); }
 		else if (!strcmp(o, "--max-frames")) { if (!parse_num(argv[++i], &max_frames)) usage(); }
 		else usage();
@@ -699,7 +701,7 @@ int main(int argc, char **argv)
 		die(EXIT_USAGE, "unknown survey split state %s (not in %s)", survey_split_name, states_path);
 	if (budget_split_name && find_state(budget_split_name) < 0)
 		die(EXIT_USAGE, "unknown budget split state %s (not in %s)", budget_split_name, states_path);
-	if (!budget_split_name != !budget_table)
+	if (!budget_split_name != !budget_table || (budget_display_path && !budget_split_name))
 		usage();
 	if (input_path)
 		load_input(input_path);
@@ -726,6 +728,8 @@ int main(int argc, char **argv)
 	}
 	if (budget_split_name) {
 		budget_open(budget_table, budget_split_name);
+		if (budget_display_path)
+			budget_display(budget_display_path);
 		ALLEYCAT_cycles_hook = budget_cycles;
 	}
 

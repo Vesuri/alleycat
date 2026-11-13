@@ -14,8 +14,11 @@ and irq (game code in those interrupts), os-nmi, os-irq and os-main (OS ROM code
 busy share is work over the CPU's cycles (the frame's cycles left after ANTIC DMA).
 
 --check fails (exit 1) on any self-check record (cycle-mismatch, frame-mismatch, idle-store,
-unknown-opcode, records-dropped), on a run without game frames, or when a frame without any
-ANTIC DMA (DMACTL 0 throughout) has DMA other than the 9 refresh cycles of each line.
+unknown-opcode, records-dropped), on a run without game frames, when a frame without any
+ANTIC DMA (DMACTL 0 throughout) has DMA other than the 9 refresh cycles of each line, or when
+the profile (per screen, class and address of game code, the game phase; tools/feasibility.py
+weighs it) does not add up to the game frames' instructions per screen and class
+(prof-mismatch), or has more branches taken than run.
 """
 import collections
 import os
@@ -29,6 +32,7 @@ CLASSES = ['busy', 'wait', 'delay', 'vbi', 'dli', 'irq', 'os-nmi', 'os-irq', 'os
            'halt']
 IDLE = {'wait', 'delay', 'halt'}
 WORK = [c for c in CLASSES if c not in IDLE]
+GAME = ['busy', 'wait', 'delay', 'vbi', 'dli', 'irq']   # the profile's classes: game code
 LINE = 114     # machine cycles per scanline
 REFRESH = 9    # ANTIC refresh cycles per scanline
 CLOCK = {'ntsc': 1789773, 'pal': 1773447}
@@ -43,12 +47,18 @@ class Run:
         self.frames = []
         self.mix = collections.defaultdict(lambda: [0, 0])   # (phase, class, op) -> n, cycles
         self.records = []
+        self.display = []       # the display kinds of the granule counts
+        self.prof = {}          # (screen, class, pc) -> [instructions, taken]
         for line in open(path):
             p = line.split()
             if not p or p[0] == '#':
                 continue
             if p[0] == 'passdef':
                 self.passes.append(p[1])
+            elif p[0] == 'displaydef':
+                self.display.append(p[1])
+            elif p[0] == 'prof':
+                self.prof[(screen_name(p[1]), p[2], int(p[3][1:], 16))] = [int(p[4]), int(p[5])]
             elif p[0] == 'frame':
                 n = len(CLASSES)
                 v = [int(x[1:], 16) if x.startswith('$') else int(x) for x in p[1:]]
@@ -56,7 +66,8 @@ class Run:
                      'nmi': v[5], 'irq': v[6], 'dmactl': v[7]}
                 f['cyc'] = dict(zip(CLASSES, v[8:8 + n]))
                 f['insns'] = dict(zip(CLASSES, v[8 + n:8 + 2 * n]))
-                f['passes'] = dict(zip(self.passes, v[8 + 2 * n:]))
+                f['passes'] = dict(zip(self.passes, v[8 + 2 * n:8 + 2 * n + len(self.passes)]))
+                f['dirty'] = dict(zip(self.display, v[8 + 2 * n + len(self.passes):]))
                 # cycles run past the frame's end belong to the next frame's machine time
                 f['dma'] = f['machine'] - f['cpu'] + f['carry']
                 f['work'] = sum(f['cyc'][c] for c in WORK)
@@ -71,12 +82,17 @@ class Run:
         self.game = [f for f in self.frames if f['phase'] == 1]
 
 
+def screen_name(key):
+    """alley_pass -> alley; waiting and other stay."""
+    return key[:-len('_pass')] if key.endswith('_pass') else key
+
+
 def screen(f):
-    """The screen a frame belongs to, by which main loop ran in it."""
-    p = f['passes']
-    for name, label in (('alley_pass', 'alley'), ('room_pass', 'room'), ('title_pass', 'title')):
-        if p.get(name):
-            return label
+    """The screen a frame belongs to: the first main loop of the budget table that ran in it
+    (refrun --budget names its profile's screens by the same rule)."""
+    for name, n in f['passes'].items():
+        if n:
+            return screen_name(name)
     if f['cyc']['wait'] and f['cyc']['busy'] < f['cyc']['wait']:
         return 'waiting'
     return 'other'
@@ -247,6 +263,22 @@ def check(runs):
         if not r.game:
             print('budget.py: %s %s: no game frames' % (r.video, r.tape))
             bad += 1
+        want = collections.Counter()
+        for f in r.game:
+            for c in GAME:
+                want[(f['screen'], c)] += f['insns'][c]
+        got = collections.Counter()
+        for (scr, c, pc), (n, t) in r.prof.items():
+            got[(scr, c)] += n
+            if t > n:
+                print('budget.py: %s %s: prof %s %s $%04X: %d taken of %d' % (
+                    r.video, r.tape, scr, c, pc, t, n))
+                bad += 1
+        for k in sorted(set(want) | set(got)):
+            if want[k] != got[k]:
+                print('budget.py: %s %s: prof-mismatch %s %s: the profile has %d instructions, '
+                      'the frames %d' % (r.video, r.tape, k[0], k[1], got[k], want[k]))
+                bad += 1
         for f in r.frames:
             if f['dmactl'] == 0:
                 dmaoff += 1
@@ -265,8 +297,8 @@ def check(runs):
         print('budget.py: %d problems' % bad)
         return 1
     print('budget.py: check ok: %d runs, %d frames, no self-check record, %d frames without '
-          'DMA have exactly the refresh cycles' % (len(runs), sum(len(r.frames) for r in runs),
-                                                  dmaoff))
+          'DMA have exactly the refresh cycles, the profiles add up to the frames' % (
+              len(runs), sum(len(r.frames) for r in runs), dmaoff))
     return 0
 
 

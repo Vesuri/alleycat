@@ -50,10 +50,17 @@ class Unit:
     name: str
     lines: list[str] = field(default_factory=list)
     stats: Counter = field(default_factory=Counter)
-    cycles: list[tuple] = field(default_factory=list)   # (address, text, cycles, taken, runtime)
+    # (address, text, cycles, taken, cycles on the bus, taken on the bus, runtime calls)
+    cycles: list[tuple] = field(default_factory=list)
     entries: list[tuple[int, str]] = field(default_factory=list)   # dispatch table rows
     main: dict[int, list[str]] = field(default_factory=dict)       # address -> main-path lines
     sites: dict[str, list[int]] = field(default_factory=dict)      # audit counter -> addresses
+
+    def fall_cost(self, lines: list[str]) -> None:
+        """Lines the last instruction runs on its fall-through (not when its branch is taken)."""
+        r = self.cycles[-1]
+        self.cycles[-1] = r[:2] + (r[2] + cycles.path(lines), r[3],
+                                   r[4] + cycles.path(lines, bus=True)) + r[5:]
 
 
 class Program:
@@ -200,7 +207,7 @@ class Program:
                 out += [f"{lab}:", f"\tmove.w\t#${a:x},d7", "\tjmp\trt_stop_site"]
                 u.stats["stop site"] += 1
                 u.sites.setdefault("stop site", []).append(a)
-                u.cycles.append((a, "stop", 0, 0, 0))
+                u.cycles.append((a, "stop", 0, 0, 0, 0, 0))
                 fs, prev_falls_to = None, None
                 out += cold
                 cold = []
@@ -227,11 +234,12 @@ class Program:
                     u.sites.setdefault(c_, []).extend([a] * v)
                 runtime = sum(1 for x in lw.out if x.strip().startswith("jsr")
                               and not x.split()[-1].startswith(("b_", "g_", "rt_adc", "rt_sbc")))
-                taken = 0
+                taken = taken_bus = 0
                 if i.mnem in BRANCHES:
-                    taken = self.taken_cost(lw)
+                    taken, taken_bus = self.taken_cost(lw), self.taken_cost(lw, bus=True)
                 u.cycles.append((a, i.text(), cycles.path(lw.out) + self.helper_cost(lw.out),
-                                 taken, runtime))
+                                 taken, cycles.path(lw.out, bus=True)
+                                 + self.helper_cost(lw.out, bus=True), taken_bus, runtime))
                 if depth == 0:
                     keep = lw
             if self.copies(n, a):
@@ -251,14 +259,17 @@ class Program:
                     Mover(st, lambda ln: (lines.append("\t" + ln),
                                           st.apply(effects("\t" + ln)))).canonical(live)
                     out += lines
-                    u.cycles[-1] = u.cycles[-1][:2] + (u.cycles[-1][2] + cycles.path(lines),) \
-                        + u.cycles[-1][3:]
+                    u.fall_cost(lines)
                     fs = State.canonical(live)
                     if self.copies(n, nxt) and self.depth_after(n, a) == 2:
-                        out += self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}_d2"])[0]
+                        lines = self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}_d2"])[0]
+                        out += lines
+                        u.fall_cost(lines)
                         continue
                 if nxt_emitted != nxt:
-                    out += self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}"])[0]
+                    lines = self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}"])[0]
+                    out += lines
+                    u.fall_cost(lines)
                 else:
                     prev_falls_to = nxt
             if prev_falls_to is None and cold:
@@ -297,15 +308,15 @@ class Program:
                 self.widened += 1
         return out, tramp
 
-    def helper_cost(self, lines: list[str]) -> int:
+    def helper_cost(self, lines: list[str], bus: bool = False) -> int:
         out = 0
         for ln in lines:
             s = ln.split()
             if len(s) == 2 and s[0] == "jsr" and s[1] in support.HELPERS:
-                out += self.helper_path(s[1])
+                out += self.helper_path(s[1], bus)
         return out
 
-    def helper_path(self, name: str) -> int:
+    def helper_path(self, name: str, bus: bool = False) -> int:
         body, on = [], False
         for ln in support.TEXT.splitlines():
             if ln.startswith(f"{name}:"):
@@ -315,25 +326,28 @@ class Program:
                 break
             if on:
                 body.append(ln)
-        return cycles.path(body)
+        return cycles.path(body, bus)
 
-    def taken_cost(self, lw: L.Lowered) -> int:
+    def taken_cost(self, lw: L.Lowered, bus: bool = False) -> int:
         """A branch's cost when taken: its lines up to the branch, the branch taken, and the
         trampoline that brings the target's flags home, if any."""
+        def cost(ln, taken=False):
+            c = cycles.cost(ln, taken)
+            return cycles.on_bus(c) if bus else c
         total = 0
         for ln in lw.out:
             mn = ln.split()[0] if ln.strip() else ""
             if mn.startswith("b") and mn.split(".")[0] in cycles.BCC:
-                total += cycles.cost(ln, taken=True)
+                total += cost(ln, taken=True)
                 dest = ln.split()[-1]
                 if any(c.startswith(f"{dest}:") for c in lw.cold):
                     k = next(j for j, c in enumerate(lw.cold) if c.startswith(f"{dest}:"))
                     for c in lw.cold[k + 1:]:
                         if not c.startswith("\t"):
                             break
-                        total += cycles.cost(c, taken=True)
+                        total += cost(c, taken=True)
                 return total
-            total += cycles.cost(ln)
+            total += cost(ln)
         return total
 
     # -- the program -------------------------------------------------------------------

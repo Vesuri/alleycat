@@ -6,8 +6,9 @@ Output in build/gen/, never edited by hand (G1):
 - `program.s`: the assembly root: runtime references, the includes, the state bytes, the dirty
   marks and the dispatch table;
 - `cycles.csv`: the static 68000 cycle count of each emitted guest instruction (translator/
-  cycles.py), not taken and taken, with its runtime calls (open work item 13 weighs it by the
-  reference's instruction counts);
+  cycles.py), not taken and taken, each also with every 68000 instruction rounded up to the
+  Chip bus's 4-cycle grid, and its runtime calls (`make feasibility` weighs it by the
+  reference's instruction counts, tools/feasibility.py);
 - `irq-footprint.csv`: the interrupt footprint and the main-code instructions that touch it
   (translator/irq.py, T13). A violation fails generation.
 
@@ -29,6 +30,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import re
 import subprocess
 import sys
@@ -150,17 +152,25 @@ def write_all(out: Path, images, prog, units, proof) -> None:
     for name, body in texts(prog, units).items():
         b = body.encode()
         (out / f"{name}.s").write_bytes(header(name, inputs_digest(name, images), b) + b)
-    rows = ["image,address,instruction,cycles,taken,runtime_calls"]
+    rows = [("image", "address", "instruction", "cycles", "taken", "cycles_bus", "taken_bus",
+             "runtime_calls")]
     for n in image.IMAGES:
-        for a, text, cyc, taken, rt in units[n].cycles:
-            rows.append(f"{n},${a:04X},{text},{cyc},{taken},{rt}")
-    b = ("\n".join(rows) + "\n").encode()
-    (out / CYCLES).write_bytes(b)
-    rows = ["kind,first,last,what"]
-    rows += [f"footprint,${lo:04X},${hi:04X},{what}" for lo, hi, what in proof.footprint]
-    rows += [f"touch,${a:04X},${a:04X},{text} ({on} of {t} touches)"
+        for a, text, *rest in units[n].cycles:
+            rows.append((n, f"${a:04X}", text, *rest))
+    (out / CYCLES).write_bytes(csv_bytes(rows))
+    rows = [("kind", "first", "last", "what")]
+    rows += [("footprint", f"${lo:04X}", f"${hi:04X}", what) for lo, hi, what in proof.footprint]
+    rows += [("touch", f"${a:04X}", f"${a:04X}", f"{text} ({on} of {t} touches)")
              for a, text, t, on in proof.rows]
-    (out / FOOTPRINT).write_bytes(("\n".join(rows) + "\n").encode())
+    (out / FOOTPRINT).write_bytes(csv_bytes(rows))
+
+
+def csv_bytes(rows) -> bytes:
+    """CSV with a field quoted only where it holds a comma or a quote (an instruction such as
+    `STA $B800,X`)."""
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows(rows)
+    return buf.getvalue().encode()
 
 
 def vasm() -> str:
