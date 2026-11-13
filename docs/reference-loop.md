@@ -61,10 +61,16 @@ refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]
        [--trace pc,irq,io,code,host]
        [--survey SPLIT] [--budget SPLIT --budget-table FILE [--budget-display FILE]]
+       [--frames FIRST:LAST]
 ```
 
 `tools/atari800/ref_run.sh OUTDIR STOPS INPUT [refrun options]` adds the ATR check, the fresh
 copy, the states file and the config (`-` for no input).
+
+`--frames FIRST:LAST` writes every frame of the range as `OUTDIR/frames/NNNNN.bin`, GTIA's
+colour bytes, one a pixel, 384 × 240, and runs on to LAST even when the stops are reached
+first. `make test-amiga` compares the title on the A500 with frames 1313–1360 ([runtime](runtime.md),
+"The presenter").
 
 `--survey SPLIT` (`tools/atari800/survey.c`) writes `OUTDIR/survey.txt`, the external-surface
 survey of the whole run. Records before the state SPLIT is reached are phase 0, the rest
@@ -137,6 +143,7 @@ Per requested state, in `OUTDIR/NAME/`:
 | `chips.txt` | the last value the CPU wrote to each GTIA, POKEY, PIA and ANTIC register, over all its mirrors; then the emulator's live state (the display-list counter, NMIST, collisions, IRQST, AUDF/AUDC, PIA ports) |
 | `info.txt` | the state, the reason, frame, line, machine cycle and retired instruction count |
 | `frame.ppm` | the first frame drawn wholly after the state (a `frame` state: that frame), 384 × 240 |
+| `frame.bin` | the same frame as GTIA's colour bytes, one a pixel: what the presenter's checks compare against |
 | `coverage.bin` | (`--trace host`) the execution count of every address so far, as the run's `coverage.bin`; a state reached at an instruction is before it, so that instruction's own execution is not counted |
 
 Per run, in `OUTDIR/`: `run.txt` (the configuration), `coverage.bin` (the execution count of
@@ -178,7 +185,10 @@ Also MEASURED on this tape (NTSC, to `play`):
 - The title loop runs at least 12,000 frames without input and never reaches `$6B73`.
 
 `reference/states.txt` also names `boot-loader` (`$0706`) and `mover` (`$0400`), which
-`make test-image` uses ([runtime image](runtime-image.md)).
+`make test-image` uses ([runtime image](runtime-image.md)), and the frame states
+`present-loading` (frame 120, the loading screen 60 frames up) and `present-title` (frame 1320,
+the title 8 frames in), which `make test-present` and `make test-amiga` use ([runtime](runtime.md),
+"The presenter").
 
 ## The tapes
 

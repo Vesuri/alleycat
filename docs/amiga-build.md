@@ -3,8 +3,8 @@
 How the Amiga executable is built, run and probed on the target model (AmigaXDev's new-port
 playbook §6 and §10; its port toolchain and headless FS-UAE references). What the program does
 is in [runtime](runtime.md): so far, the translated boot from the user's ATR to the game's
-entry, and the game on from there with the VBI and the guest clock. `make test-amiga` proves the build, the launch,
-the quit and the boot.
+entry, and the game on from there with the VBI, the DLIs, the guest clock and the presenter.
+`make test-amiga` proves the build, the launch, the quit, the boot and the presented frames.
 
 ## Layout
 
@@ -15,7 +15,7 @@ the quit and the boot.
 | `src/runtime/` | the runtime: the entries the generated program calls, the ATR, the OS, the guest clock ([runtime](runtime.md)) |
 | `build/gen/program.o` | the translated program, as `make gen` assembled it (`-m68000 -Felf`) |
 | `src/platform/amiga/framework/` | the framework, copied unchanged from `$AMIGA_FRAMEWORK` (`UPSTREAM.md`) |
-| `amiga/Makefile` | the build: `out/AlleyCat` (the executable), `out/AlleyCat.elf`, `.map` and `.s` |
+| `amiga/Makefile` | the build: `out/AlleyCat` (the executable), `out/AlleyCat.elf`, `.map` and `.s`; the OS character set (O9) generated into `build/font/` by `tools/atari_font.py` |
 | `amiga/env.sh` | sources the shared environment |
 | `amiga/stage.sh` | the machine and the boot volumes, sourced by the three launchers |
 | `amiga/run.sh`, `debug.sh`, `diag_run.sh` | the launchers, on the shared `$FSUAE_COMMON` |
@@ -120,4 +120,5 @@ the game's ([runtime](runtime.md), "The boot check"); its dumps go to `$dumpdir`
    - the executable cut in half must fail to load (`rc 10`);
    - the build with `QUITAFTER=100` must quit from the VBI, during the boot, saying `quit:`,
      with `rc 0`.
-5. `tools/amiga_boot.sh`: the boot check and its controls ([runtime](runtime.md)).
+5. `tools/amiga_boot.sh`: the boot check, the loading screen and the title against atari800's
+   frames, and their controls ([runtime](runtime.md)).

@@ -47,7 +47,7 @@ else
 	bad "the rows and the clock (see $out/diff.log)"
 fi
 
-for p in room-bound alley-x wait-carry alley-turn; do
+for p in room-bound alley-x wait-carry spin-window alley-turn; do
 	if diff_run "plant-$p" build/pace/libpace.dylib --cases 40 --plant "$p" --expect-fail; then
 		ok "plant $p fails ($(tail -1 "$out/plant-$p.log" | sed 's/.*(//; s/)//'))"
 	else
@@ -84,5 +84,6 @@ plant wait-k 'g_k16 = k16;
 plant unpaced 'const uint16_t kPaced = 4;' 'const uint16_t kPaced = 5;'
 plant wsync-line '+ kLine, 0};' '+ 2 * kLine, 0};'
 plant vbi-vcount 'rt_stop_service("VCOUNT read in the deferred VBI");' '(void)0;'
+plant spin 'g_spinning = 1;' '(void)0;'
 plant scale-sign 't.cyc = -t.cyc - (t.frac ? 1 : 0);' 't.cyc = -t.cyc;'
 exit $fail

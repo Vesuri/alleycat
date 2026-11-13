@@ -1,5 +1,7 @@
-// The VBI delivery's C half and the quit request (docs/runtime.md, "The VBI"). entries.s's
-// rt_level3 calls rt_vbi_service at every vertical blank while guest code runs.
+// The VBI's and the DLIs' delivery, their C half, and the quit request (docs/runtime.md, "The
+// VBI", "The DLIs"). entries.s's rt_level3 calls rt_vbi_service at every vertical blank while
+// guest code runs, and rt_dli_service at every copper interrupt, which the presenter's copper
+// list requests at each DLI's scanline.
 
 #include <proto/dos.h>
 
@@ -18,9 +20,29 @@ OsRegs rt_vbi_in;
 VbiRun rt_vbi_out;
 
 uint32_t g_quitAfter = 0;
+uint32_t g_dliCount = 0;
+// The DLI handler to run (rt_dli_service).
+extern "C" const void* rt_dli_label;
+const void* rt_dli_label = 0;
+// The copper lists in COP1LC now and before the last change, -1 for the blank list: the copper
+// runs one of them, so a frame is built into the third.
+static int s_cop1lc = -1, s_before = -1;
+// rt_vbi_present runs: a VBI that preempts it drops its frame (rt_vbi_service).
+static bool s_presenting = false;
+static volatile uint16_t* const kIntena = (volatile uint16_t*)0xDFF09A;
 
 extern "C" uint8_t rt_chip_latch[0x50];
 static const uint16_t kNmien = 0x4E;    // NMIEN's latch (chips.cpp)
+
+// VPOSR and VHPOSR: the beam's line, 0-312.
+static inline uint16_t beamLine()
+{
+    uint32_t vp = *(volatile uint32_t*)0xDFF004;
+    return (uint16_t)(vp >> 8 & 0x1FF);
+}
+
+// CIA-A's TOD, low byte: the vertical syncs, counted by the CIA whatever the interrupt mask.
+static inline uint8_t todFrames() { return *(volatile uint8_t*)0xBFE801; }
 
 // CIA-A PRA bit 6: the left mouse button, 0 while pressed.
 static inline bool leftButton() { return !(*(volatile uint8_t*)0xBFE001 & 0x40); }
@@ -33,14 +55,20 @@ static int stop(uint16_t kind, const char* name, uint16_t guestAddr = 0)
     return 2;
 }
 
-// Returns 0 to go back to the interrupted code, 1 to run rt_vbi_out's deferred VBI first, 2 to
-// stop (rt_stop holds the kind and the name; rt_level3 adds the registers and the PC).
+// Returns 0 to go on to the presenter, 1 to run rt_vbi_out's deferred VBI first, 2 to stop
+// (rt_stop holds the kind and the name; rt_level3 adds the registers and the PC).
 extern "C" int rt_vbi_service()
 {
     if (leftButton())
         return stop(kStopQuit, "the left mouse button");
     if (g_quitAfter && g_vbiCount >= g_quitAfter)
         return stop(kStopQuit, "QUITAFTER");
+    // ANTIC's frame that ended, whatever NMIEN says: its registers are complete. While the
+    // presenter still runs (this VBI preempts it), the frame is dropped.
+    if (s_presenting)
+        presentRestart();
+    else
+        presentSwap();
     // NMIEN bit 6 enables the VBI's NMI.
     if (!(rt_chip_latch[kNmien] & 0x40))
         return 0;
@@ -58,5 +86,59 @@ extern "C" int rt_vbi_service()
         return stop(kStopService, "the VBI service: VVBLKD is no translated handler", r.handler);
     rt_vbi_out.label = label;
     rt_vbi_out.regs = r.regs;
+    return 1;
+}
+
+// After the VBI's services and its deferred VBI, at IPL 2 (a DLI preempts it, and the VBI its
+// conversions): the frame that ended, shown from the next vertical blank. Returns 0, or 2 to
+// stop.
+extern "C" int rt_vbi_present()
+{
+    if (!g_present.planes)     // no display (a program that does not start one)
+        return 0;
+    int list = 0;
+    while (list == s_cop1lc || list == s_before)
+        list++;
+    uint8_t t0 = todFrames();
+    uint16_t v0 = beamLine();
+    s_presenting = true;
+    const char* why = presentBuild(list);
+    if (why) {
+        s_presenting = false;
+        return stop(kStopService, why);
+    }
+    // the conversions with the VBI enabled: it preempts them as the Atari's VBI would, with
+    // the registers the delivery saved (entries.s)
+    *kIntena = 0x8020;
+    presentConvert();
+    s_presenting = false;
+    uint16_t v1 = beamLine();
+    uint8_t t1 = todFrames();
+    // the frames from CIA-A's TOD, which counts every vertical sync, the VBI masked or not
+    int frames = (uint8_t)(t1 - t0) - (v1 < v0 ? 1 : 0);
+    g_presentStats.lines = (uint16_t)(frames * 313 + (v1 >= v0 ? v1 - v0 : v1 + 313 - v0));
+    if (g_presentStats.lines > g_presentStats.maxLines)
+        g_presentStats.maxLines = g_presentStats.lines;
+    if (g_presentStats.built) {
+        displayShow(list);
+        g_presentStats.shown = (uint16_t)list;
+        s_before = s_cop1lc;
+        s_cop1lc = list;
+    }
+    return 0;
+}
+
+// At a copper interrupt: 0 to go back (NMIEN disables DLIs), 1 to run rt_dli_label's handler, 2
+// to stop. The handler is VDSLST's, as the OS's NMI dispatch jumps through it.
+extern "C" int rt_dli_service()
+{
+    if (!(rt_chip_latch[kNmien] & 0x80))
+        return 0;
+    uint16_t v = guestRead16(0x0200);
+    const void* label = guestLabel(v, kImageGame);
+    if (!label)
+        return stop(kStopService, "the DLI: VDSLST is no translated handler", v);
+    rt_dli_label = label;
+    g_dliCount++;
     return 1;
 }

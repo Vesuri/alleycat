@@ -24,10 +24,12 @@ compared: the generated program keeps only the flags live at a leader (T6), and 
 compares those.
 
 OUT is the program's report (dh1/out.txt). The run on reads RANDOM on the guest clock (T16,
-docs/runtime.md "Pacing"), with no pacing row yet, so the report must show RANDOM read, the VBIs
-setting guest time to real time (the unpaced rule), a stop that is not one of the clock's
-entries, and guest time at its last fold behind the real time at the report by less than two PAL
-frames (71,705 NTSC cycles).
+docs/runtime.md "Pacing"), so the report must show RANDOM read, the VBIs setting guest time to
+real time (the unpaced rule), a stop that is not one of the clock's entries, and guest time at
+its last fold behind the real time at the report by no more than the clock allows: on a screen
+without a pacing row (the unpaced rule), less than two PAL frames (71,705 NTSC cycles); on a
+paced one, which the A500 may not keep pace with (O6), one NTSC frame (29,868), what the last
+wait leaves at most, plus the real time since that wait.
 
 --sabotage applies one deliberate error to the Amiga side, so the check's control fails.
 """
@@ -43,12 +45,14 @@ RECORD = re.compile(r"^ALLEYCAT_STATE (\S+) a=(..) x=(..) y=(..) s=(..) d=(\d) i
                     r"vblanks=(\d+) rtclok=(\w{6})$")
 RUN = re.compile(r"^ALLEYCAT_RUN vblanks=(\d+) rtclok=(\w{6})$")
 END = re.compile(r"^ALLEYCAT_END vblanks=(\d+) kind=(\d+)(?: name=(.*))?$")
-SABOTAGES = ("tabmap", "sector", "coldst", "x", "vbi", "random")
+SABOTAGES = ("tabmap", "sector", "coldst", "x", "vbi", "random", "lag")
 CLOCK = re.compile(r"^AlleyCat: clock: unpaced=\$(\w+) random=\$(\w+) vcount=\$(\w+) wsync=\$(\w+)")
 PACE = re.compile(r"^AlleyCat: pace: guest=\$(\w+) real=\$(\w+) ")
 STOP = re.compile(r"^AlleyCat: stop: (.*)$")
 CLOCK_ENTRIES = ("pokey_r_random", "antic_r_vcount", "antic_w_wsync", "rt_hle_")
 TWO_PAL_FRAMES = 71705          # 2 x 71,051 colour clocks in NTSC machine cycles, DERIVED
+NTSC_FRAME = 29868              # clock.cpp's kFrame
+PACED = re.compile(r" lastwait=\$(\w+) paced=([01])$")
 
 
 def sabotage(name, dumps, regs):
@@ -67,6 +71,8 @@ def sabotage(name, dumps, regs):
         regs["run"]["rtclok"] -= 1
     elif name == "random":      # no RANDOM read on the guest clock
         regs["report"]["random"] = 0
+    elif name == "lag":         # guest time three PAL frames further behind
+        regs["report"]["guest"] -= 3 * TWO_PAL_FRAMES // 2
 
 
 def main(argv):
@@ -92,9 +98,12 @@ def main(argv):
             rep.update(unpaced=int(c.group(1), 16), random=int(c.group(2), 16))
         elif pc:
             rep.update(guest=int(pc.group(1), 16), real=int(pc.group(2), 16))
+            pw = PACED.search(ln.strip())
+            if pw:
+                rep.update(lastwait=int(pw.group(1), 16), paced=pw.group(2) == "1")
         elif st:
             rep["stop"] = st.group(1)
-    if set(rep) != {"unpaced", "random", "guest", "real", "stop"}:
+    if set(rep) != {"unpaced", "random", "guest", "real", "lastwait", "paced", "stop"}:
         print(f"amiga_boot_check: FAIL the report {outf} lacks the clock, pace or stop line")
         return 1
     regs["report"] = rep
@@ -146,16 +155,22 @@ def main(argv):
         bad += 1
     rp = regs["report"]
     lag = (rp["real"] - rp["guest"]) & 0xFFFFFFFF
+    if rp["paced"]:
+        limit = NTSC_FRAME + ((rp["real"] - rp["lastwait"]) & 0xFFFFFFFF)
+        how = f"paced, the last wait {limit - NTSC_FRAME} cycles before"
+    else:
+        limit = TWO_PAL_FRAMES - 1
+        how = "unpaced"
     print(f"clock: {rp['random']} RANDOM reads, {rp['unpaced']} unpaced VBIs, guest time "
-          f"{lag} cycles behind real; stop: {rp['stop']}")
+          f"{lag} cycles behind real ({how}: at most {limit}); stop: {rp['stop']}")
     if not rp["random"] or not rp["unpaced"]:
         print("amiga_boot_check: FAIL no RANDOM read or no unpaced VBI on the guest clock")
         bad += 1
     if any(x in rp["stop"] for x in CLOCK_ENTRIES):
         print("amiga_boot_check: FAIL the run stopped at a clock entry")
         bad += 1
-    if lag >= TWO_PAL_FRAMES:
-        print("amiga_boot_check: FAIL guest time is not within two PAL frames of real time")
+    if lag > limit:
+        print("amiga_boot_check: FAIL guest time is further behind real time than the clock allows")
         bad += 1
     if bad:
         print(f"amiga_boot_check: FAIL, {bad} differences not accounted for")

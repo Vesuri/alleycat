@@ -10,17 +10,6 @@ plays from the title through its screens, with joystick and sound. All guest cod
 generated, the lockstep is clean at the reference milestones, and the speed is measured
 (item 24). Phases 7 and 8 follow it.
 
-## Phase 5: first vertical slice on the Amiga
-
-17. **Presenter for the loading screen and the title.**
-    - A display-list walker builds the copper list.
-    - Lookup-table conversion of the dirty lines, for modes 2, 4, 6, 7 and 8, and the palette.
-    - The host model is checked against atari800 frames first.
-    - Accept: the loading screen and the title on the A500 model, from generated code,
-      decoded from bitplanes, match atari800 crops.
-    - The run on the A500 stops where the game first enables DLIs, at the title's NMIEN `$C0`
-      ([runtime](runtime.md)): the title needs its DLI at `$5ABA` delivered (item 20).
-
 ## Phase 6: whole game
 
 18. **Players and missiles on sprites.**
@@ -32,7 +21,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 19. **Collision model.** Accept: the model's values match atari800's for every collision read
     on the tapes, with a control that a shifted player changes them.
 20. **DLIs.** There are six handlers, up to 25 a frame.
-    - A copper interrupt runs the translated handler.
+    - A copper interrupt runs the translated handler, and the presenter takes the registers
+      it leaves ([runtime](runtime.md), "The DLIs"); the title's (`$5ABA`, colours and CHBASE)
+      is checked on the A500. The others write HPOS, SIZE and HSCROL too.
     - Where a handler is proved beam-free, its writes may become copper moves instead
       ([external surface](external-surface.md)).
     - Accept: the per-line colours, positions and CHBASE match atari800.
@@ -70,7 +61,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         clock and the pacing hook, so about 72% of the NTSC pass rate. A pass costs 523 cycles
         against a budget of 326. Its two JSR/RTS pairs cost about 116 cycles each, and the CONSOL write and read
         at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
-      - screen changes: 218.0%, mostly the presenter's screen and character-set granules;
+      - screen changes: 218.0%, mostly the presenter's screen and character-set granules.
+        MEASURED on the A500 (the boot check's report): the title's first conversions take
+        about 6,000 lines, 19 frames, and 76 frames are dropped by the 600th vertical blank;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
     - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass

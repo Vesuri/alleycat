@@ -4,8 +4,15 @@
 # vertical blanks and RTCLOK (ALLEYCAT_STATE) and dumps the 64 KB of guest memory (a6 - $8000) to
 # $dumpdir/<state>.bin, a path relative to amiga/. Then it runs to the first return from the
 # game's frame wait ($7343, the RTS after RTCLOK+2 changed) and records the vertical blanks and
-# RTCLOK (ALLEYCAT_RUN), and on to the next stop (ALLEYCAT_END). A stop before game-entry records
-# ALLEYCAT_STOP; reaching neither state records ALLEYCAT_NOT_<STATE>.
+# RTCLOK (ALLEYCAT_RUN). There it dumps the presenter's copper list on show and its planes to
+# $dumpdir/present-loading-copper.bin and -planes.bin, with their chip addresses
+# (ALLEYCAT_PRESENT). From the title's first console poll ($748B) it breaks at each VBI
+# (rt_vbi_service) and dumps the guest memory to present-title-ram.bin; the title's copper list
+# and planes are dumped at the first VBI, from the sixth on, whose presenter converted nothing
+# and was not preempted, with the list on show requesting 4 DLIs and 4 delivered in each of the
+# last two frames: every slot on show then comes from the memory dumped at that VBI's start.
+# Then on to the next stop (ALLEYCAT_END). A stop before game-entry records ALLEYCAT_STOP;
+# reaching neither state records ALLEYCAT_NOT_<STATE>.
 if $_isvoid($dumpdir)
   set $dumpdir = ".run"
 end
@@ -14,6 +21,23 @@ define alleycat_state
   set $g = $a6 - 0x8000
   printf "ALLEYCAT_STATE %s a=%02x x=%02x y=%02x s=%02x d=%d i=%d vblanks=%u rtclok=%02x%02x%02x\n", $arg0, $d0 & 0xff, $d1 & 0xffff, $d2 & 0xffff, ($a4 - $g - 0x101) & 0xffff, *(unsigned char *)&G_D != 0, *(unsigned char *)&G_I != 0, *(unsigned int *)&g_vbiCount, *(unsigned char *)($g + 0x12), *(unsigned char *)($g + 0x13), *(unsigned char *)($g + 0x14)
   eval "dump binary memory %s/%s.bin %u %u", $dumpdir, $arg0, $g, $g + 0x10000
+end
+
+# the presenter (runtime.h): PresentTarget's planesChip at 4 and copperChip[3] at 20; PresentStats'
+# frames at 0, converted at 4, dlis at 10 and shown at 18
+define alleycat_present
+  set $shown = *(unsigned short *)((char *)&g_presentStats + 18)
+  set $cop = *(unsigned int *)((char *)&g_present + 20 + 4 * $shown)
+  set $planes = *(unsigned int *)((char *)&g_present + 4)
+  printf "ALLEYCAT_PRESENT %s copper=%u planes=%u frames=%u converted=%u requests=%u dlis=%u vblanks=%u\n", $arg0, $cop, $planes, *(unsigned int *)&g_presentStats, *(unsigned int *)((char *)&g_presentStats + 4), *(unsigned short *)((char *)&g_presentStats + 10), *(unsigned int *)&g_dliCount, *(unsigned int *)&g_vbiCount
+  eval "dump binary memory %s/present-%s-copper.bin %u %u", $dumpdir, $arg0, $cop, $cop + 8192
+  eval "dump binary memory %s/present-%s-planes.bin %u %u", $dumpdir, $arg0, $planes, $planes + 28800
+end
+
+# the guest memory a frame is built from (rt_guest), to present-<name>-ram.bin
+define alleycat_present_ram
+  set $gm = *(unsigned int *)&rt_guest
+  eval "dump binary memory %s/present-%s-ram.bin %u %u", $dumpdir, $arg0, $gm, $gm + 0x10000
 end
 
 define alleycat_missed
@@ -38,9 +62,37 @@ if $pc == (long)&b_0706
     if $pc == (long)&g_7343
       set $g = *(unsigned char **)&rt_guest
       printf "ALLEYCAT_RUN vblanks=%u rtclok=%02x%02x%02x\n", *(unsigned int *)&g_vbiCount, *(unsigned char *)($g + 0x12), *(unsigned char *)($g + 0x13), *(unsigned char *)($g + 0x14)
+      alleycat_present "loading"
       delete
+      break *g_748B
       break *stop_exit
       continue
+      if $pc == (long)&g_748B
+        delete
+        break rt_vbi_service
+        break *stop_exit
+        set $k = 0
+        set $done = 0
+        set $dprev = 0
+        while $k < 120 && !$done && $pc != (long)&stop_exit
+          alleycat_present_ram "title"
+          set $c0 = *(unsigned int *)((char *)&g_presentStats + 4)
+          set $l0 = g_vbiLate
+          set $dli0 = g_dliCount
+          continue
+          if $pc != (long)&stop_exit && $k >= 6 && *(unsigned int *)((char *)&g_presentStats + 4) == $c0 && g_vbiLate == $l0 && *(unsigned short *)((char *)&g_presentStats + 10) == 4 && g_dliCount - $dli0 == 4 && $dprev == 4
+            set $done = 1
+          end
+          set $dprev = g_dliCount - $dli0
+          set $k = $k + 1
+        end
+        if $done
+          alleycat_present "title"
+          delete
+          break *stop_exit
+          continue
+        end
+      end
     end
     if $pc == (long)&stop_exit
       set $n = *(char **)((char *)&rt_stop + 8)

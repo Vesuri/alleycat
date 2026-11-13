@@ -10,6 +10,8 @@
 
 #include "runtime.h"
 
+extern const uint8_t rt_font[0x400];     // tools/atari_font.py
+
 static void put(uint16_t a, uint8_t v) { guestWrite(a, v); }
 static void put16(uint16_t a, uint16_t v) { guestWrite16(a, v); }
 static void fill(uint16_t a, uint16_t n, uint8_t v)
@@ -239,6 +241,10 @@ uint16_t osColdStart()
     for (uint32_t a = 0; a < 0x10000; a++)
         rt_guest[a] = 0;
     coldStartConstants();
+    // The OS character set, at $E000 as in AltirraOS's ROM (O9; tools/atari_font.py): the font
+    // ANTIC shows at CHBASE $E0, and the bytes the game copies from it.
+    for (uint16_t i = 0; i < 0x400; i++)
+        rt_guest[0xE000 + i] = rt_font[i];
     uint16_t run = diskBoot();
     // NMIEN: the VBI only. DERIVED: RTCLOK advances through the boot on the reference, and no
     // DLI runs before the game sets NMIEN.

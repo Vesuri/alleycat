@@ -21,7 +21,7 @@ The numbered guardrails are Alley Cat's own, cited by number from code, tests an
 | G4 | A wrong result is fixed in IR semantics, lowering or annotations, then regenerated, never by patching output or adding a hand routine. | G1 hash check. |
 | G5 | Phase order is a hard gate: the instruction differential is green before block lowering; block lowering is green before any target build links game code. No target milestone counts unless its pixels come from generated code. | [phases](phases.md) exit criteria name generated-code coverage, not pictures. |
 | G6 | `make gen` reports coverage against the atari800 traces: executed guest instruction starts translated / self-modified / HLE / unclassified (no interpreter). The HLE and self-modified shares are tracked numbers. | Trace-driven report; fails on executed-but-unclassified bytes. |
-| G7 | First visible output early **from the translator**: the boot loader, the `$0400` mover and the loading screen are the first traced subgraph on the target. | [open work](open-work.md) phase 5 is planned around generator output. |
+| G7 | First visible output early **from the translator**: the boot loader, the `$0400` mover and the loading screen are the first traced subgraph on the target. | Phase 5 met it: the loading screen on the A500 comes from generated code ([runtime](runtime.md), "The boot check"). |
 | G8 | No captured frames, invented behaviour or speculative names in shipped code. Names carry an evidence class. | SL `7c89a44`, `f4728a1`, `fa6060d`, `d71b7af`; VT `symbols.csv` evidence column. |
 
 ## Process and scope

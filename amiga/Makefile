@@ -27,6 +27,8 @@ RUNTIME   := $(REPO)/src/runtime
 FRAMEWORK := $(AMIGA_SRC)/framework
 # The translated program, as make gen assembled and proved it (translator/gen.py).
 PROGRAM   := $(REPO)/build/gen/program.o
+# The OS character set (O9), from the pinned atari800 tarball's AltirraOS (tools/atari_font.py).
+FONT_SRC  := $(REPO)/build/font/font.cpp
 # The pinned ATR's digest: the executable checks the user's disk against it (O8).
 ATR_SHA256 := $(shell awk '{print $$1}' $(REPO)/manifest/originals.sha256)
 
@@ -36,6 +38,7 @@ $(shell mkdir -p obj out)
 CXX_SRCS := \
     $(AMIGA_SRC)/GCCRuntime.cpp \
     $(AMIGA_SRC)/main.cpp \
+    $(AMIGA_SRC)/Display.cpp \
     $(AMIGA_SRC)/RealTime.cpp \
     $(AMIGA_SRC)/Takeover.cpp \
     $(AMIGA_SRC)/VbiDelivery.cpp \
@@ -44,8 +47,10 @@ CXX_SRCS := \
     $(RUNTIME)/clock.cpp \
     $(RUNTIME)/labels.cpp \
     $(RUNTIME)/os.cpp \
+    $(RUNTIME)/present.cpp \
     $(RUNTIME)/sha256.cpp \
     $(RUNTIME)/vbi.cpp \
+    $(FONT_SRC) \
     $(FRAMEWORK)/AmigaHardware.cpp \
     $(FRAMEWORK)/Bitmap.cpp \
     $(FRAMEWORK)/CopperList.cpp \
@@ -67,7 +72,7 @@ RUNTIME_ASM_OBJS   := $(addprefix obj/,$(notdir $(RUNTIME_ASM_SRCS:.s=.o)))
 SUPPORT_OBJS       := obj/gcc8_c_support.o obj/gcc8_a_support.o
 OBJECTS            := $(CXX_OBJS) $(SUPPORT_OBJS) $(FRAMEWORK_ASM_OBJS) $(RUNTIME_ASM_OBJS) $(PROGRAM)
 
-vpath %.cpp $(AMIGA_SRC) $(RUNTIME) $(FRAMEWORK)
+vpath %.cpp $(AMIGA_SRC) $(RUNTIME) $(FRAMEWORK) $(REPO)/build/font
 vpath %.s   $(FRAMEWORK) $(RUNTIME)
 
 OPT      ?= -O2 -fomit-frame-pointer
@@ -112,6 +117,9 @@ obj/%.o: %.cpp
 
 obj/atr.o: $(REPO)/manifest/originals.sha256
 obj/atr.o: CPPFLAGS += -DALLEYCAT_ATR_SHA256='"$(ATR_SHA256)"'
+
+$(FONT_SRC): $(REPO)/tools/atari_font.py $(REPO)/manifest/tools.tsv
+	python3 $(REPO)/tools/atari_font.py $@
 
 $(PROGRAM):
 	@echo "$(PROGRAM) is missing: run make gen at the repository root first"; exit 1

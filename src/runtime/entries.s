@@ -12,7 +12,7 @@
 	xdef	rt_stop_site,rt_stop_dispatch,rt_stop_ret,rt_stop_code,rt_stop_brk,rt_stop_service
 	xdef	os_siov,os_setvbv,os_xitvbv
 	xdef	rt_chip_rx,rt_chip_wx,rt_ind_r8,rt_ind_w8
-	xdef	rt_chip_latch,rt_level3,rt_os_regs
+	xdef	rt_chip_latch,rt_level3,rt_level1,rt_level2,rt_os_level1,rt_os_level2,rt_irq_owed,rt_os_regs
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -121,11 +121,12 @@
 	xdef	pokey_w_stimer
 	xdef	rt_hle_pace_alley,rt_hle_pace_room
 	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title
-	xdef	g_inVbi
+	xdef	g_inVbi,g_inDli,g_vbiLate
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
-	xref	rt_clock_wait
+	xref	rt_clock_wait,rt_clock_spin
+	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -265,6 +266,21 @@ stop_vbi:
 	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
 stop_exit:
 	sf	rt_vbi_on		; first: from here a4 and a6 stop being the guest's
+	tst.b	rt_in_irq
+	beq.s	stop_user
+; A stop inside a handler the VBI or a DLI runs (supervisor mode, level 3): back out of the
+; interrupt through its own frame, into user mode at stop_user. The record is complete.
+	sf	rt_in_irq
+	sf	g_inVbi
+	sf	g_inDli
+	sf	rt_vbi_busy
+	sf	rt_vbi_native
+	sf	rt_vbi_nested
+	movea.l	rt_irq_frame,a7
+	clr.w	(a7)			; the frame's SR: user mode, no mask
+	move.l	#stop_user,2(a7)
+	rte
+stop_user:
 	movea.l	rt_exit_sp,a7
 	movem.l	(a7)+,d2-d7/a2-a6
 	moveq	#0,d0
@@ -332,46 +348,86 @@ stop_text0:	dc.b	"os_xitvbv outside the deferred VBI",0
 	even
 	section	.text,code
 
-; ---- the VBI (T13) -------------------------------------------------------------------------
-; The level-3 autovector while the machine is taken (Takeover.cpp). At VERTB, with guest code
-; running (rt_vbi_on), it runs the OS's VBI (rt_vbi_service, vbi.cpp) and the deferred VBI it
-; names, then returns to the interrupted instruction. It saves every register; the exception
-; frame keeps the SR, so the interrupted X, N and Z come back with RTE, and it restores G_V,
-; G_D and G_I as the RTI's P would. The deferred VBI runs with a4 moved down 6 bytes, for the
-; interrupt's frame and the NMI dispatch's A, X and Y, which are not written (T13). A stop from
-; the VBI returns from the interrupt into stop_vbi, but only into user mode: when the VBI
-; interrupted a lower-level interrupt, the stop waits for the next VBI.
+; ---- the VBI and the DLIs (T13) ---------------------------------------------------------
+; The level-3 autovector while the machine is taken (Takeover.cpp).
+;
+; At VERTB, with guest code running (rt_vbi_on), it ends the frame's registers (presentSwap)
+; and runs the OS's VBI (rt_vbi_service, VbiDelivery.cpp) and the deferred VBI it names, records
+; the registers the next frame starts with (rt_present_top), presents the frame that ended
+; (rt_vbi_present) and returns to the interrupted instruction. The deferred VBI runs with a4
+; moved down 6 bytes, for the interrupt's frame and the NMI dispatch's A, X and Y, which are not
+; written (T13). The deferred VBI and the presenter run at IPL 2, as the Atari's NMIs preempt
+; the VBI: a DLI's copper interrupt runs inside them (in the presenter with the registers the
+; VBI interrupted). VERTB is masked in the deferred VBI and the presenter's build; it preempts
+; the presenter's conversions, and then runs the OS's VBI and the deferred VBI with the
+; registers the first VBI saved, drops the frame it ends, and returns into the conversions
+; (rt_vbi_nested). The OS's VBI runs at IPL 3. A VBI or a DLI that comes in one of exec's
+; level-1 or level-2 handlers, which hold none of the guest's registers, is owed: its enable
+; goes off, and rt_level12 turns it on again on the return to guest code.
+;
+; At a copper interrupt, which the presenter's copper list requests at each DLI's scanline, it
+; runs the DLI handler VDSLST names (rt_dli_service) when NMIEN enables DLIs, then records the
+; registers after it (rt_present_dli); before it, the frame's registers when the VBI's delivery
+; has not taken them yet (rt_present_top). The handler starts as the OS's NMI dispatch leaves it
+; (BIT NMIST, $9F, then JMP (VDSLST)): N set, V clear, Z from A AND $9F, I set, D and C the
+; interrupted, and a4 moved down 3 bytes for the frame.
+;
+; Both save every register; the exception frame keeps the SR, so the interrupted X, N and Z
+; come back with RTE, and they restore G_V, G_D and G_I as the RTI's P would. A stop the
+; services find returns from the interrupt into stop_vbi, but only into user mode: when the
+; interrupt came in a lower-level one, the stop waits for the next. A stop inside a handler
+; unwinds through the interrupt's frame (stop_exit).
 VB_SAVED	equ	15*4+3*2		; d0-a6 and G_V, G_D, G_I
+VB_D0		equ	3*2
 VB_A3		equ	3*2+11*4		; a3, a4 and a5 in the saved registers
 VB_A4		equ	3*2+12*4
 VB_A5		equ	3*2+13*4
 rt_level3:
-	btst	#5,$dff01f		; INTREQR: VERTB
+	btst	#4,$dff01f		; INTREQR: COPER, a DLI
+	bne.w	.coper
+	btst	#5,$dff01f		; VERTB
 	bne.s	.vertb
-	move.w	#$0050,$dff09c		; copper or blitter: neither is enabled; drop it
+	move.w	#$0040,$dff09c		; the blitter: not enabled; drop it
 	rte
-.vertb:	move.w	#$0020,$dff09c
+.vertb:	tst.b	rt_vbi_on
+	beq.s	.count
+	btst	#5,(a7)			; in an interrupt: the presenter's conversions, or the OS's
+	beq.s	.count
+	tst.b	rt_vbi_native
+	beq.w	.owe			; levels 1 and 2, exec's: owed
+.count:	move.w	#$0020,$dff09c
 	addq.l	#1,g_vbiCount
 	tst.b	rt_vbi_on
 	beq.w	.rte
 	tst.b	rt_vbi_pend
 	bne.w	.pend
-	movem.l	d0-d7/a0-a6,-(a7)
+	tst.b	rt_vbi_native		; in the presenter: a stop unwinds the first VBI's frame
+	bne.s	.vnest
+	move.l	a7,rt_irq_frame
+.vnest:	movem.l	d0-d7/a0-a6,-(a7)
 	move.b	G_V,-(a7)
 	move.b	G_D,-(a7)
 	move.b	G_I,-(a7)
-	move.l	VB_A5(a7),-(a7)		; the guest clock's fold (T16): a5 into guest time
+	movea.l	a7,a2			; the guest's registers: as interrupted, or in the presenter
+	tst.b	rt_vbi_native		; the ones the first VBI saved
+	beq.s	.own
+	movea.l	rt_vbi_regs,a2
+	st	rt_vbi_nested
+	addq.l	#1,g_vbiLate
+	bra.s	.fold
+.own:	move.l	a7,rt_vbi_regs		; for a DLI or a VBI in the presenter
+.fold:	move.l	VB_A5(a2),-(a7)		; the guest clock's fold (T16): a5 into guest time
 	jsr	rt_clock_vbi
 	addq.l	#4,a7
-	move.l	VB_A5(a7),d0
-	sub.l	d0,VB_A3(a7)		; the wait's limit, counted from a5 = 0 too
+	move.l	VB_A5(a2),d0
+	sub.l	d0,VB_A3(a2)		; the wait's limit, counted from a5 = 0 too
 	bcc.s	.a3
-	clr.l	VB_A3(a7)
-.a3:	clr.l	VB_A5(a7)
+	clr.l	VB_A3(a2)
+.a3:	clr.l	VB_A5(a2)
 	lea	rt_vbi_in,a0
-	move.b	d0,(a0)+
-	move.b	d1,(a0)+
-	move.b	d2,(a0)+
+	move.b	VB_D0+3(a2),(a0)+	; A, X and Y
+	move.b	VB_D0+7(a2),(a0)+
+	move.b	VB_D0+11(a2),(a0)+
 	moveq	#0,d7
 	tst.b	G_D
 	beq.s	.d
@@ -380,13 +436,15 @@ rt_level3:
 	beq.s	.i
 	bset	#2,d7
 .i:	move.b	d7,(a0)
+	move.l	a2,-(a7)
 	jsr	rt_vbi_service
+	movea.l	(a7)+,a2
 	subq.l	#1,d0
-	bmi.w	.back
+	bmi.w	.top
 	bne.w	.stop
 	movea.l	rt_guest,a6
 	adda.l	#$8000,a6
-	movea.l	VB_A4(a7),a4
+	movea.l	VB_A4(a2),a4
 	subq.l	#6,a4
 	lea	rt_vbi_out,a0
 	movea.l	(a0)+,a1		; the label
@@ -410,17 +468,48 @@ rt_level3:
 	lea	-4(a7),a0
 	move.l	a0,rt_vbi_sp		; a7 in the handler: os_xitvbv checks it
 	st	g_inVbi			; Scc keeps the CCR
+	st	rt_in_irq
+	st	rt_vbi_busy
+	sf	rt_vbi_native		; a DLI in it: the deferred VBI's registers
+	move.w	#$0020,$dff09a		; VERTB waits in INTREQ until the conversions
+	move.w	#$2200,sr		; a copper interrupt, a DLI, preempts the deferred VBI
 	lsr.b	#1,d7			; C into X, last
 	jsr	(a1)
-.back:	sf	g_inVbi
-	move.b	(a7)+,G_I
+	move.w	#$2300,sr
+	sf	rt_in_irq
+	sf	g_inVbi
+.top:	jsr	rt_present_top		; the next frame starts with these registers
+	tst.b	rt_vbi_nested		; in the presenter: back into it
+	beq.s	.pres
+	sf	rt_vbi_nested
+	st	rt_vbi_native
+	move.w	#$8020,$dff09a
+	moveq	#0,d0
+	bra.s	.vb
+.pres:	st	rt_vbi_busy		; the presenter, which a DLI preempts, and the VBI its
+	st	rt_vbi_native		; conversions (rt_vbi_present enables it)
+	move.w	#$0020,$dff09a
+	move.w	#$2200,sr
+	jsr	rt_vbi_present
+	move.w	#$2300,sr
+	sf	rt_vbi_native
+	sf	rt_vbi_busy
+	move.w	#$8020,$dff09a
+.vb:	tst.l	d0
+	bne.s	.stop
+.back:	move.b	(a7)+,G_I
 	move.b	(a7)+,G_D
 	move.b	(a7)+,G_V
 	movem.l	(a7)+,d0-d7/a0-a6
 	tst.b	rt_vbi_pend
 	bne.s	.pend
 .rte:	rte
-.stop:	st	rt_vbi_pend
+.stop:	tst.b	rt_vbi_nested		; a stop in a VBI in the presenter: the presenter goes on,
+	beq.s	.stop1			; and the first VBI stops
+	sf	rt_vbi_nested
+	st	rt_vbi_native
+	move.w	#$8020,$dff09a
+.stop1:	st	rt_vbi_pend
 	bra.s	.back
 .pend:	btst	#5,(a7)			; the frame's SR: S set means a lower interrupt
 	bne.s	.rte
@@ -429,6 +518,98 @@ rt_level3:
 	sf	rt_vbi_pend
 	sf	rt_vbi_on
 	rte
+
+; An interrupt of the OS's (levels 1 and 2, exec's) holds none of the guest's registers: the
+; VBI or the DLI stays requested, its enable off, until rt_level12 returns to guest code.
+.owe:	move.w	#$0020,$dff09a
+	ori.w	#$0020,rt_irq_owed
+	rte
+.oweco:	move.w	#$0010,$dff09a
+	ori.w	#$0010,rt_irq_owed
+	rte
+
+.coper:	tst.b	rt_vbi_on
+	beq.s	.cop
+	tst.b	rt_vbi_busy		; in the deferred VBI or the presenter: the DLI preempts them
+	bne.s	.cop
+	btst	#5,(a7)			; in one of the OS's interrupts: owed
+	bne.s	.oweco
+.cop:	move.w	#$0010,$dff09c
+	tst.b	rt_vbi_on
+	beq.w	.rte
+	tst.b	rt_vbi_pend
+	bne.w	.pend
+	tst.b	rt_vbi_busy		; in the deferred VBI or the presenter: a stop unwinds the VBI's
+	bne.s	.nest
+	move.l	a7,rt_irq_frame
+.nest:	movem.l	d0-d7/a0-a6,-(a7)
+	move.b	G_V,-(a7)
+	move.b	G_D,-(a7)
+	move.b	G_I,-(a7)
+	jsr	rt_dli_service
+	subq.l	#1,d0
+	bmi.w	.back
+	bne.w	.stop
+	jsr	rt_present_top		; the frame's registers, if the VBI's delivery has not yet
+	movea.l	a7,a0			; the guest's registers: as interrupted, or in the presenter the
+	tst.b	rt_vbi_native		; ones the VBI interrupted, with their D
+	beq.s	.guest
+	movea.l	rt_vbi_regs,a0
+	move.b	2(a0),G_D
+.guest:	movem.l	VB_D0(a0),d0-d2		; A, X and Y
+	movea.l	rt_guest,a6
+	adda.l	#$8000,a6
+	movea.l	VB_A4(a0),a4
+	subq.l	#3,a4
+	movea.l	rt_dli_label,a1
+	moveq	#-$61,d3		; N: NMIST $9F
+	move.b	d0,d4
+	andi.b	#$9f,d4			; Z: A AND NMIST
+	sf	G_V
+	st	G_I
+	moveq	#0,d5
+	move.b	rt_in_irq,rt_dli_irq	; the deferred VBI's state, for after the handler
+	move.b	g_inVbi,rt_dli_vbi
+	st	g_inDli
+	sf	g_inVbi
+	st	rt_in_irq
+	move.b	VB_SAVED+1(a0),d7	; the interrupted SR's X: C
+	andi.b	#$10,d7
+	move.w	d7,ccr
+	jsr	(a1)
+	sf	g_inDli
+	move.b	rt_dli_irq,rt_in_irq	; back in the deferred VBI, or out of the handlers
+	move.b	rt_dli_vbi,g_inVbi
+	jsr	rt_present_dli
+	bra.w	.back
+
+; The level-1 and level-2 autovectors while the machine is taken (Takeover.cpp): exec's handler,
+; entered as from the interrupt, returns here; on the way back to guest code (user mode) the VBI
+; and the DLI that came meanwhile (rt_irq_owed) are enabled again, with the CPU's mask up to the
+; RTE, so that they come at the guest's next instruction with its registers.
+rt_level1:
+	pea	rt_level12(pc)
+	move.w	sr,-(a7)
+	move.l	rt_os_level1,-(a7)
+	rts
+rt_level2:
+	pea	rt_level12(pc)
+	move.w	sr,-(a7)
+	move.l	rt_os_level2,-(a7)
+	rts
+rt_level12:
+	tst.w	rt_irq_owed
+	beq.s	.rte
+	btst	#5,(a7)			; back to an interrupt: it returns through here or rt_level3
+	bne.s	.rte
+	ori.w	#$0700,sr
+	move.w	d0,-(a7)
+	move.w	rt_irq_owed,d0
+	clr.w	rt_irq_owed
+	ori.w	#$8000,d0
+	move.w	d0,$dff09a
+	move.w	(a7)+,d0
+.rte:	rte
 
 ; ---- the chip registers (T8) ---------------------------------------------------------------
 ; Indexed and pointer accesses: d6.w is the guest address. The page's descriptor gives the
@@ -583,19 +764,10 @@ LATCH	macro
 	LATCH	antic_w_chbase,$49
 	LATCH	antic_w_nmires,$4f
 
-; NMIEN: the VBI's gate reads the latch (VbiDelivery.cpp). DLIs are not delivered yet, so a
-; write that enables them stops.
+; NMIEN: the VBI's and the DLIs' gates read the latch (VbiDelivery.cpp).
 antic_w_nmien:
 	move.b	d7,rt_chip_latch+$4e
-	bmi.s	.dli
 	rts
-.dli:	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
-	lea	stop_text7,a0
-	bra.w	stop_entry
-	section	.data,data
-stop_text7:	dc.b	"antic_w_nmien: DLIs enabled, and DLIs are not delivered yet",0
-	even
-	section	.text,code
 
 ; HITCLR clears the collision registers. Nothing reads them yet: every collision read stops
 ; until the collision model (docs/open-work.md).
@@ -684,8 +856,10 @@ rt_hle_pace_room:
 	rts
 
 ; The waits (T16 point 3), called when a5 reaches the limit in a3: a5's count into guest time with
-; the row's K, the spin while guest time is ahead of real time, a3 the next limit. a5 is 0 before
-; the call, so a VBI during the spin folds nothing twice. C (in X) is kept through the call.
+; the row's K, a3 the next limit, then the spin while guest time is ahead of real time
+; (rt_clock_spin). The spin calls C with the VBI masked and enables it between the calls, with
+; the guest's registers: a5 0, so that a VBI folds nothing twice, a3 the limit, A and X in d0
+; and d1, and C in X. C (in X) is kept through the call.
 WAIT	macro		; \1 entry, \2 the row (clock.cpp)
 \1:	movem.l	d0-d1,-(a7)
 	moveq	#0,d6
@@ -698,8 +872,18 @@ WAIT	macro		; \1 entry, \2 the row (clock.cpp)
 	jsr	rt_clock_wait
 	addq.l	#8,a7
 	movea.l	d0,a3
-	move.w	#$c000,rt_intena
-	movem.l	(a7)+,d0-d1
+.s\@:	jsr	rt_clock_spin		; with the VBI masked
+	move.l	d0,d7
+	movem.l	(a7),d0-d1		; A and X
+	move.l	d6,-(a7)
+	lsr.b	#1,d6			; C into X
+	move.l	(a7)+,d6		; (move keeps X)
+	move.w	#$c000,rt_intena	; a VBI here sees the guest's registers
+	tst.l	d7
+	beq.s	.d\@
+	move.w	#$4000,rt_intena
+	bra.s	.s\@
+.d\@:	movem.l	(a7)+,d0-d1
 	lsr.b	#1,d6			; X back
 	rts
 	endm
@@ -854,6 +1038,20 @@ rt_vbi_sp:	ds.l	1		; a7 in the deferred VBI
 rt_vbi_on:	ds.b	1		; guest code runs: the VBI may run guest code
 rt_vbi_pend:	ds.b	1		; a stop from the VBI waits for user mode
 g_inVbi:	ds.b	1		; the deferred VBI runs (clock.cpp)
+g_inDli:	ds.b	1		; a DLI handler runs (clock.cpp)
+rt_in_irq:	ds.b	1		; a handler runs inside the level-3 interrupt: a stop unwinds it
+rt_vbi_busy:	ds.b	1		; the deferred VBI or the presenter runs, at IPL 2
+rt_vbi_native:	ds.b	1		; the presenter runs: no guest register is live
+rt_vbi_nested:	ds.b	1		; a VBI in the presenter's conversions runs
+rt_dli_irq:	ds.b	1		; rt_in_irq and g_inVbi as the DLI found them
+rt_dli_vbi:	ds.b	1
+	even
+rt_irq_frame:	ds.l	1		; a7 at the interrupt's entry: its exception frame
+rt_os_level1:	ds.l	1		; exec's level-1 and level-2 autovectors (Takeover.cpp)
+rt_os_level2:	ds.l	1
+rt_irq_owed:	ds.w	1		; INTENA's VERTB and COPER, owed to guest code (rt_level12)
+rt_vbi_regs:	ds.l	1		; a7 after the VBI's delivery saved the registers
+g_vbiLate:	ds.l	1		; VBIs in the presenter's conversions: their frames dropped
 ; the last value written to each register, by its page offset: GTIA $00-$1F, POKEY $20-$2F,
 ; PIA $30-$33, ANTIC $40-$4F
 rt_chip_latch:	ds.b	$50

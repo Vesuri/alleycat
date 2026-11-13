@@ -40,14 +40,3 @@ GuestTime realNow()
     // the cycles wrap at 2^32 (40 minutes), as guest time's do: only differences matter
     return timeAdd(timeScale((int32_t)n, kFrame16), timeScale((int32_t)cck, kCck16));
 }
-
-void realWaitUntil(GuestTime t)
-{
-    *kIntena = 0xC000;
-    for (;;) {
-        GuestTime now = realNow();
-        if ((int32_t)(now.cyc - t.cyc) > 0 || (now.cyc == t.cyc && now.frac >= t.frac))
-            break;
-    }
-    *kIntena = 0x4000;
-}

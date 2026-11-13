@@ -55,7 +55,7 @@ ENTRIES = REPO / "src/runtime/entries.s"
 CLOCK = REPO / "src/runtime/clock.cpp"
 DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_wait_alley", "rt_hle_wait_room",
            "rt_hle_wait_title")
-CALLS = ("rt_clock_alley", "rt_clock_wait")
+CALLS = ("rt_clock_alley", "rt_clock_wait", "rt_clock_spin")
 FRAME, LINE, POLY = 29868, 114, 131071
 STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
 S = 0xF0
@@ -65,6 +65,7 @@ PLANTS = {
     "room-bound": ("asm", "\tcmpi.b\t#$80,d1\n", "\tcmpi.b\t#$7f,d1\n"),
     "alley-x": ("asm", "\tsub.b\td6,d1\n\trts\n", "\tsub.b\td7,d1\n\trts\n"),
     "wait-carry": ("asm", "\tlsr.b\t#1,d6\t\t\t; X back\n", "\tlsr.b\t#2,d6\t\t\t; X back\n"),
+    "spin-window": ("asm", "\tmovem.l\t(a7),d0-d1\t\t; A and X\n", "\tmoveq\t#0,d0\n"),
     "alley-turn": ("hle", None, None),
 }
 
@@ -150,6 +151,8 @@ class Side:
         self.waits: list[tuple] = []
         self.stop: str | None = None
         self.limit = 0
+        self.spin = 0           # the calls of rt_clock_spin that answer "not yet"
+        self.spins: list[dict] = []
         for n, a in pg.stub_at.items():
             c.write(a, b"\x4e\x75\x4e\x71")
             c.stubs[a] = self.stub(n)
@@ -196,6 +199,12 @@ class Side:
                 core.w("d0", self.limit)
                 return False
             return wait
+        if name == "rt_clock_spin":
+            def spin(core):
+                self.spins.append({r: core.r(r) for r in ("d0", "d1", "a3", "a5", "sr")})
+                core.w("d0", 1 if len(self.spins) <= self.spin else 0)
+                return False
+            return spin
         if name.startswith("rt_hle_wait_"):
             def hook(core):
                 self.waits.append((name, core.r("a5")))
@@ -383,6 +392,8 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
         for _ in range(16):
             a5 = rng.getrandbits(20)
             hs.limit = rng.getrandbits(16)
+            hs.spin = rng.choice((0, 0, 1, 3))
+            hs.spins = []
             rg = regs(rng, rng.getrandbits(8), a5)
             sr = 0x2700 | rng.getrandbits(1) << 4
             stop = hs.run(hle_pg.defined_at[name], {hle_pg.stub_at["T_NRET"]}, rg, ram, sr)
@@ -399,6 +410,18 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
                 d.append(f"a5 {c.r('a5'):#x} a3 {c.r('a3'):#x} (limit {hs.limit:#x})")
             if hs.waits != [(a5, row)]:
                 d.append(f"rt_clock_wait got {hs.waits}, want {[(a5, row)]}")
+            if len(hs.spins) != hs.spin + 1:
+                d.append(f"rt_clock_spin called {len(hs.spins)} times, want {hs.spin + 1}")
+            # each call after the first follows a window with the VBI enabled: the guest's A, X,
+            # a3, a5 and C there
+            for k, w in enumerate(hs.spins[1:]):
+                bad = [r for r in ("d0", "d1") if w[r] != rg[r]]
+                if w["a5"] != 0 or w["a3"] != hs.limit:
+                    bad.append("a3/a5")
+                if (w["sr"] >> 4 & 1) != (sr >> 4 & 1):
+                    bad.append("C")
+                if bad:
+                    d.append(f"spin window {k}: {', '.join(bad)} not the guest's")
             if d:
                 ck.fail(f"{name}: " + "; ".join(d))
             ck.count("wait entry cases")

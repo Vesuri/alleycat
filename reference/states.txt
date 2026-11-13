@@ -9,6 +9,8 @@ loading-screen   write $D403 = $BE   after=loading-colours # the OS VBI gives AN
 game-entry       pc    $932D                          # the $0400 mover's jump into the game
 title            pc    $748B         after=game-entry # the title's console-key poll loop starts
 play             pc    $6B73         after=title      # the alley's per-frame collision read: the first playable frame
+present-loading  frame 120     after=loading-screen # the loading screen, 60 frames up (the presenter's checks)
+present-title    frame 1320    after=title      # the title, 8 frames in (the presenter's checks)
 attract-early    frame 2400                           # the title's own animation, 1,088 frames in, no input
 attract-late     frame 7200                           # the same, 5,888 frames in
 room-0           pc    $1D33         after=play       # room 0 set up (the dispatch at $1C2A on $02A7 = 0)

@@ -4,9 +4,9 @@ A port of *Alley Cat* (Synapse Software, 1983) from the Atari 8-bit to the Amiga
 translating the original 6502 code to 68000 assembly. No game data is in this repository; the
 port uses your own copy of the original.
 
-Status: phase 5. The translated boot runs on the Amiga from your ATR to the game's entry, and
-the game runs on with its VBI and its guest clock until it first enables display-list
-interrupts, which are not delivered yet; nothing is shown yet.
+Status: phase 6. The translated boot runs on the Amiga from your ATR to the game's entry, and
+the game runs on with its VBI, its display-list interrupts and its guest clock. The loading
+screen and the title show; players and missiles, sound and input are not there yet.
 
 ## The original
 

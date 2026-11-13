@@ -164,6 +164,8 @@ uint8_t clockRandom(GuestTime t);
 void polyInit();
 // Whether a row waited lately (the unpaced rule, clock.cpp's rt_clock_vbi): for the host tests.
 void clockSetPaced(bool paced);
+// Whether a row waited in the last 4 VBIs: guest time is paced by the rows, not real time.
+bool clockPaced();
 // The pacing's counts, for the checks (make test-amiga).
 struct PaceStats {
     uint32_t waits[3];      // the waits called per row: alley, rooms, title
@@ -173,6 +175,7 @@ struct PaceStats {
     uint32_t calls66ba;     // alley turns that read VCOUNT $41
     uint32_t unpaced;       // VBIs that set guest time to real time (no row waits)
     uint32_t randoms, vcounts, wsyncs;      // the clock accesses of guest code
+    uint32_t lastWait;      // real time at the last wait, its cycles (the boot check's bound)
 };
 extern PaceStats g_pace;
 extern GuestTime g_realAtDelivery;
@@ -180,7 +183,82 @@ extern GuestTime g_realAtDelivery;
 // ---- real time (the platform's: RealTime.cpp on the Amiga) -------------------------------
 // In NTSC machine cycles since the takeover; callable with the VBI masked or not.
 GuestTime realNow();
-// Spins, with the VBI enabled, until real time reaches t; returns with it masked again.
-void realWaitUntil(GuestTime t);
-// Set by the delivery while the deferred VBI runs (entries.s).
+// A wait's spin (clock.cpp): its target, and whether it has not reached it yet.
+extern GuestTime g_spinTo;
+extern uint8_t g_spinning;
+// Set by the delivery while the deferred VBI runs, and while a DLI handler runs (entries.s).
 extern "C" uint8_t g_inVbi;
+extern "C" uint8_t g_inDli;
+
+// ---- the presenter (present.cpp, docs/runtime.md "The presenter") --------------------------
+// Atari scanlines 8-247 as Amiga lines 44-283, one slot of three 40-byte bitplanes each.
+const int kPresentFirst = 8;
+const int kPresentLines = 240;
+const int kPresentTop = 44;
+const int kPresentBytes = 40;
+const int kPresentPlane = kPresentLines * kPresentBytes;
+const int kPresentColours = 6;          // COLBK, COLPF0-3, mode 2's foreground
+const int kPresentMaxDli = 32;
+const int kPresentCopperWords = 4096;
+// Three copper lists: the copper runs the one COP1LC held at the last vertical blank, COP1LC may
+// already hold the next, and the presenter builds into the third.
+const int kPresentLists = 3;
+const int kPresentMaxChanges = 256;
+// Where the presenter writes: the planes (three of kPresentPlane bytes, contiguous) and the
+// copper lists, with their chip addresses (the platform's).
+struct PresentTarget {
+    uint8_t* planes;
+    uint32_t planesChip;
+    uint16_t* copper[kPresentLists];
+    uint32_t copperChip[kPresentLists];
+};
+extern PresentTarget g_present;
+// A frame's registers: the chip latch as the VBI's delivery left it, or before the frame's first
+// DLI when that comes first (a DLI preempts the deferred VBI and the presenter), and after each
+// DLI. Two: the frame being collected (g_presentCollect) and the one presented.
+struct PresentInput {
+    uint8_t top[0x50];
+    uint8_t dli[kPresentMaxDli][0x50];
+    uint8_t dlis;
+    uint8_t topTaken;           // top holds the frame's registers
+};
+extern PresentInput g_presentIn[2];
+extern uint8_t g_presentCollect;
+struct PresentStats {
+    uint32_t frames;            // frames presented
+    uint32_t converted;         // slots converted
+    uint16_t changes;           // colour changes in the last frame, the top's included
+    uint16_t dlis;              // DLI requests in the last frame's copper list
+    uint16_t copperWords[kPresentLists];
+    uint16_t shown;             // the copper list last shown (the platform sets it)
+    uint16_t built;             // 1 when the last call built a list, 0 when it changed nothing
+    uint32_t unchanged;         // the frames that changed nothing
+    uint16_t lines, maxLines;   // raster lines the last and the longest frame took (the platform's)
+    uint32_t recoloured;        // the frames that changed only colours: the copper list alone
+};
+extern PresentStats g_presentStats;
+// The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
+// on, the colour bytes of the six indexes (for the checks).
+struct PresentChange {
+    uint8_t line;
+    uint8_t colour[kPresentColours];
+};
+extern PresentChange g_presentChanges[kPresentMaxChanges];
+// At the vertical blank: the frame collected so far is the one to present, and the next starts.
+void presentSwap();
+// Builds the frame presentSwap froze into copper list `list` (0-2) and the planes, with the
+// guest memory as it is now; returns a loud stop's text, or 0. A frame that changes nothing
+// builds nothing (PresentStats.built 0), and the list on show stays.
+const char* presentFrame(int list);
+// presentFrame in two parts: the walk, the copper list and the marks cleared; then the lines
+// the walk found to convert, which may run with guest code preempting it (VbiDelivery.cpp).
+const char* presentBuild(int list);
+void presentConvert();
+// At a vertical blank while the presenter still runs: the frame collected so far is dropped,
+// and the next starts.
+void presentRestart();
+// The frame's registers: at the end of the VBI's delivery and before a DLI's handler, the first
+// of them takes the latch (entries.s).
+extern "C" void rt_present_top();
+// The registers after a DLI's handler.
+extern "C" void rt_present_dli();

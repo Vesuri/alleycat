@@ -3,7 +3,9 @@
 // start-up list, DMACON and INTENA saved before the first write to any of them, multitasking
 // off; and the restore in the reverse order. Changed from the donor: the level-3 autovector
 // itself is replaced, not exec's VERTB vector, because the VBI delivery needs the interrupt's
-// own frame (entries.s, rt_level3).
+// own frame (entries.s, rt_level3); and the level-1 and level-2 autovectors are wrapped
+// (rt_level1, rt_level2), so that a VBI or a DLI that comes in one of exec's handlers there waits
+// for the return to guest code, whose registers it needs.
 
 #include <proto/exec.h>
 #include <proto/graphics.h>
@@ -22,12 +24,17 @@ struct GfxBase* GfxBase = 0;
 volatile uint32_t g_vbiCount = 0;
 
 extern "C" void rt_level3();
+extern "C" void rt_level1();
+extern "C" void rt_level2();
+extern "C" void* rt_os_level1;
+extern "C" void* rt_os_level2;
+extern "C" uint16_t rt_irq_owed;
 
 static struct View* s_savedView = 0;
 static uint32_t* s_osCopperList = 0;
 static uint16_t s_savedDmacon = 0;
 static uint16_t s_savedIntena = 0;
-static void** s_level3 = 0;            // the level-3 autovector: VBR + $6C
+static void** s_level3 = 0;            // the level-1 to level-3 autovectors: VBR + $64 to $6C
 static void* s_savedLevel3 = 0;
 static bool s_taken = false;
 
@@ -56,10 +63,11 @@ bool takeover()
     WaitTOF();
     WaitTOF();
 
-    // No copper, bitplanes or sprites: the border colour only, until the presenter (item 17).
+    // No copper, bitplanes or sprites: the border colour only, until the presenter starts
+    // (Display.cpp's displayStart, after the takeover).
     AmigaHardware::setDMAChannels(DMAF_RASTER | DMAF_SPRITE | DMAF_COPPER, false);
-    // Nothing here consumes blit-done or the copper's interrupt; drop latched requests so the
-    // restore cannot fire one.
+    // Nothing here consumes blit-done, nor the copper's interrupt before the presenter starts;
+    // drop latched requests so the restore cannot fire one.
     AmigaHardware::setInterrupts(INTF_BLIT | INTF_COPER, false);
     AmigaHardware::clearInterruptRequests(INTF_BLIT | INTF_COPER);
     *color00Pointer = 0x000;
@@ -68,6 +76,11 @@ bool takeover()
     Disable();
     s_savedLevel3 = *s_level3;
     *s_level3 = (void*)rt_level3;
+    rt_irq_owed = 0;
+    rt_os_level1 = s_level3[-2];
+    rt_os_level2 = s_level3[-1];
+    s_level3[-2] = (void*)rt_level1;
+    s_level3[-1] = (void*)rt_level2;
     Enable();
     AmigaHardware::setInterrupts(INTF_VERTB, true);
     // Wait()-free from here to the restore.
@@ -79,12 +92,17 @@ bool takeover()
 void handBack()
 {
     if (s_taken) {
-        // 1. Our VBI off; 2. our display off; 3. the copper back on the OS's start-up list, run
+        // 0. exec's level-1 and level-2 autovectors back; 1. our VBI and DLIs off; 2. our display off; 3. the copper back on the OS's start-up list, run
         // at once (copinit restores the display registers; BPLCON3 by hand); 4. the level-3
         // autovector back before VERTB is enabled again; 5. DMA and interrupt enables as they
         // were; 6. multitasking and the View.
-        AmigaHardware::setInterrupts(INTF_VERTB, false);
-        AmigaHardware::clearInterruptRequests(INTF_VERTB);
+        Disable();
+        s_level3[-2] = rt_os_level1;
+        s_level3[-1] = rt_os_level2;
+        rt_irq_owed = 0;
+        Enable();
+        AmigaHardware::setInterrupts(INTF_VERTB | INTF_COPER, false);
+        AmigaHardware::clearInterruptRequests(INTF_VERTB | INTF_COPER);
         AmigaHardware::setDMAChannels(DMAF_COPPER | DMAF_RASTER | DMAF_SPRITE, false);
         const CopperList osCopperList(s_osCopperList);
         AmigaHardware::setCopperList(osCopperList, true);

@@ -90,6 +90,7 @@ void clockFold(uint32_t a5, uint32_t k16)
 }
 
 void clockSetPaced(bool paced) { s_vbisSinceWait = paced ? 0 : kPaced; }
+bool clockPaced() { return s_vbisSinceWait < kPaced; }
 
 uint8_t clockVcount(GuestTime t)
 {
@@ -129,6 +130,8 @@ extern "C" uint8_t rt_clock_vcount(uint32_t a5, uint32_t d6)
     g_pace.vcounts++;
     if (g_inVbi)
         rt_stop_service("VCOUNT read in the deferred VBI");
+    if (g_inDli)
+        rt_stop_service("VCOUNT read in a DLI");
     return clockVcount(guestTime(a5, (uint16_t)d6));
 }
 
@@ -137,6 +140,8 @@ extern "C" uint8_t rt_clock_random(uint32_t a5, uint32_t d6)
     g_pace.randoms++;
     if (rt_chip_latch[0x28] & 0x80)         // AUDCTL: poly9, never selected (external-surface.md)
         rt_stop_service("RANDOM read with AUDCTL's poly9 selected");
+    if (g_inDli)
+        rt_stop_service("RANDOM read in a DLI");
     if (g_inVbi)
         return clockRandom(timeAdd(g_guest, timeScale(timeDiff(realNow(), g_realAtDelivery),
                                                        0x10000)));
@@ -148,6 +153,8 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
     g_pace.wsyncs++;
     if (g_inVbi)
         rt_stop_service("WSYNC written in the deferred VBI");
+    if (g_inDli)
+        rt_stop_service("WSYNC written in a DLI");
     GuestTime t = guestTime(a5, (uint16_t)d6);
     GuestTime next = {t.cyc - mod16(t.cyc, kLine) + kLine, 0};
     // g_guest moves by next - t, so that the same a5 - d6 gives next
@@ -192,9 +199,28 @@ extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_
     }
 }
 
-// A pacing row's wait: fold a5's count with the row's K, which becomes the current one; spin
-// while guest time is ahead of real time; drop the lag past one NTSC frame. Returns the limit
-// for a3: the count from a5 = 0 at which guest time can next be ahead.
+// The spin of a wait that found guest time ahead: 1 while real time has not reached g_spinTo.
+// The wait entry (entries.s) calls it with the VBI masked and enables the VBI between calls,
+// where the registers are the guest's: an interrupt inside C code would take C's a3 and a5 for
+// the guest's.
+GuestTime g_spinTo = {0, 0};
+uint8_t g_spinning = 0;
+extern "C" uint32_t rt_clock_spin()
+{
+    if (!g_spinning)
+        return 0;
+    GuestTime now = realNow();
+    if ((int32_t)(now.cyc - g_spinTo.cyc) > 0 ||
+        (now.cyc == g_spinTo.cyc && now.frac >= g_spinTo.frac)) {
+        g_spinning = 0;
+        return 0;
+    }
+    return 1;
+}
+
+// A pacing row's wait: fold a5's count with the row's K, which becomes the current one; when
+// guest time is ahead of real time, the spin to it (rt_clock_spin); drop the lag past one NTSC
+// frame. Returns the limit for a3: the count from a5 = 0 at which guest time can next be ahead.
 extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
 {
     static const uint32_t ks[3] = {kKAlley, kKRoom, kKTitle};
@@ -208,10 +234,13 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
         g_pace.entered[row]++;
     }
     s_vbisSinceWait = 0;
-    int32_t lag = timeDiff(realNow(), g_guest);
+    GuestTime real = realNow();
+    g_pace.lastWait = real.cyc;
+    int32_t lag = timeDiff(real, g_guest);
     if (lag < 0) {
         g_pace.spins[row]++;
-        realWaitUntil(g_guest);
+        g_spinTo = g_guest;
+        g_spinning = 1;
         return 0;
     }
     if (lag > (int32_t)kFrame) {

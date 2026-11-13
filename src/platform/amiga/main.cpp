@@ -23,7 +23,7 @@ static const char* const kAtrName = "AlleyCat.atr";
 extern "C" int _start();
 
 // ---- output ------------------------------------------------------------------------------
-static char s_line[160];
+static char s_line[256];
 static uint16_t s_len = 0;
 
 static void out(const char* s)
@@ -115,6 +115,9 @@ static void report(uint16_t kind)
     }
     out(" $41=");
     outHex(g_pace.calls66ba, 6);
+    out(" lastwait=");
+    outHex(g_pace.lastWait, 8);
+    out(clockPaced() ? " paced=1" : " paced=0");
     flush();
     out("AlleyCat: clock: unpaced=");
     outHex(g_pace.unpaced, 6);
@@ -124,6 +127,30 @@ static void report(uint16_t kind)
     outHex(g_pace.vcounts, 6);
     out(" wsync=");
     outHex(g_pace.wsyncs, 6);
+    flush();
+    // the presenter and the DLIs: frames presented, slots converted, DLIs delivered, the last
+    // frame's DLI requests and colour changes, and the VERTBs that came while the deferred VBI
+    // or the presenter still ran
+    out("AlleyCat: present: frames=");
+    outHex(g_presentStats.frames, 6);
+    out(" unchanged=");
+    outHex(g_presentStats.unchanged, 6);
+    out(" recoloured=");
+    outHex(g_presentStats.recoloured, 6);
+    out(" converted=");
+    outHex(g_presentStats.converted, 6);
+    out(" dlis=");
+    outHex(g_dliCount, 6);
+    out(" requests=");
+    outHex(g_presentStats.dlis, 2);
+    out(" changes=");
+    outHex(g_presentStats.changes, 2);
+    out(" lines=");
+    outHex(g_presentStats.lines, 4);
+    out(" max=");
+    outHex(g_presentStats.maxLines, 4);
+    out(" late=");
+    outHex(g_vbiLate, 6);
     flush();
 }
 
@@ -169,6 +196,8 @@ int main()
     rt_guest = (uint8_t*)AllocMem(0x10000, MEMF_ANY | MEMF_CLEAR);
     if (!rt_guest)
         rc = fail("the guest memory does not fit");
+    else if (!displayAlloc())
+        rc = fail("the display's chip memory does not fit");
     else if (!atrLoad(kAtrName, g_atr, why))
         rc = fail(kAtrName, why);
     else {
@@ -185,6 +214,7 @@ int main()
             handBack();
             rc = fail("graphics.library does not open");
         } else {
+            displayStart();
             uint16_t kind = rt_run(label);
             handBack();
             report(kind);
@@ -192,6 +222,7 @@ int main()
         }
     }
     atrFree(g_atr);
+    displayFree();
     if (rt_guest)
         FreeMem(rt_guest, 0x10000);
     CloseLibrary((struct Library*)DOSBase);

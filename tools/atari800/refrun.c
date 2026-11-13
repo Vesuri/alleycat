@@ -483,7 +483,8 @@ static void reach(State *s, const char *why)
 	requested_left--;
 }
 
-/* The first frame drawn wholly after the state: 384x240 PPM. */
+/* The first frame drawn wholly after the state: 384x240, as a PPM and as the Atari colour bytes
+   GTIA put out (frame.bin, one byte a pixel, the screen buffer itself). */
 static void write_frame(const State *s)
 {
 	char dir[1024];
@@ -491,6 +492,10 @@ static void write_frame(const State *s)
 	int i;
 	FILE *f;
 	state_dir(s, dir, sizeof dir);
+	f = open_out(dir, "frame.bin", "wb");
+	for (i = 0; i < Screen_WIDTH * Screen_HEIGHT; i++)
+		fputc(src[i], f);
+	fclose(f);
 	f = open_out(dir, "frame.ppm", "wb");
 	fprintf(f, "P6\n%d %d\n255\n", Screen_WIDTH, Screen_HEIGHT);
 	for (i = 0; i < Screen_WIDTH * Screen_HEIGHT; i++) {
@@ -499,6 +504,22 @@ static void write_frame(const State *s)
 		fputc((c >> 8) & 0xff, f);
 		fputc(c & 0xff, f);
 	}
+	fclose(f);
+}
+
+/* --frames FIRST:LAST: every frame of the range as frames/NNNNN.bin, the colour bytes only. */
+static unsigned long frames_first = 1, frames_last = 0;
+
+static void write_range_frame(void)
+{
+	char dir[1024], name[32];
+	const UBYTE *src = (const UBYTE *) Screen_atari;
+	FILE *f;
+	snprintf(dir, sizeof dir, "%s/frames", out_dir);
+	mkdir_p(dir);
+	snprintf(name, sizeof name, "%05lu.bin", frame_no);
+	f = open_out(dir, name, "wb");
+	fwrite(src, 1, (size_t) Screen_WIDTH * Screen_HEIGHT, f);
 	fclose(f);
 }
 
@@ -709,7 +730,8 @@ static void usage(void)
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
 	        "              [--trace pc,irq,io,code,host] [--survey SPLIT] [--config FILE]\n"
-	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n");
+	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n"
+	        "              [--frames FIRST:LAST]\n");
 	exit(EXIT_USAGE);
 }
 
@@ -742,6 +764,10 @@ int main(int argc, char **argv)
 		else if (!strcmp(o, "--budget-display")) budget_display_path = argv[++i];
 		else if (!strcmp(o, "--seed")) { if (!parse_num(argv[++i], &seed)) usage(); }
 		else if (!strcmp(o, "--max-frames")) { if (!parse_num(argv[++i], &max_frames)) usage(); }
+		else if (!strcmp(o, "--frames")) {
+			if (sscanf(argv[++i], "%lu:%lu", &frames_first, &frames_last) != 2 || frames_last < frames_first)
+				usage();
+		}
 		else usage();
 	}
 	if (!atr || !out_dir || !states_path || !stop || !config)
@@ -834,7 +860,8 @@ int main(int argc, char **argv)
 	           "machine 800 48K, os altirra, video %s, sio patch off, seed %lu\n", video, seed);
 	fclose(f);
 
-	for (frame_no = 0; frame_no < max_frames && (requested_left > 0 || images_pending()); frame_no++) {
+	for (frame_no = 0; frame_no < max_frames
+	     && (requested_left > 0 || images_pending() || frame_no <= frames_last); frame_no++) {
 		for (i = 0; i < n_states; i++)
 			if (states[i].kind[0] == 'f' && armed(&states[i]) && states[i].count == frame_no)
 				reach(&states[i], "frame");
@@ -855,6 +882,8 @@ int main(int argc, char **argv)
 		for (i = 0; i < n_states; i++)
 			if (states[i].frame_pending && --states[i].frame_pending == 0)
 				write_frame(&states[i]);
+		if (frame_no >= frames_first && frame_no <= frames_last)
+			write_range_frame();
 		if (crashed)
 			break;
 	}

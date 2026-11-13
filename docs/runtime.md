@@ -4,11 +4,12 @@ The hand-written runtime the translated program runs on, on the Amiga. The trans
 each contract is in [translator design](translator-design.md) (T4–T13), and the build is in [Amiga
 build](amiga-build.md). Built so far: the ATR, the guest memory, the OS's cold start and disk
 boot, SIOV, the stops, the takeover, the VBI with the OS's VBI services, SETVBV and XITVBV, the
-quit, the chip registers the game writes, and pacing: the guest clock, RANDOM, VCOUNT, WSYNC and
-the waits. With them the translated boot runs from the boot record's entry to the game's entry
-at `$932D`, and the guest RAM there equals the reference's (`make test-amiga`). The VBI then
-advances RTCLOK, so the game gets past `wait_frame` (`$733D`), reads RANDOM on the guest clock,
-and runs on to where it first enables DLIs, which are not delivered yet (open work).
+quit, the chip registers the game writes, pacing (the guest clock, RANDOM, VCOUNT, WSYNC and
+the waits), the DLIs, and the presenter. With them the translated boot runs from the boot
+record's entry to the game's entry at `$932D`, and the guest RAM there equals the reference's
+(`make test-amiga`). The VBI then advances RTCLOK, so the game gets past `wait_frame`
+(`$733D`) and reads RANDOM on the guest clock. The loading screen and the title, with its DLIs,
+show as atari800 shows them.
 
 ## Layout
 
@@ -16,7 +17,9 @@ and runs on to where it first enables DLIs, which are not delivered yet (open wo
 |---|---|
 | `src/platform/amiga/main.cpp` | the program: the ATR, the guest memory, the cold start, the takeover, the run, the report |
 | `src/platform/amiga/Takeover.cpp` | taking the machine and giving it back |
-| `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label |
+| `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label, the presenter's run, the DLI's handler |
+| `src/platform/amiga/Display.cpp` | the presenter's chip memory, its DMA and the copper interrupt, COP1LC |
+| `src/runtime/present.cpp`, `palette.h` | the presenter: the display-list walk, the conversions, the copper list |
 | `src/runtime/runtime.h` | the guest memory, the guest CPU at entry, the stop record, the services' declarations |
 | `src/runtime/entries.s` | every entry the generated program references: `rt_run`, the stops, the OS entries, the chip registers' entries and their indexed and pointer paths, `rt_intena`; and the level-3 autovector, `rt_level3` |
 | `src/runtime/atr.cpp`, `sha256.cpp` | the ATR through DOS and its SHA-256 check |
@@ -31,6 +34,10 @@ and runs on to where it first enables DLIs, which are not delivered yet (open wo
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
+| `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
+| `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
+| `tools/copper_decode.py` | a frame from a copper list and its bitplanes, as the display shows it |
+| `tools/amiga_present_check.py` | the A500's presented frames against atari800's |
 
 ## The program
 
@@ -93,6 +100,9 @@ code (O7), in two parts:
   MEASURED: a variant disk (another DOSINI, four boot sectors, and different sectors 2–4)
   changes exactly DOSINI, BUFADR, CHKSUM, CAUX1 and DAUX1. Besides those, it changes only RTCLOK
   and page one below S.
+- **The OS character set** is AltirraOS's, at `$E000` (O9): `tools/atari_font.py` takes it
+  from the pinned atari800 tarball into `build/font/font.cpp` at build time. The presenter shows
+  it at CHBASE `$E0`, and the game copies glyphs from it.
 - **The registers at the entry** are the reference's: A `$07`, X `$F9`, Y `$FF`, S `$FB`, P
   `$30`. They were the same with the variant disk.
 - **NMIEN** is `$40`, the VBI only. DERIVED: RTCLOK advances through the boot on the reference,
@@ -137,8 +147,7 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   AUDCTL's latch). The presenter, the sound and
   the serial and keyboard model will read the latch. `tools/runtime_entries_check.py` holds each
   latch's index against the register's address in `chips.py`.
-- **NMIEN** latches too, and the VBI's gate reads it. A write that enables DLIs stops, since
-  DLIs are not delivered yet.
+- **NMIEN** latches too, and the VBI's and the DLIs' gates read it.
 - **HITCLR** does nothing: every collision read stops until the collision model.
 - **Reads with a constant value**, MEASURED in the game on every tape: CONSOL `$07` (no
   console key) and ALLPOT `$FF` (read once through a drawing routine's pointer).
@@ -153,7 +162,7 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   the shadows the VBI copies them to; NMIST at every VBI on the tapes. A read without a value
   stops.
 - **A pointer access** in the chip page goes to the indexed path. Any other is a stop: a ROM
-  read, since the font is not loaded yet, and a store into ROM.
+  read through a pointer, and a store into ROM.
 - **`rt_intena`** is the Amiga's INTENA (`$DFF09A`), an absolute symbol, for T13's masked
   shifts.
 
@@ -185,15 +194,20 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   that do not read `$41` natively and leaves the turn that does to the translated code;
   `rt_hle_pace_room` the rooms' DEX/BPL loop. The waits `rt_hle_wait_alley`, `_room` and
   `_title` are cold calls from the hooks, taken when `a5` reaches `a3`.
-- **The wait** folds, then: guest time ahead of real time spins (the VBI enabled) until real
-  time reaches it; behind by more than one NTSC frame, the lag past one frame is dropped
-  (O10). `a3` becomes the lag / K, the count at which guest time can next be ahead.
+- **The wait** folds, then: behind by more than one NTSC frame, the lag past one frame is
+  dropped (O10), and `a3` becomes the lag / K, the count at which guest time can next be
+  ahead; guest time ahead of real time spins until real time reaches it. The spin is the wait
+  entry's loop (`rt_clock_spin`): each call runs with the VBI masked, and the VBI is enabled
+  between them, where the registers are the guest's (`a5` 0, `a3` the limit, A and X, C in X).
+  An interrupt inside C code would take C's `a3` and `a5` for the guest's, fold a pointer into
+  guest time and lower C's `a3` (MEASURED: the title's first spin did, before the loop).
 - **Unpaced screens.** Where no wait has run for 4 VBIs, the VBI sets guest time to real time;
   the first wait of a paced screen does the same. Without this, the screens without a row,
   which wait on RTCLOK at the 68000's speed, ran guest time 3.5 times ahead of real time on the
   boot (MEASURED, before the rule).
 - **The report** prints guest and real time, the waits, spins and dropped cycles per row, the
-  `$66BA` calls, the unpaced VBIs and the RANDOM, VCOUNT and WSYNC counts.
+  `$66BA` calls, the real time at the last wait and whether a row waited in the last 4 VBIs,
+  the unpaced VBIs and the RANDOM, VCOUNT and WSYNC counts.
 
 `make test-pace` (`tools/pace_check.sh`):
 
@@ -207,18 +221,20 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
      and memory must be equal;
    - `pace_room` for every A: A, X and the clock;
    - the three hooks to the next leader, due and not due; the wait entries: the registers and
-     the X bit kept, `a5` 0, `a3` the limit;
+     the X bit kept, `a5` 0, `a3` the limit, and between the spin's calls the guest's A, X,
+     `a3`, `a5` and C;
    - the flags live at the exits are compared too, and MEASURED none are;
    - the clock's functions against Python: the time scale exactly, VCOUNT, RANDOM against the
      polynomial's bit recurrence (s[n+17] = s[n] ⊕ s[n+5], from all ones), WSYNC, the wait's
      spin, drop and limit, the unpaced rule, the deferred VBI.
-4. The plants, each of which must fail: four in the runtime's text and the rows (the room's
-   bound, the alley's X, the wait's X bit, a turn's cycles), and ten in `clock.cpp`.
+4. The plants, each of which must fail: five in the runtime's text and the rows (the room's
+   bound, the alley's X, the wait's X bit, the spin's A and X, a turn's cycles), and eleven in
+   `clock.cpp`.
 
 MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
 and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC and 400
-wait cases: no mismatch, and every plant failing. On the A500 no paced screen is reached yet:
-the run stops at the title's DLIs first (below).
+wait cases: no mismatch, and every plant failing. On the A500 the title is paced by its row
+(the boot check, below).
 
 ## The VBI
 
@@ -236,12 +252,31 @@ way out), it also:
      6 bytes below the interrupted S, for the 6502's frame and the dispatch's A, X and Y. Those
      6 bytes are not written (T13);
    - the handler returns natively, from its RTI or through `os_xitvbv`;
-4. restores everything, as the RTI's P and XITVBV's pulls would, and returns to the interrupted
+4. records the registers the next frame starts with, and presents the frame that ended (below,
+   "The presenter");
+5. restores everything, as the RTI's P and XITVBV's pulls would, and returns to the interrupted
    instruction.
 
-The deferred VBI runs in supervisor mode at level 3, so no other VBI or level-2 interrupt runs
-inside it. A DLI would have to (the game's VBI can run into the next frame); that is the DLIs'
-work (open work).
+**Nesting** (T13). The OS's VBI runs at IPL 3. The deferred VBI and the presenter run at IPL 2,
+so a DLI's copper interrupt preempts them, as the Atari's NMIs preempt the VBI. In the
+presenter, which holds no guest register, the DLI takes the registers the VBI saved. VERTB is
+masked in the deferred VBI and the presenter's build, and enabled in its conversions. A VBI that
+preempts them runs the OS's VBI and the deferred VBI with the saved registers, drops the frame
+it ends (`presentRestart`), and returns into the conversions (`rt_vbi_nested`). The report's
+`late` counts these VBIs. A VBI or a DLI that comes in one of exec's level-1 or level-2 handlers
+holds none of the guest's registers. It is owed: its enable goes off with the request kept, and
+on the handler's return to guest code the wrapper turns it on again (below, "Takeover"). MEASURED:
+before the wrappers, a VBI in exec's level-2 handler folded the ROM's `a5` (`$FBCC30`) as a cycle count
+into guest time at the 20th vertical blank.
+
+**The DLIs.** The presenter's copper list requests a copper interrupt at each DLI's scanline
+(below). `rt_level3` then runs `rt_dli_service`. When NMIEN bit 7 is set, it finds VDSLST's
+handler in the dispatch table; a VDSLST that is no translated handler stops. Before the
+handler, the frame's registers are taken if the VBI's delivery has not taken them yet
+(`rt_present_top`), and after it, the latch is recorded for the presenter (`rt_present_dli`).
+The handler starts as the OS's NMI dispatch leaves it (`BIT NMIST`, `$9F`, then `JMP
+(VDSLST)`): N set, V clear, Z from A AND `$9F`, I set, D and C as interrupted, `a4` 3 bytes
+down. RANDOM, VCOUNT and WSYNC in a handler are loud stops.
 
 **A stop from the VBI**, a quit or a service stop, cannot leave from inside the interrupt. The
 delivery puts `stop_vbi` in the frame's PC and returns into it, in user mode with the
@@ -300,6 +335,65 @@ any other way, with another `a7` than the deferred VBI's, it stops.
 MEASURED: 2,240 cases over 28 states, among them 527 deferred VBIs, 855 XITVBVs and 395 SETVBVs,
 with no difference, and each plant failing.
 
+## The presenter
+
+`present.cpp` builds the Amiga frame from what the translated code wrote to ANTIC and GTIA; it
+is shared with the host model. `Display.cpp` holds its chip memory and DMA, and `VbiDelivery.cpp`
+(`rt_vbi_present`) runs it at every vertical blank, once `displayAlloc` has given it chip
+memory; a program without a display, such as `make test-amiga`'s stop plant, builds nothing.
+
+- **Its input** is the frame that ended, frozen at the VBI (`presentSwap`): the chip latch as the
+  VBI's delivery leaves it, or as the first DLI finds it when a DLI preempts the deferred VBI;
+  the latch after each DLI's handler, up to 32; and the guest memory at the build.
+- **The display:** three lowres bitplanes, one 40-byte slot per Atari scanline 8–247 at Amiga
+  line 44 + s − 8, a modulo of 0, BPLCON0 `$3200`. The colour indexes: 0 COLBK (the border
+  too), 1–4 COLPF0–3, 5 mode 2's foreground (COLPF2's hue, COLPF1's luminance), through
+  `kAtariPalette` ([donor changes](donor-changes.md)).
+- **The walk** reads the display list from DLIST each frame (T9: display lists are not marked):
+  modes 2, 4, 6, 7 and 8, blank lines, JMP and JVB. Each instruction's lines are converted again
+  when their key changes (the mode, the lines, the address, CHBASE, CHACTL) or a granule they
+  read is marked (T9): their screen bytes, or a glyph they use, as a bitmap per line against
+  the character set's marked glyphs. The conversions are lookup tables per glyph byte. Loud
+  stops: another mode, HSCROL or VSCROL, a DLI on a jump, a GTIA mode, CHACTL's vertical
+  reflection, a playfield width other than normal, more than 8 character sets in a frame.
+- **Three tiers:** a frame whose registers, display list and marks are the same as the last
+  built builds nothing; one whose colours alone differ builds the copper list alone; any other
+  is walked.
+- **The copper list:** the display's set-up and the top's colours, then at each DLI's scanline a
+  WAIT, the copper interrupt (`MOVE INTREQ,#$8010`), and from the next line the colours its
+  handler left: a DLI's registers take effect from the scanline after its own, as ANTIC raises
+  the NMI at the last line of the instruction. Three lists: a frame is built into the one the
+  copper neither runs nor ran before the last change, and shows from the next vertical blank
+  (COP1LC).
+- **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
+  it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
+  VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next
+  frame, so no write is lost between the walk's read of a mark and its clearing.
+
+`make test-present` (`tools/present_check.sh`):
+
+1. `present.cpp` built for the host with `tests/present_shim.cpp`.
+2. The reference to the frame states `present-loading` and `present-title`, with the io and irq
+   traces.
+3. `tests/present_diff.py` rebuilds each frame's input from the traces, presents it, decodes the
+   copper list and the planes (`tools/copper_decode.py`), and compares the frame with atari800's
+   colour bytes (`frame.bin`), less what players and missiles cover (open work): each pixel's
+   colour byte and its 12-bit colour, and the copper's DLI lines. Then the marks: a frame with
+   none builds nothing, and a marked screen byte or glyph converts its slots again and equals a
+   fresh build. Then the colours: every colour register changed builds the copper list alone
+   and equals a fresh build.
+4. Six plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line, the
+   glyph marks, the recolour tier, a skipped conversion.
+
+MEASURED: the loading screen, 92,160 pixels, and the title, 92,068 pixels with 92 under players
+and missiles, with DLIs at scanlines 75, 91, 119 and 209 and the copper's on them: no
+difference, and every plant failing.
+
+On the A500 (`make test-amiga`, below), the title runs slower than on the Atari (O6), and the
+presenter's conversions with it: MEASURED, the longest presenter run was 5,971 and 6,063 lines,
+19 frames, on two runs, in the title's first conversions, and 76 frames were dropped by the
+600th vertical blank. Item 25 weighs the cost.
+
 ## Takeover
 
 Rescue on Fractalus's plumbing ([donor changes](donor-changes.md)). After the DOS work, it saves
@@ -308,10 +402,16 @@ Then it turns off copper, bitplane and sprite DMA, leaving only the border colou
 masks the blitter and copper interrupts, replaces the level-3 autovector (VBR + `$6C`; the VBR
 only on a 68010 or later) with `rt_level3`, and turns off multitasking with `Forbid`. Exec's
 level-3 handler would not do: the delivery needs the interrupt's own frame and every register.
+It also wraps the level-1 and level-2 autovectors (`rt_level1`, `rt_level2`): exec's handler
+runs as from the interrupt, and returns into `rt_level12`, which on the way back to guest code
+(user mode) turns on the VBI and DLI owed meanwhile, with the CPU's mask up until the `rte`.
+PORTS stays on exec's chain: FS-UAE's host filesystem needs it (AmigaXDev's hardware reference).
+The presenter's display starts after the takeover (`displayStart`): the copper on a blank list,
+copper and bitplane DMA, the copper interrupt.
 
 `handBack` undoes this in the reverse order:
 
-1. VERTB off;
+1. exec's level-1 and level-2 autovectors back, then VERTB and the copper interrupt off;
 2. the display off;
 3. the copper back on `copinit`, run at once, with BPLCON3 set by hand;
 4. the autovector restored;
@@ -322,11 +422,17 @@ level-3 handler would not do: the delivery needs the interrupt's own frame and e
 
 `make test-amiga` runs `tools/amiga_boot.sh`:
 
-1. The reference runs to boot-loader and game-entry, NTSC.
-2. `amiga/diag_run.sh` runs `amiga/boot.gdb`, which breaks at the first instruction of `b_0706`
-   and of `g_932D`. At each, it records A, X, Y, S, D and I and dumps the 64 KB of guest memory
-   (`a6 − $8000`).
-   Then it runs on to the next stop and records the vertical blanks, RTCLOK and the stop.
+1. The reference runs to boot-loader, game-entry, present-loading and present-title, NTSC, with
+   the io and irq traces and frames 1313–1360 (`--frames`).
+2. `amiga/diag_run.sh` runs `amiga/boot.gdb` with `QUITAFTER=600`. It breaks at the first
+   instruction of `b_0706` and of `g_932D`; at each, it records A, X, Y, S, D and I and dumps the
+   64 KB of guest memory (`a6 − $8000`). At the frame wait's return it records the vertical
+   blanks and RTCLOK, and dumps the presenter's copper list on show and its planes: the loading
+   screen. From the title's first console poll (`$748B`) it breaks at each VBI (`rt_vbi_service`,
+   at IPL 3, before the presenter) and dumps the guest memory. The title's dump is at the first VBI, from the sixth on, whose
+   presenter converted nothing and was not preempted, with the copper list on show requesting 4
+   DLIs and 4 delivered in each of the two frames before: every slot on show is then converted
+   from the memory dumped at that VBI's start. Then it runs on to the stop.
 3. `tools/amiga_boot_check.py` checks the recorded states. Both must be recorded, and at each:
    - the RAM must equal the reference's under the runtime image's rule: a differing byte passes
      only inside a named OS range, written there by the OS;
@@ -339,22 +445,41 @@ level-3 handler would not do: the delivery needs the interrupt's own frame and e
    delivery. The wait must return (`$7343`), and RTCLOK must have advanced there once per
    vertical blank counted, at least once. The game later writes RTCLOK itself, so the count
    ends at the wait. The run must then go on to a stop. The program's report must show RANDOM
-   read on the guest clock and the unpaced rule run, a stop that is not a clock entry, and
-   guest time within two PAL frames of real time.
-4. The controls, each of which must fail:
+   read on the guest clock and the unpaced rule run, and a stop that is not a clock entry. Guest
+   time at its last fold may be behind the real time of the report by what the clock allows:
+   with no wait in the last 4 VBIs, less than two PAL frames; on a paced screen, which the A500
+   may not keep pace with (O6), one NTSC frame, the most a wait leaves, plus the real time since
+   the last wait.
+4. `tools/amiga_present_check.py` decodes each dump (`tools/copper_decode.py`) and compares it
+   with atari800's colour bytes through `kAtariPalette`:
+   - the loading screen with the reference's frame at game-entry, which must equal
+     present-loading's: the screen is still;
+   - the title with frames 1313–1360, on the pixels they all agree on (the title cycles colours
+     and walks a cat), less what players and missiles cover at present-title. Its screen memory
+     differs from the reference's, since its pace and the guest clock's RANDOM do: of each mode
+     line's byte columns, only those whose screen byte and the glyph rows it shows are equal in
+     the two memories are compared, and the display lists must be equal.
+
+   Each must compare at least 90% of the frame with no difference, with the copper's DLI
+   requests on the reference's DLI lines, and the title with DLIs delivered.
+5. The controls, each of which must fail:
    - `tabmap`: a cold-start constant the game reads (lives);
    - `sector`: a moved sector shifted by a byte;
    - `coldst`: the loader's COLDST;
    - `x`: the X register;
-  - `vbi`: one vertical blank without its RTCLOK tick;
-  - `random`: no RANDOM read.
+   - `vbi`: one vertical blank without its RTCLOK tick;
+   - `random`: no RANDOM read;
+   - `lag`: guest time three PAL frames further behind;
+   - the presenter's `shift` (the title a pixel to the left), `colour` (one colour of the loading
+     screen changed) and `dli` (the title's first DLI request dropped).
 
 MEASURED: both states equal the reference outside the named ranges. At boot-loader only RTCLOK+2
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
-returns after 1 vertical blank, RTCLOK +1. 22 vertical blanks later, after 294 unpaced VBIs, the
-game stops where it enables DLIs (NMIEN `$C0`, the title's). The RANDOM reads before it were 794
-and 839 on two runs, and guest time at its last fold was 21,865 and 20,942 cycles behind the real
-time of the report: guest time follows the emulator's real time there, so these vary. No wait runs, VCOUNT and
-WSYNC are not reached, and the report does not count SETVBV calls; `make test-os` holds the
-deferred VBI's path.
+returns after 1 vertical blank, RTCLOK +1. The loading screen: 92,160 pixels, no difference. The
+title, at the 408th vertical blank after 84 DLIs: 85,622 and 86,518 pixels on two runs (92.9%
+and 93.9%), no difference, the copper's DLI requests at scanlines 75, 91, 119 and 209, as on
+the reference; 4,800 and 3,904 pixels were left out for the different screen memory. At the
+quit, guest time was 52,306 and 76,585 cycles behind real time on two runs, the second 57,104
+cycles after the last wait. VCOUNT and WSYNC are not reached, and the report does not count
+SETVBV calls; `make test-os` holds the deferred VBI's path.

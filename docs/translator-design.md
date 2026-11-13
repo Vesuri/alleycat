@@ -415,6 +415,24 @@ writes are MEASURED and classified ([static map](static-map.md),
     again, for the dispatch's A, X and Y. I is clear, from stage 2's CLI. MEASURED against the
     ROM by `make test-os` ([runtime](runtime.md), "The VBI").
 - RTI and XITVBV return to the delivery, which restores what it saved.
+- **Nesting, as the Atari's NMIs nest.** On the Atari a DLI's NMI preempts the deferred VBI,
+  and the next VBI comes whatever the last one still does. On the Amiga, VERTB and the copper
+  interrupt are both level 3, so the delivery lowers the mask:
+  - the deferred VBI runs at IPL 2, VERTB masked: a DLI preempts it, with the deferred VBI's
+    registers;
+  - the presenter runs after it, also at IPL 2. A DLI preempts it with the registers the VBI
+    saved, since the presenter holds no guest register. Its build runs with VERTB masked, its
+    conversions with VERTB enabled. A VBI that preempts them runs the OS's VBI and the
+    deferred VBI with the saved registers too, drops the frame being collected, and returns
+    into the conversions; the presenter does not run again inside itself.
+  - An interrupt that comes in one of exec's level-1 or level-2 handlers finds none of the
+    guest's registers. The VBI or DLI stays requested with its enable off, owed. The level-1
+    and level-2 autovectors are wrapped while the machine is taken: exec's handler runs, and on
+    its return to guest code the owed enables come back, so the interrupt comes at the guest's
+    next instruction. PORTS stays on exec's chain (FS-UAE's host filesystem needs it).
+  - Runtime C code never runs with interrupts enabled, since an interrupt would take its
+    registers for the guest's: the waits' spin enables them only between its calls
+    ([runtime](runtime.md), "Pacing").
 - **The frame bytes are not written exactly.** The delivery cannot know the guest PC at an
   arbitrary 68000 instruction, and it doesn't need to. DERIVED:
   - No handler reads its frame, since there is no TSX and every handler runs at depth ≥ 0.
@@ -651,7 +669,7 @@ oracle](cpu-oracle.md)).
 ## Components
 
 Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`,
-`interp`, the host 68000 core and the 68000 backend. The runtime is being built in phase 5
+`interp`, the host 68000 core and the 68000 backend. The runtime is being built in phase 6
 ([open work](open-work.md)). Copied where [donors](donors.md) says the donor module is
 neutral; the rest is new.
 

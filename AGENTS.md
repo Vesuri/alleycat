@@ -4,9 +4,9 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: phase 5
-(first vertical slice); phases 1–4, the reference loop, the static and live map, the 6502
-semantics and the 68000 backend, are done. Read `docs/open-work.md` first.
+product, and the original running under atari800 is the ground truth. Current scope: phase 6
+(whole game); phases 1–5, the reference loop, the static and live map, the 6502 semantics,
+the 68000 backend and the first vertical slice, are done. Read `docs/open-work.md` first.
 
 ## Rules
 
@@ -150,9 +150,13 @@ load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
 the host 6502 core (`tests/os_diff.py`), with its plants. `make test-pace` checks the pacing rows
 (`translator/hle.py`) on the host 68000 core against the translated loops they replace, and the
 guest clock (`src/runtime/clock.cpp`) against its definitions (`tests/pace_diff.py`), with
+plants. `make test-present` checks the presenter's host model (`src/runtime/present.cpp`)
+against atari800's frames of the loading screen and the title (`tests/present_diff.py`), with
 plants.
 `make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
 the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
 plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused), the
 quit, and the boot: the translated boot reaches `$932D` with the reference's RAM, the VBI
-then advances RTCLOK, and the game reads RANDOM on the guest clock ([Amiga build](docs/amiga-build.md), [runtime](docs/runtime.md)).
+then advances RTCLOK, the game reads RANDOM on the guest clock, and the loading screen and the
+title, decoded from the bitplanes, match atari800's frames ([Amiga build](docs/amiga-build.md),
+[runtime](docs/runtime.md)).
