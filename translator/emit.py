@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from . import cfg as C
-from . import chips, cycles, flow, image, irq, lower as L, smc, support
+from . import chips, clock, cycles, flow, image, irq, lower as L, smc, support
 from .decode import BRANCHES
 from .flags import TRACKED, Mover, State, effects, split
 
@@ -50,7 +50,8 @@ class Unit:
     name: str
     lines: list[str] = field(default_factory=list)
     stats: Counter = field(default_factory=Counter)
-    # (address, text, cycles, taken, cycles on the bus, taken on the bus, runtime calls)
+    # (address, text, cycles, taken, cycles on the bus, taken on the bus, runtime calls, the
+    # guest clock's share of the cycles)
     cycles: list[tuple] = field(default_factory=list)
     entries: list[tuple[int, str]] = field(default_factory=list)   # dispatch table rows
     main: dict[int, list[str]] = field(default_factory=dict)       # address -> main-path lines
@@ -93,6 +94,7 @@ class Program:
         self.handler_code = {n: flow.closure(self.p[n], sorted(self.p[n].handlers))
                              for n in image.IMAGES}
         self.atomic = {n: irq.atomic(self, n) for n in image.IMAGES}
+        self.clock = {n: clock.Clock(self, n) for n in image.IMAGES}       # T16
         self.far: set[tuple[str, int, str, str]] = set()    # (image, guest, mnemonic, target)
         self.far_labels: list[str] = []
         self.widened = 0
@@ -207,7 +209,7 @@ class Program:
                 out += [f"{lab}:", f"\tmove.w\t#${a:x},d7", "\tjmp\trt_stop_site"]
                 u.stats["stop site"] += 1
                 u.sites.setdefault("stop site", []).append(a)
-                u.cycles.append((a, "stop", 0, 0, 0, 0, 0))
+                u.cycles.append((a, "stop", 0, 0, 0, 0, 0, 0))
                 fs, prev_falls_to = None, None
                 out += cold
                 cold = []
@@ -222,6 +224,7 @@ class Program:
                     lw = L.lower(i, c, fs if depth != 2 else State.canonical(self.tracked(n, a)))
                 except L.LowerError as e:
                     raise EmitError(f"{n}: {e}") from None
+                lw.out = self.timed(n, a, lw.out)
                 lw.out, tr = self.wide(n, a, lw.out)
                 lw.cold, tr2 = self.wide(n, a, lw.cold)
                 lw.cold += tr + tr2
@@ -239,7 +242,8 @@ class Program:
                     taken, taken_bus = self.taken_cost(lw), self.taken_cost(lw, bus=True)
                 u.cycles.append((a, i.text(), cycles.path(lw.out) + self.helper_cost(lw.out),
                                  taken, cycles.path(lw.out, bus=True)
-                                 + self.helper_cost(lw.out, bus=True), taken_bus, runtime))
+                                 + self.helper_cost(lw.out, bus=True), taken_bus, runtime,
+                                 clock.LEA_CYCLES if a in self.clock[n].charge else 0))
                 if depth == 0:
                     keep = lw
             if self.copies(n, a):
@@ -284,6 +288,22 @@ class Program:
                 rows |= {t for t in ts if t in ins}
         u.entries = [(a, label(n, a)) for a in sorted(rows)]
         return u
+
+    def timed(self, n: str, a: int, lines: list[str]) -> list[str]:
+        """The guest clock (T16, translator/clock.py): the leader's lea first, and before a
+        runtime entry that reads the clock, d6.w = the cycles its block counts after this
+        instruction (0 in handler code, which does not count)."""
+        ck = self.clock[n]
+        out = [f"\tlea\t{ck.charge[a]}(a5),a5"] if a in ck.charge else []
+        calls = [ln for ln in lines if split(ln)[0] == "jsr" and split(ln)[2]
+                 and split(ln)[2][0] in clock.TIMED]
+        if calls and any("d6" in ln for ln in lines):
+            raise EmitError(f"{n} ${a:04X}: a clock read in a lowering that uses d6")
+        for ln in lines:
+            if ln in calls:
+                out.append(f"\tmove.w\t#{ck.remaining.get(a, 0)},d6")
+            out.append(ln)
+        return out
 
     def wide(self, n: str, a: int, lines: list[str]) -> tuple[list[str], list[str]]:
         """The far branches of `self.far` (out of a .w branch's range, found by translator/

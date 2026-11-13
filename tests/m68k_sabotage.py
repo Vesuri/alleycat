@@ -34,7 +34,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import m68k_blocks as B  # noqa: E402
 import m68k_diff as D  # noqa: E402
 import m68k_host as H  # noqa: E402
-from translator import check as K, emit as E, flags as F, gen as G, irq as Q  # noqa: E402
+from translator import check as K, clock as CK, emit as E, flags as F, gen as G, irq as Q  # noqa: E402
 from translator import lower as L  # noqa: E402
 
 real_lower = L.lower
@@ -43,6 +43,19 @@ real_marks = L.Body.marks
 real_unmask = L.UNMASK
 real_emit_mover = E.Mover
 real_atomic = Q.atomic
+real_timed = E.Program.timed
+
+
+def any_return_folds(x, preds, ins):
+    """Fold every JSR's return point, also one another path reaches."""
+    return x - 3 in ins and ins[x - 3].mnem == "JSR"
+
+
+def late_read(self, n, a, lines):
+    """A clock read's d6 one cycle off."""
+    return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
+                   lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln)
+            for ln in real_timed(self, n, a, lines)]
 
 
 def text_plant(fn):
@@ -157,6 +170,11 @@ PLANTS = [
      lambda: patched(L, "lower", text_plant(wrong_chain))),
     ("leader-flags", "program", "no flags brought home at a fall-through into a leader (T6)",
      lambda: patched(E, "Mover", NoCanonical)),
+    ("clock-fold", "program", "the guest clock folds every JSR's return point into the JSR's "
+     "block, also one another path reaches (T16)",
+     lambda: patched(CK.Clock, "folds", any_return_folds)),
+    ("clock-read", "program", "a clock read's d6 one cycle off (T16)",
+     lambda: patched(E.Program, "timed", late_read)),
     ("no-mask", "gen", "the RTCLOK shifts lowered without the mask (T13)",
      lambda: patched(Q, "atomic", lambda prog, n="game": set())),
     ("one-flag", "host", "one executed game CLC before an ADC lowered as SEC",

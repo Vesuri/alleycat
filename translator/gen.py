@@ -7,8 +7,9 @@ Output in build/gen/, never edited by hand (G1):
   marks and the dispatch table;
 - `cycles.csv`: the static 68000 cycle count of each emitted guest instruction (translator/
   cycles.py), not taken and taken, each also with every 68000 instruction rounded up to the
-  Chip bus's 4-cycle grid, and its runtime calls (`make feasibility` weighs it by the
-  reference's instruction counts, tools/feasibility.py);
+  Chip bus's 4-cycle grid, its runtime calls, and the cycles of the guest clock's lea among
+  them (T16, translator/clock.py). `make feasibility` weighs it by the reference's
+  instruction counts (tools/feasibility.py);
 - `irq-footprint.csv`: the interrupt footprint and the main-code instructions that touch it
   (translator/irq.py, T13). A violation fails generation.
 
@@ -153,7 +154,7 @@ def write_all(out: Path, images, prog, units, proof) -> None:
         b = body.encode()
         (out / f"{name}.s").write_bytes(header(name, inputs_digest(name, images), b) + b)
     rows = [("image", "address", "instruction", "cycles", "taken", "cycles_bus", "taken_bus",
-             "runtime_calls")]
+             "runtime_calls", "clock")]
     for n in image.IMAGES:
         for a, text, *rest in units[n].cycles:
             rows.append((n, f"${a:04X}", text, *rest))

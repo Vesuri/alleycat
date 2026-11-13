@@ -71,11 +71,13 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     Profile several heavy scenes, and change only the translator or HLE rows.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
-      - the title and attract mode: 124.5% of the 68000 with the runtime estimate, so about
-        80% of the NTSC pass rate. A pass costs 454 cycles against a budget of 329. Its two
-        JSR/RTS pairs cost about 116 cycles each, and the CONSOL write and read at `$7488`
-        and `$748B` make 464 of the 466 runtime calls a frame;
-      - screen changes: 207.7%, mostly the presenter's screen and character-set granules.
+      - the title and attract mode: 134.8% of the 68000 with the runtime estimate and the guest
+        clock, so about 74% of the NTSC pass rate. A pass costs 505 cycles against a budget of
+        327. Its two JSR/RTS pairs cost about 116 cycles each, and the CONSOL write and read
+        at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
+      - screen changes: 218.0%, mostly the presenter's screen and character-set granules;
+      - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
+        off a spanning tree) is its named optimisation.
     - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass
       rate, or the owner accepts what remains.
 26. **Package.**

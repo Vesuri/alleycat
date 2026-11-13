@@ -27,18 +27,13 @@ Per tape and screen (alley, room, title, and the frames without a main loop):
 Every profiled address must have a cycles row of the game image, and taken counts only at
 branches; otherwise exit 1.
 
---clock CAPDIR adds the cost of a guest cycle clock (the pacing proposal, docs/
-translator-design.md T16): one CCR-neutral `lea d16(an),an` (8 cycles, 12 on the bus grid) at
-every leader of translated main code, the leaders as translator/emit.py's Program gives them
-from the map's image captures in CAPDIR. Per screen: the leaders run per pass and per second at
-the NTSC pass rate, the clock's share of the A500, and the load with it; and the same with the
-JSR return points folded (a leader whose every predecessor is the JSR before it needs no lea of
-its own: the JSR's block can count it, since the callee returns there or stops, T10). And the
-static count's
-error: each block's 6502 cycles by the NMOS base timing of its instructions (no page crossing,
-branches not taken), with and without the taken branches' cycle, against the busy cycles
-atari800 charged. The per-frame percentiles are INFERRED: each frame's work
-instructions times its screen's mean cycles per instruction.
+--clock CAPDIR reports the guest clock (docs/translator-design.md T16, translator/clock.py),
+whose leas the cycles rows already count (their `clock` column): per screen its share of the
+A500, K (the screen's NTSC machine cycles per cycle the clock counts, main code of every
+class, the image's instructions decoded from the map's captures in CAPDIR) as the runtime's
+pacing takes it, and the static count's error against the busy cycles atari800 charged, with
+and without the taken branches' cycle. The per-frame percentiles are INFERRED: each frame's
+work instructions times its screen's mean cycles per instruction.
 """
 import collections
 import csv
@@ -275,86 +270,62 @@ def report(runs, rows):
     return out
 
 
-CLOCK = 8, 12        # lea d16(an),an: 8 cycles (2 reads), 12 on the bus grid
-RMW = {'ASL', 'LSR', 'ROL', 'ROR', 'INC', 'DEC'}
-IMPLIED = {'PHA': 3, 'PHP': 3, 'PLA': 4, 'PLP': 4, 'RTS': 6, 'RTI': 6, 'BRK': 7}
-
-
-def base_cycles(mnem, mode):
-    """The NMOS 6502's cycles without a page crossing or a taken branch."""
-    if mode in ('imp', 'acc'):
-        return IMPLIED.get(mnem, 2)
-    if mode == 'abs':
-        return {'JMP': 3, 'JSR': 6}.get(mnem, 6 if mnem in RMW else 4)
-    if mode in ('abx', 'aby'):
-        return 7 if mnem in RMW else 5 if mnem in ('STA', 'STX', 'STY') else 4
-    if mode == 'izy':
-        return 6 if mnem == 'STA' else 5
-    return {'imm': 2, 'zp': 5 if mnem in RMW else 3, 'zpx': 6 if mnem in RMW else 4,
-            'zpy': 4, 'izx': 6, 'rel': 2, 'ind': 5}[mode]
-
-
-def clock_report(runs, out, capdir):
-    """The guest clock's cost per screen: CLOCK cycles at every main-code leader run."""
+def clock_report(runs, out, capdir, cycles):
+    """The guest clock (T16, translator/clock.py) per screen: its share of the A500 (the leas
+    cycles.csv counts, already in the load above), the counted cycles against the busy cycles
+    atari800 charged, and K, the NTSC machine cycles per counted cycle."""
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from translator import emit, image
+    from translator import clock, image
     from translator.decode import decode
-    images = image.load(capdir)
-    prog = emit.Program(images)
-    lead = prog.leaders('game')
-    g, fl = prog.cfgs['game'], prog.fl['game']
-    preds = collections.defaultdict(list)
-    for a, i in g.insns.items():
-        if i.mnem not in ('JMP', 'RTS', 'RTI', 'BRK') and a + i.size in g.insns:
-            preds[a + i.size].append(a)
-        for t in fl.succ[a]:
-            preds[t].append(a)
-    returns = {x for x in lead if preds[x] and all(
-        g.insns[a].mnem == 'JSR' and a + 3 == x for a in preds[x])}
-    mem = images['game'].mem
-    n, folded = collections.Counter(), collections.Counter()
-    static, taken, charged = collections.Counter(), collections.Counter(), collections.Counter()
+    mem = image.load(capdir)['game'].mem
+    lea = {}
+    with open(cycles, newline='') as f:
+        for r in csv.DictReader(f):
+            if r['image'] == 'game':
+                a = int(r['address'][1:], 16)
+                lea[a] = max(lea.get(a, 0), int(r['clock']))
+    share = collections.Counter()
+    counted, taken, charged = collections.Counter(), collections.Counter(), collections.Counter()
     for r in runs:
         for (scr, cls, pc), (k, tk) in r.prof.items():
-            if cls not in MAIN:
+            if cls in INTR:
                 continue
-            if pc in lead:
-                n[scr] += k
-                if pc not in returns:
-                    folded[scr] += k
             i = decode(mem, pc)
-            static[scr] += k * base_cycles(i.mnem, i.mode)
-            taken[scr] += tk
+            counted[scr] += k * clock.base(i.mnem, i.mode)
+            if cls in MAIN:
+                share[scr] += k * lea.get(pc, 0)
+                taken[scr] += tk
         for f in r.game:
             charged[f['screen']] += sum(f['cyc'][c] for c in MAIN)
+    busy = collections.Counter()
+    for r in runs:
+        for (scr, cls, pc), (k, tk) in r.prof.items():
+            if cls in MAIN:
+                i = decode(mem, pc)
+                busy[scr] += k * clock.base(i.mnem, i.mode)
     print()
-    print('## The guest clock (--clock): one lea at every main-code leader run')
+    print('## The guest clock (--clock, T16)')
     print()
-    print('%-7s %10s %12s %12s %8s %8s %12s %8s %12s' % (
-        'screen', 'leaders/f', 'per pass', 'per second', 'clock', 'bus', 'load with it',
-        'folded', 'load with it'))
+    print('Its share: the leas run per second at the NTSC pass rate, over the A500 (in the load')
+    print('above). K: the screen\'s NTSC machine cycles (frames x 29,868) per cycle the clock')
+    print('counts, main code of every class (busy, wait, delay: the pacing rows count the delay')
+    print('loops\' cycles). The static count against the busy cycles atari800 charged (base: NMOS')
+    print('timing without page crossings or taken branches; +taken: with the taken branches\'')
+    print('cycle):')
+    print()
+    print('%-7s %8s %8s %10s %12s %12s %8s %8s' % (
+        'screen', 'clock', 'K', 'K x 65536', 'charged', 'base', 'error', '+taken'))
     for scr in SCREENS:
-        if ('all', scr) not in out:
+        if ('all', scr) not in out or not counted[scr]:
             continue
-        s, b = out[('all', scr)]
-        per_s = n[scr] / s['frames'] * NTSC_HZ
-        per_pass = per_s / s['passes'] if s['passes'] else 0.0
-        c, cb = per_s * CLOCK[0] / AMIGA, per_s * CLOCK[1] / AMIGA
-        f = folded[scr] / s['frames'] * NTSC_HZ * CLOCK[0] / AMIGA
-        print('%-7s %10.0f %12s %12.0f %7.1f%% %7.1f%% %11.1f%% %7.1f%% %11.1f%%' % (
-            scr, n[scr] / s['frames'], '%.1f' % per_pass if per_pass else '-', per_s,
-            100 * c, 100 * cb, 100 * (s['load'] + c), 100 * f, 100 * (s['load'] + f)))
-    print()
-    print('The static count against the busy cycles atari800 charged (base: NMOS timing without page')
-    print('crossings or taken branches; +taken: with the taken branches\' cycle):')
-    print()
-    print('%-7s %12s %12s %8s %12s %8s' % ('screen', 'charged', 'base', 'error', '+taken', 'error'))
-    for scr in SCREENS:
-        if charged[scr]:
-            b, t = static[scr], static[scr] + taken[scr]
-            print('%-7s %12d %12d %7.2f%% %12d %7.2f%%' % (
-                scr, charged[scr], b, 100 * (b - charged[scr]) / charged[scr], t,
-                100 * (t - charged[scr]) / charged[scr]))
+        s, _b = out[('all', scr)]
+        c = share[scr] / s['frames'] * NTSC_HZ / AMIGA
+        k = s['frames'] * 29868 / counted[scr]
+        b, t = busy[scr], busy[scr] + taken[scr]
+        ch = charged[scr]
+        print('%-7s %7.1f%% %8.4f %10d %12d %12d %7.2f%% %7.2f%%' % (
+            scr, 100 * c, k, round(k * 65536), ch, b, 100 * (b - ch) / ch if ch else 0,
+            100 * (t - ch) / ch if ch else 0))
 
 
 def main(argv):
@@ -378,7 +349,7 @@ def main(argv):
         rows = load_cycles(argv[1])
         out = report(runs, rows)
         if capdir:
-            clock_report(runs, out, capdir)
+            clock_report(runs, out, capdir, argv[1])
     except CostError as e:
         print('feasibility: FAIL %s' % e)
         return 1

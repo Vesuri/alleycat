@@ -21,6 +21,12 @@ memory, the flags live at the leader reached (D and I always), and a dirty mark 
 byte written (T9). A handler's RTI returns to the delivery, which owns the frame: its PC and flags
 are not compared.
 
+The guest clock (T16): a5's change over the block against the NMOS base cycles of the
+instructions the 6502 ran, plus, after a JSR, the return points the test finds folded (every
+predecessor the JSR before it: the JSR's block counts them), less, from a folded leader, what the
+JSR before it counted already; 0 in handler code. At a clock-reading entry, a5 - d6 against the
+cycles the 6502 had run to the end of that instruction, on the same terms.
+
 The return protocol (T10): a block that ends at a JSR's callee then returns through the
 native return address the jsr pushed, once with the right guest bytes in d7/d6, which must reach
 the return site's label, and once with a wrong byte, which must reach rt_stop_ret.
@@ -43,7 +49,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import m68k_core as M  # noqa: E402
 import m68k_diff as D  # noqa: E402
 import m6502_diff as X  # noqa: E402
-from translator import chips, emit, gen, image, map as tmap  # noqa: E402
+from translator import chips, clock as K, emit, gen, image, map as tmap  # noqa: E402
 from translator import lower as L  # noqa: E402
 from translator.decode import decode  # noqa: E402
 from translator.flags import TRACKED  # noqa: E402
@@ -102,9 +108,39 @@ class Program:
         self.dispatch_targets = {n: sorted({t for a in p.st[n].dispatches
                                             for t in p.p[n].dispatch.get(a, ())})
                                  for n in image.IMAGES}
+        self.folded = {n: self.fold_points(n) for n in image.IMAGES}
         self.stops_at = {h for h, ls in self.labels_at.items()
                          if any(d2 or a in self.leaders[n] or a in p.cfgs[n].stops
                                 for n, a, d2 in ls)}
+
+    def fold_points(self, n: str) -> set[int]:
+        """The return points the clock folds into their JSR's block: main-code leaders whose
+        every predecessor (fall-through or edge) is the JSR just before them (T16)."""
+        p = self.prog
+        g, fl = p.cfgs[n], p.fl[n]
+        preds: dict[int, set[int]] = {}
+        for a, i in g.insns.items():
+            if i.mnem not in K.ENDS and a + i.size in g.insns:
+                preds.setdefault(a + i.size, set()).add(a)
+            for t in fl.succ[a]:
+                preds.setdefault(t, set()).add(a)
+        return {x for x in self.leaders[n] - p.handler_code[n]
+                if preds.get(x) and preds[x] == {x - 3} and g.insns[x - 3].mnem == "JSR"}
+
+    def run_cycles(self, n: str, a: int) -> int:
+        """The base cycles from `a` to the end of its block and of the folded points after it."""
+        g, total = self.prog.cfgs[n], 0
+        while True:
+            i = g.insns[a]
+            total += K.base(i.mnem, i.mode)
+            nxt = a + i.size
+            if i.mnem == "JSR" and nxt in self.folded[n]:
+                a = nxt
+            elif i.mnem in K.ENDS or i.mnem == "JSR" or i.mnem in L.BRANCHES \
+                    or nxt in self.leaders[n] or nxt not in g.insns:
+                return total
+            else:
+                a = nxt
 
     def stops(self, host: int | None, after=None) -> list[tuple[str, int]]:
         """The leaders a stop at `host` stands for (labels of empty lowerings share an address);
@@ -156,6 +192,7 @@ class Runner:
         self.entry = None
         self.entry_guest = None
         self.chip_bad: str | None = None
+        self.timed: list[tuple[int, int]] = []
 
     def at_leader(self, core) -> bool:
         pc = core.r("pc")
@@ -194,6 +231,8 @@ class Runner:
                 if not ok:
                     self.chip_bad = f"{name} called from the lowering of ${a:04X} {i.text()}"
                     return True
+                if name in K.TIMED:
+                    self.timed.append((a, core.r("a5") - (core.r("d6") & 0xFFFF)))
                 if rw == "r":
                     setb(core, "d7", gread(core, i.operand))
                 else:
@@ -251,6 +290,7 @@ class Runner:
         a_, x, y, s, p = st
         r = X.Regs(a, a_, x, y, s, p)
         last = None
+        self.ran = []
         for k in range(STEPS):
             pc = r.pc
             if k:
@@ -275,6 +315,8 @@ class Runner:
             if o.step(r) != X.A8_OK:
                 return "core", r, i
             last = i
+            self.ran.append((i.addr, (self.ran[-1][1] if self.ran else 0)
+                             + K.base(i.mnem, i.mode)))
             chk = pg.prog.forms.opcode.get((n, i.addr))
             if chk and o.memory()[chk[0]] != chk[1]:
                 return "code", r, i
@@ -328,6 +370,8 @@ class Runner:
         entry = pg.host[(n, a)]
         self.entry, self.entry_guest, self.at_once = entry, (n, a), False
         self.chip_bad = None
+        self.timed = []
+        a5 = c.r("a5")
         fault = c.run(entry, 0xFFFFF0, sr=0x2700 | (0x10 if st[4] & 1 else 0)
                       | self.rng.getrandbits(4), sp=D.NATIVE - 4 * SENTINELS, count=20000)
         why, r, last = self.run6502(n, a, mem, st)
@@ -390,9 +434,37 @@ class Runner:
         else:
             return self.fail(f"{name}: core {why} at ${r.pc:04X}, 68000 at "
                              f"{stub or (lab and f'{lab[0]} ${lab[1]:04X}') or hex(at or 0)}")
+        if not diffs and out not in ("code-write stop", "brk stop"):
+            diffs = self.clock(n, a, (c.r("a5") - a5) & 0xFFFFFFFF, a5, last)
         self.counts[out] += 1
         if diffs:
             self.fail(f"{name} -> {out}: " + "; ".join(diffs))
+
+    def clock(self, n: str, a: int, delta: int, a5: int, last) -> list[str]:
+        """The guest clock over the block (T16): see the module's docstring."""
+        pg = self.pg
+        if a in pg.prog.handler_code[n]:
+            self.counts["clock: handler blocks"] += 1
+            return [] if delta == 0 else [f"a5 moved by {delta} in handler code"]
+        pre = pg.run_cycles(n, a) if a in pg.folded[n] else 0
+        ran = self.ran[-1][1] if self.ran else 0
+        after = 0
+        if last is not None and last.mnem == "JSR" and last.addr + 3 in pg.folded[n]:
+            after = pg.run_cycles(n, last.addr + 3)
+        want = (ran + after - pre) & 0xFFFFFFFF
+        diffs = [] if delta == want else [
+            f"a5 moved by {delta}, the 6502 ran {ran} cycles (+{after} folded after, -{pre} "
+            f"counted before)"]
+        cum = dict(self.ran)
+        for at, t in self.timed:
+            got = (t - a5) & 0xFFFFFFFF
+            exp = (cum.get(at, -1) - pre) & 0xFFFFFFFF
+            if got != exp:
+                diffs.append(f"a clock read at ${at:04X} at {got}, the 6502 at {exp}")
+            else:
+                self.counts["clock reads timed"] += 1
+        self.counts["clock: blocks counted"] += 1
+        return diffs
 
     def protocol(self, n: str, jsr) -> list[str]:
         """Return through the native frame the jsr pushed (T10)."""
@@ -481,11 +553,15 @@ def main(argv=None) -> int:
         "stop site", "code-write stop", "brk stop") if k[x]))
     print(f"blocks: {k['dispatched']} depth-2 returns dispatched through their table; "
           f"{k['random self-writes skipped']} random self-writes skipped")
+    print(f"blocks: guest clock: {k['clock: blocks counted']} main blocks counted, "
+          f"{k['clock: handler blocks']} handler blocks, {k['clock reads timed']} clock reads "
+          f"timed")
     print(f"blocks: return protocol: {k['returns resumed']} resumed, "
           f"{k['return mismatches stopped']} mismatches stopped; "
           f"{k['display bytes marked']} display bytes marked")
     need = ("leader", "native return", "os entry", "returns resumed", "return mismatches stopped",
-            "dispatched", "dispatcher stop")
+            "dispatched", "dispatcher stop", "clock: blocks counted", "clock: handler blocks",
+            "clock reads timed")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

@@ -85,7 +85,8 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
   generated again until it assembles: a `bra` becomes a `jmp`, and a conditional branch goes to
   a `jmp` in the cold lines, so its not-taken path is unchanged. MEASURED: 21 in the game.
 - `build/gen/cycles.csv` holds the static 68000 cycles of each emitted guest instruction's
-  main path, not taken and taken, with its fall-through lines (`translator/cycles.py`, from
+  main path, not taken and taken, with its fall-through lines and the guest clock's lea (its
+  `clock` column, T16) (`translator/cycles.py`, from
   Motorola's timing tables). It also holds both with every 68000 instruction rounded up to a
   multiple of 4 cycles, an upper bound for the A500's Chip bus, where the 68000's accesses take
   alternate slots. The support helpers count by their straight path; the runtime entries are
@@ -105,7 +106,8 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
 | a4 | S | `base + $0100 + S + 1`: push is `move.b dn,-(a4)`, pull `move.b (a4)+,dn` |
 | a6 | guest memory | `base + $8000`: every zero-page and absolute operand is a `d16(a6)` |
 | d6, d7, a0, a1 | scratch | computed addresses, pointer assembly, flag work |
-| d3, d4, d5, a2, a3, a5 | carriers | the flag carriers of T6 and run-local reuse |
+| d3, d4, d5, a2, a3 | carriers | the flag carriers of T6 and run-local reuse |
+| a5 | the guest clock | the 6502 cycles main code has run (T16) |
 | a7 | native stack | `jsr`/`rts` and interrupt delivery only |
 
 - X and Y are written only by byte operations (`move.b`, `addq.b`, `subq.b`), so bits 8–15
@@ -480,8 +482,9 @@ lowering, which replaces no code (`last` empty). The owner authorized the pacing
 O6 (decided) runs the passes at the original's NTSC rate, by the original's cycle time, with the
 runtime waiting at the delay loops. The VBI runs at 50 Hz. This contract says how. It also covers
 the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The owner chose option A, authorized its
-three HLE rows and the dropped lag (O10, [design](design.md)). Not yet built: the game stops at
-its first RANDOM read ([runtime](runtime.md)).
+three HLE rows and the dropped lag (O10, [design](design.md)). Built: the guest clock (point 1,
+`translator/clock.py`). Not yet built: the rows and the runtime's timing; the game stops at its
+first RANDOM read ([runtime](runtime.md)).
 
 **What it rests on.** MEASURED by `make budget` and DERIVED from the code ([source
 inventory](source-inventory.md), "CPU budget"; [external surface](external-surface.md),
@@ -504,15 +507,24 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
 
 **The contract (option A).**
 
-1. **A guest clock.** `a5` holds a 32-bit count of the 6502 cycles of translated main code.
-   - `a5` leaves T4's carriers. MEASURED: the generated program uses none of `a2`, `a3` and `a5`.
+1. **A guest clock** (built, `translator/clock.py`). `a5` holds a 32-bit count of the 6502 cycles
+   of translated main code.
+   - `a5` left T4's carriers. MEASURED: the generated program used none of `a2`, `a3` and `a5`.
    - At every leader of main code, `lea n(a5),a5` adds the block's cycles: the NMOS base timing
-     of its instructions. `lea` leaves the CCR alone, so the flags in flight are safe. It
-     takes 8 cycles.
-   - A JSR's return point, when the JSR is its only predecessor, is counted by the JSR's own
-     block, since the callee returns there or stops (T10).
-   - Handlers do not count: they run per Amiga frame, and the conversion below already
-     accounts for their NTSC share.
+     of its instructions (no page crossing, no taken branch). Every branch ends a block (its
+     fall-through is a leader), so a block runs whole once entered, or leaves by a stop. `lea`
+     leaves the CCR alone, so the flags in flight are safe. It takes 8 cycles.
+   - A JSR's return point, when the JSR is its only predecessor, has no lea: the JSR's block
+     counts it, since the callee returns there or stops (T10). Such points chain.
+   - Handler code (T13) does not count: it runs per Amiga frame, and K below already accounts
+     for the NTSC interrupts' share.
+   - **A read's offset.** A runtime entry that reads the clock (VCOUNT, WSYNC, RANDOM) takes in
+     `d6.w` the cycles its block (with the folded points after it) counts after the access's
+     instruction: the access's guest time is `a5 − d6`. Handler code passes 0. The indexed and
+     pointer paths pass 0 too (the end of the block).
+   - **The oracle:** `make test-blocks` holds every block's change of `a5`, and `a5 − d6` at
+     every clock read, against the base cycles of what the host 6502 core ran, the folds the
+     test finds by its own rule, with the plants `clock-fold` and `clock-read`.
 2. **Guest time.** NTSC machine cycles = the clock × K. K is a per-screen constant: the
    screen's machine cycles over its main code's charged cycles (`make budget`). K includes DMA
    and the NTSC interrupts' share. It also corrects the static count's bias: base timing
@@ -550,26 +562,19 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    - on the A500, passes a second per screen against `make budget`'s NTSC rate, and the
      `$66BA` calls a frame against 0.83, where the load is under 100%.
 
-**Its cost, MEASURED by `make feasibility --clock`.** The clock's share of the A500 and the load
-with it. "Folded" is with the JSR return points counted by the call:
+**Its cost, MEASURED by `make feasibility --clock`** from the emitted leas (`cycles.csv`'s
+`clock` column, in the load). K is the screen's NTSC machine cycles per counted cycle, main
+code of every class; the static count is against the busy cycles atari800 charged:
 
-| Screen | Leaders a pass | Every leader | Folded | Load with it, folded |
-|---|---|---|---|---|
-| alley | 50.2 | 6.3% (bus grid 9.5%) | 5.1% | 96.9% |
-| rooms | 64.4 | 7.9% (11.9%) | 6.6% | 101.1% |
-| title, attract | 8.3 | 13.1% (19.6%) | 9.9% | 134.4% |
-| other | — | 8.7% (13.0%) | 8.2% | 215.8% |
+| Screen | Clock | Load with it | K | K × 65536 | Base timing | With the taken branches |
+|---|---|---|---|---|---|---|
+| alley | 5.1% | 97.5% | 2.4139 | 158,196 | −2.37% | −0.17% |
+| rooms | 6.6% | 101.7% | 2.1746 | 142,513 | −3.34% | −0.28% |
+| title, attract | 9.9% | 134.8% | 1.6666 | 109,220 | −2.72% | −0.01% |
+| other | 8.2% | 218.0% | 1.8222 | 119,421 | −3.30% | −0.03% |
 
-The static count against the busy cycles atari800 charged:
-
-| Screen | Base timing | With the taken branches |
-|---|---|---|
-| alley | −2.37% | −0.17% |
-| rooms | −3.34% | −0.28% |
-| title | −2.72% | −0.01% |
-
-So the alley fits with about 3% to spare. Rooms run about 1% late in their passes, the title at
-75% of its rate instead of 80%. Item 25's optimisations would win this back.
+So the alley fits with about 2% to spare. Rooms run about 2% late in their passes, the title at
+74% of its rate instead of 80%. Item 25's optimisations would win this back.
 
 **Other options:**
 
@@ -631,6 +636,7 @@ neutral; the rest is new.
 | `translator/smc.py` | built: T12 forms | new |
 | `translator/irq.py` | built: the T13 footprint proof, the masked shifts | donor structure, new analysis |
 | `translator/cycles.py` | built: the static 68000 cycle table | new |
+| `translator/clock.py` | built: the guest clock's plan: the base 6502 timing, each leader's count, the folds, the reads' offsets (T16) | new |
 | `translator/gen.py`, `check.py` | built: `make gen`, coverage, audit, G1 header and regeneration check, G2 lint | donor |
 | `translator/compute.py` | `kind=compute` HLE rows, if any are authorized | donor |
 | `src/runtime/` | in part ([runtime](runtime.md)): the entries, the ATR, the OS's cold start and SIOV; to come: the OS VBI services, chip models, interrupt delivery | RoF for the chip models ([donors](donors.md)); the rest new |
@@ -663,7 +669,7 @@ beyond the traced targets.
 | `make gen` | generation: the interrupt proof, the program assembled, the HLE table, the audit against `tests/audit.csv`, and the coverage of every executed instruction start of the 14 survey runs | the survey runs |
 | `make gen-check` | G1: headers, digests and byte-identical regeneration; G2: the register and CPU-directive lint of the generated text and the guest-name lint of hand-written code; with the generation and guardrail plants | — |
 | `make test-m68k` | each lowered instruction in test mode (forms, boundary, every decimal ADC/SBC immediate, masked shifts) and the images' short blocks; every exit through a stub, the live flags compared; with the lowering plants (`tests/m68k_sabotage.py`, lesson 41) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
-| `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks; with the program plants | the same |
+| `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks, the guest clock's count and its reads' offsets (T16); with the program plants | the same |
 | `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
 | `make test-os` | the runtime's OS VBI services built for the host (`tests/os_diff.py`): random cases derived from every tape's named states, through the ROM and through the service on the same memory; RAM, chip accesses, the outcome, registers and flags; every ROM instruction of the VBI and SETVBV run; with its plants ([runtime](runtime.md)) | AltirraOS on the host 6502 core |
 | `make test-amiga` | the Amiga build on the FS-UAE A500 model: the link audit, the ATR refused unless it is the pinned one, the quit from the VBI, and the translated boot from the boot record's entry to `$932D`, with the RAM and registers at both states, then RTCLOK advancing once per vertical blank, each with its controls ([runtime](runtime.md)) | atari800's boot-loader and game-entry dumps |
