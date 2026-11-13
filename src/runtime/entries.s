@@ -510,33 +510,96 @@ stop_text6:	dc.b	"rt_ind_w8: a store into ROM",0
 	even
 	section	.text,code
 
-; The registers the boot writes. They only latch the value: PMBASE and GRACTL take effect in
-; the presenter, SKCTL in the serial and keyboard model, which come later (docs/open-work.md).
-antic_w_pmbase:
-	move.b	d7,rt_chip_latch+$47
+; The registers the game writes that only hold a value: the write latches it in rt_chip_latch
+; (GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, as chips.cpp), where the models that
+; give it effect will read it: the presenter (display, colours, players and missiles), the sound
+; and the serial and keyboard model (docs/open-work.md). tools/runtime_entries_check.py holds
+; each index against the register's address in translator/chips.py.
+LATCH	macro
+\1:	move.b	d7,rt_chip_latch+\2
 	rts
-gtia_w_gractl:
-	move.b	d7,rt_chip_latch+$1d
+	endm
+	LATCH	gtia_w_hposp0,$00
+	LATCH	gtia_w_hposp1,$01
+	LATCH	gtia_w_hposp2,$02
+	LATCH	gtia_w_hposp3,$03
+	LATCH	gtia_w_hposm0,$04
+	LATCH	gtia_w_hposm1,$05
+	LATCH	gtia_w_hposm2,$06
+	LATCH	gtia_w_hposm3,$07
+	LATCH	gtia_w_sizep0,$08
+	LATCH	gtia_w_sizep1,$09
+	LATCH	gtia_w_sizep2,$0a
+	LATCH	gtia_w_sizep3,$0b
+	LATCH	gtia_w_sizem,$0c
+	LATCH	gtia_w_colpm0,$12
+	LATCH	gtia_w_colpm1,$13
+	LATCH	gtia_w_colpm2,$14
+	LATCH	gtia_w_colpm3,$15
+	LATCH	gtia_w_colpf0,$16
+	LATCH	gtia_w_colpf1,$17
+	LATCH	gtia_w_colpf2,$18
+	LATCH	gtia_w_colpf3,$19
+	LATCH	gtia_w_colbk,$1a
+	LATCH	gtia_w_prior,$1b
+	LATCH	gtia_w_gractl,$1d
+	LATCH	gtia_w_consol,$1f
+	LATCH	pokey_w_audf1,$20
+	LATCH	pokey_w_audc1,$21
+	LATCH	pokey_w_audf2,$22
+	LATCH	pokey_w_audc2,$23
+	LATCH	pokey_w_audf3,$24
+	LATCH	pokey_w_audc3,$25
+	LATCH	pokey_w_audf4,$26
+	LATCH	pokey_w_audc4,$27
+	LATCH	pokey_w_audctl,$28
+	LATCH	pokey_w_potgo,$2b
+	LATCH	pokey_w_irqen,$2e
+	LATCH	pokey_w_skctl,$2f
+	LATCH	antic_w_dmactl,$40
+	LATCH	antic_w_chactl,$41
+	LATCH	antic_w_dlistl,$42
+	LATCH	antic_w_dlisth,$43
+	LATCH	antic_w_hscrol,$44
+	LATCH	antic_w_vscrol,$45
+	LATCH	antic_w_pmbase,$47
+	LATCH	antic_w_chbase,$49
+	LATCH	antic_w_nmires,$4f
+
+; NMIEN: the VBI's gate reads the latch (VbiDelivery.cpp). DLIs are not delivered yet, so a
+; write that enables them stops.
+antic_w_nmien:
+	move.b	d7,rt_chip_latch+$4e
+	bmi.s	.dli
 	rts
-pokey_w_skctl:
-	move.b	d7,rt_chip_latch+$2f
+.dli:	movem.l	d0-d7/a0-a6,rt_stop+SR_REGS
+	lea	stop_text7,a0
+	bra.w	stop_entry
+	section	.data,data
+stop_text7:	dc.b	"antic_w_nmien: DLIs enabled, and DLIs are not delivered yet",0
+	even
+	section	.text,code
+
+; HITCLR clears the collision registers. Nothing reads them yet: every collision read stops
+; until the collision model (docs/open-work.md).
+gtia_w_hitclr:
+	rts
+
+; Reads with a constant value on a machine with nothing plugged in, MEASURED in the game on
+; every tape (make survey): CONSOL $07 with no console key held (the input model adds the keys),
+; ALLPOT $FF (read only through a drawing routine's pointer at $7EA5).
+gtia_r_consol:
+	move.b	#$07,d7
+	rts
+pokey_r_allpot:
+	move.b	#$ff,d7
 	rts
 
 	UNBUILT	antic_r_nmist
 	UNBUILT	antic_r_penh
 	UNBUILT	antic_r_penv
 	UNBUILT	antic_r_vcount
-	UNBUILT	antic_w_chactl
-	UNBUILT	antic_w_chbase
-	UNBUILT	antic_w_dlisth
-	UNBUILT	antic_w_dlistl
-	UNBUILT	antic_w_dmactl
-	UNBUILT	antic_w_hscrol
-	UNBUILT	antic_w_nmien
-	UNBUILT	antic_w_nmires
-	UNBUILT	antic_w_vscrol
 	UNBUILT	antic_w_wsync
-	UNBUILT	gtia_r_consol
 	UNBUILT	gtia_r_m0pf
 	UNBUILT	gtia_r_m0pl
 	UNBUILT	gtia_r_m1pf
@@ -558,36 +621,11 @@ pokey_w_skctl:
 	UNBUILT	gtia_r_trig1
 	UNBUILT	gtia_r_trig2
 	UNBUILT	gtia_r_trig3
-	UNBUILT	gtia_w_colbk
-	UNBUILT	gtia_w_colpf0
-	UNBUILT	gtia_w_colpf1
-	UNBUILT	gtia_w_colpf2
-	UNBUILT	gtia_w_colpf3
-	UNBUILT	gtia_w_colpm0
-	UNBUILT	gtia_w_colpm1
-	UNBUILT	gtia_w_colpm2
-	UNBUILT	gtia_w_colpm3
-	UNBUILT	gtia_w_consol
 	UNBUILT	gtia_w_grafm
 	UNBUILT	gtia_w_grafp0
 	UNBUILT	gtia_w_grafp1
 	UNBUILT	gtia_w_grafp2
 	UNBUILT	gtia_w_grafp3
-	UNBUILT	gtia_w_hitclr
-	UNBUILT	gtia_w_hposm0
-	UNBUILT	gtia_w_hposm1
-	UNBUILT	gtia_w_hposm2
-	UNBUILT	gtia_w_hposm3
-	UNBUILT	gtia_w_hposp0
-	UNBUILT	gtia_w_hposp1
-	UNBUILT	gtia_w_hposp2
-	UNBUILT	gtia_w_hposp3
-	UNBUILT	gtia_w_prior
-	UNBUILT	gtia_w_sizem
-	UNBUILT	gtia_w_sizep0
-	UNBUILT	gtia_w_sizep1
-	UNBUILT	gtia_w_sizep2
-	UNBUILT	gtia_w_sizep3
 	UNBUILT	gtia_w_vdelay
 	UNBUILT	pia_r_pactl
 	UNBUILT	pia_r_pbctl
@@ -597,7 +635,6 @@ pokey_w_skctl:
 	UNBUILT	pia_w_pbctl
 	UNBUILT	pia_w_porta
 	UNBUILT	pia_w_portb
-	UNBUILT	pokey_r_allpot
 	UNBUILT	pokey_r_irqst
 	UNBUILT	pokey_r_kbcode
 	UNBUILT	pokey_r_pot0
@@ -611,17 +648,6 @@ pokey_w_skctl:
 	UNBUILT	pokey_r_random
 	UNBUILT	pokey_r_serin
 	UNBUILT	pokey_r_skstat
-	UNBUILT	pokey_w_audc1
-	UNBUILT	pokey_w_audc2
-	UNBUILT	pokey_w_audc3
-	UNBUILT	pokey_w_audc4
-	UNBUILT	pokey_w_audctl
-	UNBUILT	pokey_w_audf1
-	UNBUILT	pokey_w_audf2
-	UNBUILT	pokey_w_audf3
-	UNBUILT	pokey_w_audf4
-	UNBUILT	pokey_w_irqen
-	UNBUILT	pokey_w_potgo
 	UNBUILT	pokey_w_serout
 	UNBUILT	pokey_w_skrest
 	UNBUILT	pokey_w_stimer

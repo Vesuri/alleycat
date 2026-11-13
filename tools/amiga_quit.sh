@@ -6,7 +6,7 @@
 #     no AlleyCat.atr, and with the ATR one byte changed, it must say so and return 20.
 #  2. The return code reaches DOS: a plant program whose main returns 5 must write "rc 5".
 #  3. The stop path: a plant that takes the machine and runs guest code calling an entry that is
-#     not built (gtia_w_colbk, with A = $42) must get that stop with A in its record, give the
+#     not built (gtia_w_grafp0, with A = $42) must get that stop with A in its record, give the
 #     machine back and return 10.
 #  4. The executable cut in half must fail to load (not rc 0, and not a timeout).
 #  5. The quit: the build with QUITAFTER=100 quits from the VBI, during the boot, with "quit:" in
@@ -42,13 +42,13 @@ m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-section
 elf2hunk "$out/plants/rc5.elf" "$out/plants/rc5" -s > /dev/null ||
 	{ echo "amiga-quit: FAIL building the rc 5 plant"; exit 1; }
 cat > "$out/plants/stop_entry.s" <<'S'
-	xref	gtia_w_colbk
+	xref	gtia_w_grafp0
 	xdef	plant_entry
 	section	.text,code
 plant_entry:
 	moveq	#$42,d0
 	move.b	d0,d7
-	jsr	gtia_w_colbk
+	jsr	gtia_w_grafp0
 	rts
 S
 cat > "$out/plants/stop.cpp" <<'C'
@@ -68,13 +68,13 @@ int main()
     uint16_t kind = rt_run((const void*)plant_entry);
     handBack();
     const char* n = rt_stop.name ? rt_stop.name : "";
-    const char* want = "gtia_w_colbk";
+    const char* want = "gtia_w_grafp0";
     int i = 0;
     while (want[i] && n[i] == want[i])
         i++;
     bool named = !want[i] && !n[i];
     bool ok = kind == kStopEntry && named && (rt_stop.regs[0] & 0xFF) == 0x42 && rt_stop.nativePc;
-    Write(Output(), (APTR)(ok ? "stop gtia_w_colbk A=$42\n" : "stop record wrong\n"), ok ? 24 : 18);
+    Write(Output(), (APTR)(ok ? "stop gtia_w_grafp0 A=$42\n" : "stop record wrong\n"), ok ? 24 : 18);
     return ok ? 10 : 5;
 }
 C
@@ -152,7 +152,7 @@ check() {
 check nodisk "$exe" "rc 20" none "AlleyCat.atr cannot be opened"
 check changed "$exe" "rc 20" "$out/plants/changed.atr" "its SHA-256 differs"
 check rc5 "$out/plants/rc5" "rc 5"
-check stop "$out/plants/stop" "rc 10" "" "stop gtia_w_colbk A=\$42"
+check stop "$out/plants/stop" "rc 10" "" "stop gtia_w_grafp0 A=\$42"
 check half "$out/plants/half" "!rc 0"
 ARGS="QUITAFTER=100"
 check quit "$exe" "rc 0" "" "quit: QUITAFTER"

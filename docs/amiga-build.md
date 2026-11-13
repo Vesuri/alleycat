@@ -106,8 +106,8 @@ the game's ([runtime](runtime.md), "The boot check"); its dumps go to `$dumpdir`
 1. `tools/link_audit_check.sh`: a clean object passes the link audit, and each of seven plants
    fails it: `__mulsi3`, `__divdi3`, `__mulsf3`, `_start` not at 0, and, compiled
    `-m68020`, `muls.l` and a scaled index.
-2. `tools/runtime_entries_check.py`: the runtime's chip tables follow `translator/chips.py`; its
-   plant, two entries swapped, fails.
+2. `tools/runtime_entries_check.py`: the runtime's chip tables and latches follow
+   `translator/chips.py`; its plants, two entries swapped and a latch moved, fail.
 3. `make gen`'s generation, then the build, with its link audit.
 4. `tools/amiga_quit.sh`: `run.sh` boots an executable headless and in warp, and `quit.txt`
    must give the expected code within 90 s (`QUIT_SECONDS`):
@@ -115,7 +115,7 @@ the game's ([runtime](runtime.md), "The boot check"); its dumps go to `$dumpdir`
      `out.txt` and return 20;
    - a plant whose `main` returns 5, linked from the build's runtime objects, must say `rc 5`;
    - a plant that takes the machine and runs guest code calling an entry that is not built
-     (`gtia_w_colbk`, A = `$42`) must get that stop, with A in its record, give the machine
+     (`gtia_w_grafp0`, A = `$42`) must get that stop, with A in its record, give the machine
      back and return 10;
    - the executable cut in half must fail to load (`rc 10`);
    - the build with `QUITAFTER=100` must quit from the VBI, during the boot, saying `quit:`,

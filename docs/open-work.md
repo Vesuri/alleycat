@@ -15,8 +15,10 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 16. **Runtime core.** The translated boot runs on the A500 model from the user's ATR to `$932D`,
     and the guest RAM there equals the reference capture. The VBI, its OS services, SETVBV,
     XITVBV and the quit are built ([runtime](runtime.md), `make test-os`, `make test-amiga`).
-    The game then runs to IRQEN at `$4CB7`. Remaining:
-    - The I/O entry points the game reaches, which stop as not built yet.
+    The chip registers the game writes latch. The game then runs to its first RANDOM read
+    (`$6A58`). Remaining:
+    - RANDOM, VCOUNT and WSYNC, which need the guest clock below. The proposal goes to the owner
+      with the pacing contract, before any code.
     - **Pacing (O6):** passes at the original NTSC rate.
       - Each translated block adds its static 6502 cycle count to a guest clock.
       - At the alley and room delay loops (`$55FE`, `$1E41`) the runtime waits until the

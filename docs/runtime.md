@@ -4,10 +4,11 @@ The hand-written runtime the translated program runs on, on the Amiga. The trans
 each contract is in [translator design](translator-design.md) (T4–T13), and the build is in [Amiga
 build](amiga-build.md). Built so far: the ATR, the guest memory, the OS's cold start and disk
 boot, SIOV, the stops, the takeover, the VBI with the OS's VBI services, SETVBV and XITVBV, the
-quit, and the chip registers the boot writes. With them the translated boot runs from the boot
+quit, and the chip registers the game writes. With them the translated boot runs from the boot
 record's entry to the game's entry at `$932D`, and the guest RAM there equals the reference's
 (`make test-amiga`). The VBI then advances RTCLOK, so the game gets past `wait_frame` (`$733D`)
-and runs to the first chip register that is not built yet, IRQEN at `$4CB7`.
+and runs on to its first RANDOM read, at `$6A58`. RANDOM, VCOUNT and WSYNC wait for the guest
+clock of pacing (open work).
 
 ## Layout
 
@@ -127,9 +128,21 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
 
 - **The indexed path** decodes the page's register mask and jumps to the same entry as a
   constant address. The tables follow `chips.py` (`tools/runtime_entries_check.py`).
-- **Built:** the three writes the boot makes: PMBASE, GRACTL and SKCTL. They latch their
-  value in `rt_chip_latch`, which the presenter and the serial model will read.
-- **Every other entry is a loud stop**, named "not built yet".
+- **Writes that hold a value** latch it in `rt_chip_latch`: GTIA `$00–$1F`, POKEY `$20–$2F`,
+  PIA `$30–$33`, ANTIC `$40–$4F`. These are every write the game makes (`make survey`) but
+  WSYNC, NMIEN and HITCLR, and the boot's PMBASE, GRACTL and SKCTL. The presenter, the sound and
+  the serial and keyboard model will read the latch. `tools/runtime_entries_check.py` holds each
+  latch's index against the register's address in `chips.py`.
+- **NMIEN** latches too, and the VBI's gate reads it. A write that enables DLIs stops, since
+  DLIs are not delivered yet.
+- **HITCLR** does nothing: every collision read stops until the collision model.
+- **Reads with a constant value**, MEASURED in the game on every tape: CONSOL `$07` (no
+  console key) and ALLPOT `$FF` (read once through a drawing routine's pointer).
+- **Every other entry is a loud stop**, named "not built yet". The game reaches these:
+  - RANDOM, VCOUNT and WSYNC, which wait for the guest clock (pacing);
+  - the collision reads.
+  Only the OS reads the other read registers (the controllers, the keyboard, NMIST), and the
+  game never writes GRAFP0–3, GRAFM, VDELAY, the serial port's registers or PIA.
 - **The C services** (`chips.cpp`) write through the same latch. Their reads give a machine
   with nothing plugged in and no key held: POT0–7 `$E4`, TRIG0–3 1, PORTA and PORTB `$FF`, the
   light pen 0, SKSTAT `$FF` and NMIST `$5F`. MEASURED on the reference at game-entry, through
@@ -255,8 +268,10 @@ level-3 handler would not do: the delivery needs the interrupt's own frame and e
    The other flags are not compared. The program keeps only the flags live at a leader (T6),
    and `make test-host` compares those.
 
-   From game-entry the game waits for RTCLOK, so the run on checks the VBI's delivery. It must
-   reach a stop, and RTCLOK must have advanced once per vertical blank counted, at least once.
+   From game-entry the game waits for RTCLOK+2 to change, so the run on checks the VBI's
+   delivery. The wait must return (`$7343`), and RTCLOK must have advanced there once per
+   vertical blank counted, at least once. The game later writes RTCLOK itself, so the count
+   ends at the wait. The run must then go on to a stop.
 4. The controls, each of which must fail:
    - `tabmap`: a cold-start constant the game reads (lives);
    - `sector`: a moved sector shifted by a byte;
@@ -266,5 +281,7 @@ level-3 handler would not do: the delivery needs the interrupt's own frame and e
 
 MEASURED: both states equal the reference outside the named ranges. At boot-loader only RTCLOK+2
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
-differ. The boot makes 255 sector reads, as on the reference. From game-entry, 5 vertical blanks
-and RTCLOK +5 later, the game stops at IRQEN.
+differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
+returns after 1 vertical blank, RTCLOK +1, and 8 vertical blanks later the game stops at RANDOM.
+No SETVBV runs before that stop, so the deferred VBI's path has not run on the target yet; `make
+test-os` holds what the OS leaves for it.

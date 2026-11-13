@@ -5,7 +5,7 @@ translating the original 6502 code to 68000 assembly. No game data is in this re
 port uses your own copy of the original.
 
 Status: phase 5. The translated boot runs on the Amiga from your ATR to the game's entry, and
-the game runs on with its VBI until the first chip register the runtime does not model yet;
+the game runs on with its VBI until its first RANDOM read, which waits for the guest clock;
 nothing is shown yet.
 
 ## The original

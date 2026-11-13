@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """The runtime's chip tables against the translator's register map (make test-amiga).
 
-Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant]
+Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant | --plant-latch]
 
 src/runtime/entries.s dispatches indexed and pointer chip accesses (rt_chip_rx, rt_chip_wx)
 through a table per chip and direction, by register index. Each table must name, at every
 index, the entry translator/chips.py gives that register (`entry()`), or chip_none_w/_r where
 the register has no such direction; the page descriptors must carry chips.py's masks. The linker
 already proves every entry the program references exists; this proves the indexed path reaches
-the same entry as the constant path. --plant swaps two GTIA write entries in a copy, so the
-check's control fails.
+the same entry as the constant path. Each LATCH entry must latch at its register's index
+(GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, from the address chips.py gives the
+entry). --plant swaps two GTIA write entries in a copy, --plant-latch moves COLBK's latch to
+COLPF3's, so the check's controls fail.
 """
 import re
 import sys
@@ -20,6 +22,36 @@ sys.path.insert(0, str(ROOT))
 from translator import chips  # noqa: E402
 
 TABLE = re.compile(r"^chip_([wr])_(gtia|pokey|pia|antic):$")
+LATCH = re.compile(r"^\s+LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
+
+
+def latch_index(a):
+    return {0xD0: a & 0x1F, 0xD2: 0x20 | a & 0xF, 0xD3: 0x30 | a & 3, 0xD4: 0x40 | a & 0xF}[a >> 8]
+
+
+def check_latches(text):
+    where = {}
+    for page, (chip, mask) in chips.CHIP.items():
+        for i in range(mask + 1):
+            try:
+                where[chips.entry(page << 8 | i, "w")] = page << 8 | i
+            except chips.ChipError:
+                pass
+    bad, n = 0, 0
+    for ln in text.splitlines():
+        m = LATCH.match(ln.split(";", 1)[0])
+        if not m:
+            continue
+        n += 1
+        name, got = m.group(1), int(m.group(2), 16)
+        if name not in where:
+            print(f"entries: FAIL LATCH {name} is no write entry of chips.py")
+            bad += 1
+        elif got != latch_index(where[name]):
+            print(f"entries: FAIL LATCH {name} at ${got:02X}, its register ${where[name]:04X} "
+                  f"latches at ${latch_index(where[name]):02X}")
+            bad += 1
+    return bad, n
 PAGES = re.compile(r"^chip_([wr])_pages:$")
 
 
@@ -86,20 +118,23 @@ def check(text):
                 print(f"entries: FAIL chip_{rw}_pages ${0xD0 + k:02X}: {m} {table}, "
                       f"chips.py says {want[0]} {want[1]}")
                 bad += 1
-    return bad, n
+    lb, ln = check_latches(text)
+    return bad + lb, n + ln
 
 
 def main(argv):
-    args = [a for a in argv[1:] if a != "--plant"]
+    args = [a for a in argv[1:] if a not in ("--plant", "--plant-latch")]
     path = Path(args[0]) if args else ROOT / "src/runtime/entries.s"
     text = path.read_text()
     if "--plant" in argv:
         text = text.replace("gtia_w_hposp0,gtia_w_hposp1", "gtia_w_hposp1,gtia_w_hposp0", 1)
+    if "--plant-latch" in argv:
+        text = text.replace("LATCH\tgtia_w_colbk,$1a", "LATCH\tgtia_w_colbk,$19", 1)
     bad, n = check(text)
     if n == 0 or bad:
         print(f"entries: FAIL {bad} of {n} table entries differ from translator/chips.py")
         return 1
-    print(f"entries: ok, {n} table entries and page descriptors follow translator/chips.py")
+    print(f"entries: ok, {n} table entries, page descriptors and latches follow translator/chips.py")
     return 0
 
 
