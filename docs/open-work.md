@@ -38,14 +38,19 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - Accept: `make test-present` and `tests/dli_timing.py` as now, from generated steps; the
       alley's profile on the A500 shows main code running; item 22's tapes reach their
       milestones.
-22. **Input and the remaining OS services.**
-    - Joystick, trigger and CONSOL, and the shadows the game reads.
-    - The space bar, through the OS keyboard handler to CH.
-    - The OS VBI's attract colours. Accept: scripted input reaches the same milestones as on the
-    reference.
+22. **Input and the remaining OS services.** Built: the joystick, the trigger and CONSOL
+    into PORTA, TRIG0 and CONSOL; the keyboard through POKEY's IRQ and the OS's handler to CH
+    (`make test-os`); the OS VBI's attract colours; the pacing rates in the report (`make
+    test-pace`); `tools/a500_tape.py` for input scripts on the A500 ([runtime](runtime.md),
+    "Input"). MEASURED on the A500: the input reaches the registers (TRIG0 0 and PORTA `$F7`
+    with the fire button and the stick right), but with DLIs by copper interrupt no main code
+    runs in the alley, and the title's main code misses a trigger held 4 frames: item 28 first.
+    - Accept: the keys tape (play, pause, attract-colours, resume) and the joystick tape (play,
+      cat-right within 300 frames of play, missed without the stick) reach the same milestones
+      as on the reference, as `make test-input`.
     - Accept, pacing on the target (T16 point 7): the passes a second per paced screen against
       `make budget`'s NTSC rate, and the `$66BA` calls an alley frame against 0.83, where the
-      load is under 100%, from the runtime's report.
+      load is under 100%, from the report's `rate` line.
 23. **Asynchronous interrupts in production.**
     - VBI from VERTB, and DLIs, guarded by the footprint proof.
     - Accept: the host monitor and a stress run that injects NMIs at random instruction

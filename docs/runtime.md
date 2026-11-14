@@ -17,6 +17,7 @@ show as atari800 shows them.
 |---|---|
 | `src/platform/amiga/main.cpp` | the program: the ATR, the guest memory, the cold start, the takeover, the run, the report |
 | `src/platform/amiga/Takeover.cpp` | taking the machine and giving it back |
+| `src/platform/amiga/Input.cpp` | the joystick, the console keys and the keyboard into the input state |
 | `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label, the sound's and the presenter's run, the DLI's handler |
 | `src/platform/amiga/Display.cpp` | the presenter's chip memory, its DMA and the copper interrupt, COP1LC |
 | `src/runtime/present.cpp`, `palette.h` | the presenter: the display-list walk, the conversions, the copper list |
@@ -27,7 +28,7 @@ show as atari800 shows them.
 | `src/runtime/entries.s` | every entry the generated program references: `rt_run`, the stops, the OS entries, the chip registers' entries and their indexed and pointer paths, `rt_intena`; and the level-3 autovector, `rt_level3` |
 | `src/runtime/atr.cpp`, `sha256.cpp` | the ATR through DOS and its SHA-256 check |
 | `src/runtime/os.cpp` | the OS's cold start, its disk boot, SIOV |
-| `src/runtime/vbi.cpp` | the OS's VBI services: the NMI dispatch of a VBI, stages 1 and 2, SETVBV |
+| `src/runtime/vbi.cpp` | the OS's VBI services: the NMI dispatch of a VBI, stages 1 and 2, SETVBV, the keyboard IRQ |
 | `src/runtime/chips.cpp` | the chip registers as the C services see them |
 | `src/runtime/labels.cpp` | the program's labels by guest address (its dispatch table) |
 | `src/runtime/clock.cpp` | guest time, VCOUNT, WSYNC, RANDOM, the pacing rows' turns and the waits (T16) |
@@ -37,6 +38,7 @@ show as atari800 shows them.
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
+| `tools/a500_tape.py` | an input script on the A500 setup, with the states it reaches |
 | `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
 | `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
 | `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp`, `tests/pm_store_diff.py` | `make test-collide`: the collision model against atari800's collision reads, and `rt_pm_store` on the host 68000 core |
@@ -169,17 +171,18 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM 
 - **NMIEN** latches too, and the VBI's and the DLIs' gates read it.
 - **HITCLR and the collision reads** (P0PL–P3PL, M0PL–M3PL) go to the collision model at their
   guest time (below, "Collisions").
-- **Reads with a constant value**, MEASURED in the game on every tape: CONSOL `$07` (no
-  console key) and ALLPOT `$FF` (read once through a drawing routine's pointer).
+- **CONSOL** reads the console keys (below, "Input"). **ALLPOT** reads `$FF`, MEASURED in the
+  game on every tape (read once through a drawing routine's pointer).
 - **RANDOM, VCOUNT and WSYNC** read and move the guest clock (below, "Pacing").
 - **Every other entry is a loud stop**, named "not built yet". The game never reads the
-  playfield collision registers (M0PF–P3PF). Only the OS reads the other read registers (the controllers, the keyboard, NMIST), and the
+  playfield collision registers (M0PF–P3PF). Only the OS reads the other read registers (the controllers, the keyboard, IRQST, NMIST), and the
   game never writes GRAFP0–3, GRAFM, VDELAY, the serial port's registers or PIA.
-- **The C services** (`chips.cpp`) write through the same latch. Their reads give a machine
-  with nothing plugged in and no key held: POT0–7 `$E4`, TRIG0–3 1, PORTA and PORTB `$FF`, the
-  light pen 0, SKSTAT `$FF` and NMIST `$5F`. MEASURED on the reference at game-entry, through
-  the shadows the VBI copies them to; NMIST at every VBI on the tapes. A read without a value
-  stops.
+- **The C services** (`chips.cpp`) write through the same latch. PORTA, TRIG0, KBCODE, SKSTAT
+  and IRQST read the input state (below, "Input"); a write of IRQEN with bit 6 clear ends the
+  keyboard's request. The other reads give a machine with nothing else plugged in: POT0–7
+  `$E4`, TRIG1–3 1, PORTB `$FF`, the light pen 0 and NMIST `$5F`. MEASURED on the reference at
+  game-entry, through the shadows the VBI copies them to; NMIST at every VBI on the tapes. A
+  read without a value stops.
 - **A pointer access** in the chip page goes to the indexed path. Any other is a stop: a ROM
   read through a pointer, and a store into ROM.
 - **`rt_intena`** is the Amiga's INTENA (`$DFF09A`), an absolute symbol, for T13's masked
@@ -231,6 +234,13 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 - **The report** prints guest and real time, the waits, spins and dropped cycles per row, the
   `$66BA` calls, the real time at the last wait and whether a row waited in the last 4 VBIs,
   the unpaced VBIs and the RANDOM, VCOUNT and WSYNC counts.
+- **The rates** (T16 point 7), the report's `rate` line: per row, sums over stretches of
+  consecutive waits of that row with no other row's wait and no unpaced VBI between: the real
+  time from the previous wait's start (its spin included), the guest time from the previous
+  wait's end, and the passes (`rt_passes`: the alley's at a pass's last turn in
+  `rt_clock_alley`, the rooms' in `rt_hle_pace_room`; the title's are not counted); and the
+  alley's `$66BA` calls. Passes a second are passes over real time; `$66BA` calls an alley frame
+  are calls over the real time's NTSC frames.
 
 `make test-pace` (`tools/pace_check.sh`):
 
@@ -334,6 +344,16 @@ frame's (the title's take up to 25 frames).
   interrupted D, I clear (stage 2's CLI) and C clear. VVBLKD at XITVBV returns instead; any
   other ROM address stops.
 
+**The keyboard IRQ** (`osKeyboardIrq`) does what AltirraOS does from the IRQ vector to the
+keyboard handler's RTI (`$E8AE–$E950`, `$FED4–$FEFD`): VIMIRQ must be the OS's; the dispatch
+tests IRQST's sources in the ROM's order, and any pending source but the keyboard stops (serial
+input and output, timers 1, 2 and 4, BREAK, none); it acknowledges through IRQEN and POKMSK;
+VKEYBD must be the OS's; the handler sets SRTIMR, takes KBCODE, ignores a repeat of CH1 within
+KEYDEL, toggles SSFLAG on CTRL-1, else stores CH and CH1 and clears ATRACT, and sets KEYDEL to 3.
+The delivery runs it at the first VBI after the press (below, "Input"), as if the IRQ had come
+just before the VBI, while IRQEN enables it and the interrupted I is clear. Its RAM (KEYDEL,
+CH1, SSFLAG, CH, ATRACT, SRTIMR) is in T13's runtime footprint.
+
 **SETVBV** (`osSetvbv`, `os_setvbv`) stores the vector and leaves A, X, Y, N, Z and C as the ROM
 does. V, D and I pass through. The VBI is masked while it stores. AltirraOS instead writes WSYNC
 and reads VCOUNT, so that it never stores in the line before the VBI. The service makes neither
@@ -350,6 +370,7 @@ any other way, with another `a7` than the deferred VBI's, it stops.
    - through the ROM on the host 6502 core, from the NMI with the 6502's frame;
    - through the service.
 3. The cases vary:
+   - for the keyboard IRQ: KBCODE, CH1, KEYDEL, IRQST's sources, POKMSK and the two vectors;
    - the interrupted registers, D, I and CRITIC;
    - RTCLOK at its carries, ATRACT, the five timers, SRTIMR and KEYDEL;
    - the four vectors;
@@ -362,11 +383,15 @@ any other way, with another `a7` than the deferred VBI's, it stops.
    - the handler's or SETVBV's A, X, Y and N, V, D, I, Z and C.
 5. Every ROM instruction of the VBI and SETVBV must run, except three after SETVBV's
    always-taken BEQ at `$E889`.
-6. Five plants must fail: the handler's carry, the colour loop, the timer flags, the I check and
-   SETVBV's X.
+   The keyboard IRQ's ROM code must run too, except the serial and BREAK paths' instructions
+   after the stop (`$E921`, `$E924`, `$E925`). For a vector that is not the OS's, only the chip
+   writes and reads up to the stop are compared.
+6. Nine plants must fail: the handler's carry, the colour loop, the timer flags, the I check,
+   SETVBV's X, and the keyboard's debounce, ATRACT reset, acknowledge and BREAK test.
 
-MEASURED: 2,240 cases over 28 states, among them 527 deferred VBIs, 855 XITVBVs and 395 SETVBVs,
-with no difference, and each plant failing.
+MEASURED: 4,032 cases over 28 states, among them 510 deferred VBIs, 903 XITVBVs, 448 SETVBVs and
+1,792 keyboard IRQs (1,053 delivered to the handler), with no difference, and each plant
+failing.
 
 ## The presenter
 
@@ -719,6 +744,36 @@ a window. A filtered pure tone's exact loop of 91 windows took 185 lines; its be
 change AUDF every frame (item 25). The report's `sound` line gives the renders, the samples
 rendered, the DMA restarts and their raster lines, and the raster lines of the last and the
 longest VBI's sound. At the title in the boot check: one render, one restart of 7 lines.
+
+## Input
+
+The platform keeps the input state (`runtime.h`, `rt_in_*`), which `chips.cpp`'s reads and the
+keyboard IRQ use (`src/platform/amiga/Input.cpp`, from Rescue on Fractalus's
+[donor changes](donor-changes.md)):
+
+- **The joystick** in port 1 is the Atari's stick 0 and trigger. At each VBI, before the OS's
+  VBI copies them to STICK0 and STRIG0, `inputPoll` decodes JOY1DAT's quadrature pairs into
+  PORTA's low nibble and reads the fire button (CIA-A PRA bit 7) into TRIG0.
+- **The console keys** are F1, F2 and F3 (START, SELECT, OPTION), CONSOL's bits 0–2, held while
+  the key is down.
+- **The keyboard** comes through CIA-A's serial port: `inputStart` takes keyboard.device's
+  vector through `ciaa.resource` and `inputStop` gives it back. Each code is acknowledged by the
+  handshake (SPMODE for three raster lines, at least 128 µs). A key in the map (`kAtariKeys`:
+  letters, digits, RETURN, BACK S, the space bar, ESC, TAB and `- = , . / ;`) sets KBCODE with
+  SHIFT's (`$40`) and CONTROL's (`$80`) bits, clears SKSTAT bit 2 while it is held, and raises
+  the keyboard's IRQ request while IRQEN enables it. SHIFT clears SKSTAT bit 3. There is no
+  BREAK key.
+- **The keyboard IRQ** is delivered at the next VBI (above, "The VBI"). The level-2 interrupt
+  is masked while the presenter converts at IPL 2, so a key can wait several fields there.
+- **The left mouse button** quits (above).
+- **The report's `input` line** gives the keyboard IRQs delivered and the input state at the
+  stop.
+
+`tools/a500_tape.py` drives an input script (`reference/input/`) on the A500 setup through
+`amiga/diag_run.sh`'s `DRIVER` mode: the states of `reference/states.txt` by breakpoint (a `pc`
+state) or polled guest RAM (a `ram` state), and each event at its state plus N vertical blanks,
+sent to the emulated hardware (`monitor key`, `monitor input`; `JOY1_DEVICE=keyboard` puts a
+joystick in port 1). It records the states reached and the program's report.
 
 ## Takeover
 

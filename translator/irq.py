@@ -33,12 +33,13 @@ from . import chips, flow
 from .flags import split
 
 # The OS RAM the runtime's OS services write during an interrupt: the VBI (RTCLOK, ATRACT and
-# the attract colour state, the timers, the controller shadows) and the keyboard IRQ (CH,
-# KEYDEL, SRTIMR). docs/external-surface.md, "The OS".
+# the attract colour state, the timers, the controller shadows) and the keyboard IRQ (CH, CH1,
+# KEYDEL, SRTIMR, ATRACT, SSFLAG; src/runtime/vbi.cpp). docs/external-surface.md, "The OS".
 RUNTIME_WRITES = ((0x0012, 0x0014, "RTCLOK"), (0x004D, 0x004F, "ATRACT, DRKMSK, COLRSH"),
                   (0x0218, 0x022B, "CDTMV1-5, CDTMA1-2, CDTMF3-5, SRTIMR"),
                   (0x0270, 0x0287, "PADDL0-7, STICK0-3, PTRIG0-7, STRIG0-3"),
-                  (0x02F1, 0x02F1, "KEYDEL"), (0x02FC, 0x02FC, "CH"))
+                  (0x02F1, 0x02F2, "KEYDEL, CH1"), (0x02FC, 0x02FC, "CH"),
+                  (0x02FF, 0x02FF, "SSFLAG"))
 ANY = (0x0000, 0xFFFF)
 GUEST_OPERAND = re.compile(r"\(a6\)|\(0,a[06],d[0-7]\.w\)")
 

@@ -40,6 +40,11 @@ bool s_polyBuilt = false;
 // VBIs since the last wait: past kPaced, no pacing row runs, and guest time follows real time
 const uint16_t kPaced = 4;
 uint16_t s_vbisSinceWait = kPaced;
+// The last wait, for the rates (T16 point 7): its row (-1 for none), real and guest time, the
+// row's passes and the $66BA calls then.
+int16_t s_rateRow = -1;
+GuestTime s_rateReal = {0, 0}, s_rateGuest = {0, 0};
+uint32_t s_ratePasses = 0, s_rate66ba = 0;
 
 }  // namespace
 
@@ -47,6 +52,7 @@ GuestTime g_guest = {0, 0};
 uint32_t g_k16 = kKOther;
 GuestTime g_realAtDelivery = {0, 0};
 PaceStats g_pace = {};
+uint32_t rt_passes[3] = {0, 0, 0};
 
 GuestTime timeScale(int32_t c, uint32_t k16)
 {
@@ -263,6 +269,8 @@ extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_
     uint32_t j = 0;
     for (;; j++) {
         uint8_t v = clockVcount(t);
+        if (j == turns - 1)             // the pass's last turn
+            rt_passes[0]++;
         if (v == 0x41) {
             g_pace.calls66ba++;
             return j << 8 | v;
@@ -304,26 +312,41 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     rt_coll_next = 0;
     g_k16 = k16;
     g_pace.waits[row]++;
+    GuestTime real = realNow();
+    // the rate: the stretch since this row's last wait, if no other row or unpaced VBI came between
+    if (s_rateRow == (int16_t)row && s_vbisSinceWait < kPaced) {
+        g_pace.rateReal[row] += (uint32_t)timeDiff(real, s_rateReal);
+        g_pace.rateGuest[row] += (uint32_t)timeDiff(g_guest, s_rateGuest);
+        g_pace.ratePasses[row] += rt_passes[row] - s_ratePasses;
+        if (row == 0)
+            g_pace.rate66ba += g_pace.calls66ba - s_rate66ba;
+    }
     if (s_vbisSinceWait >= kPaced) {    // into a paced screen: guest time starts at real time
         g_guest = realNow();
         g_pace.entered[row]++;
     }
     s_vbisSinceWait = 0;
-    GuestTime real = realNow();
     g_pace.lastWait = real.cyc;
     int32_t lag = timeDiff(real, g_guest);
+    uint32_t limit = 0;
     if (lag < 0) {
         g_pace.spins[row]++;
         g_spinTo = g_guest;
         g_spinning = 1;
-        return 0;
+    } else {
+        if (lag > (int32_t)kFrame) {
+            GuestTime now = realNow();
+            g_guest.cyc = now.cyc - kFrame;
+            g_guest.frac = now.frac;
+            g_pace.dropped[row] += (uint32_t)(lag - (int32_t)kFrame);
+            lag = (int32_t)kFrame;
+        }
+        limit = mul16((uint16_t)lag, rs[row]) >> 16;
     }
-    if (lag > (int32_t)kFrame) {
-        GuestTime now = realNow();
-        g_guest.cyc = now.cyc - kFrame;
-        g_guest.frac = now.frac;
-        g_pace.dropped[row] += (uint32_t)(lag - (int32_t)kFrame);
-        lag = (int32_t)kFrame;
-    }
-    return mul16((uint16_t)lag, rs[row]) >> 16;
+    s_rateRow = (int16_t)row;
+    s_rateReal = real;
+    s_rateGuest = g_guest;
+    s_ratePasses = rt_passes[row];
+    s_rate66ba = g_pace.calls66ba;
+    return limit;
 }

@@ -47,7 +47,7 @@ else
 	bad "the rows and the clock (see $out/diff.log)"
 fi
 
-for p in room-bound alley-x wait-carry spin-window alley-turn; do
+for p in room-bound alley-x wait-carry spin-window alley-turn room-pass; do
 	if diff_run "plant-$p" build/pace/libpace.dylib --cases 40 --plant "$p" --expect-fail; then
 		ok "plant $p fails ($(tail -1 "$out/plant-$p.log" | sed 's/.*(//; s/)//'))"
 	else
@@ -96,6 +96,10 @@ plant wsync-line '+ kLine, 0};' '+ 2 * kLine, 0};'
 plant vbi-vcount 'rt_stop_service("VCOUNT read in the deferred VBI");' '(void)0;'
 plant spin 'g_spinning = 1;' '(void)0;'
 plant scale-sign 't.cyc = -t.cyc - (t.frac ? 1 : 0);' 't.cyc = -t.cyc;'
+# the rates (T16 point 7)
+plant pass-alley 'rt_passes[0]++;' 'rt_passes[0] += 2;'
+plant rate-guest 's_rateGuest = g_guest;' 's_rateGuest = real;'
+plant rate-stretch 'if (s_rateRow == (int16_t)row && s_vbisSinceWait < kPaced) {' 'if (s_vbisSinceWait < kPaced) {'
 # the collision model's entries
 plant coll-start 'guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
     const char* why;' 'guestTime(a5, (uint16_t)(d6 + 3)), line, cycle);

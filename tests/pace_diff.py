@@ -13,8 +13,10 @@ tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` s
   entries' stubs on both sides. From the same state:
   - `pace_alley` from `$55FB` to `$560F`: X of 0 to 255 (0 for 256 turns), the clock and K at
     random, RAM from RAM with `$66BA`'s state bytes at random. The calls of `$66BA` (X and a5
-    at each), A, X, a5, S and the 64 KB of memory must be equal, and some cases must call it.
-  - `pace_room` from `$1E40` to `$1E44`: every A, with C at random: X, A, a5 and C.
+    at each), A, X, a5, S and the 64 KB of memory must be equal, and some cases must call it;
+    the row counts one pass (rt_passes).
+  - `pace_room` from `$1E40` to `$1E44`: every A, with C at random: X, A, a5 and C; the row
+    counts one pass.
   - The hooks (`$5726`, and the alley's and rooms' exits): from the hook's instruction to the
     next leader, with a3 above a5 the same registers and memory as without the row, and no
     wait called; with a3 at or below a5, the wait called once.
@@ -28,7 +30,9 @@ tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` s
   guest time pass real time unchecked, guest time set to real time entering a paced screen and
   after 4 VBIs without a wait; VCOUNT and WSYNC in the deferred VBI and in a DLI are loud stops,
   RANDOM there is the delivery's guest time plus the real time since; an HPOS or SIZE write in
-  main code goes to its line, the deferred VBI's to the frame's top, a DLI's to neither.
+  main code goes to its line, the deferred VBI's to the frame's top, a DLI's to neither; the
+  rates' sums (T16 point 7) over consecutive waits of the alley's row: the real time, the guest
+  time the code ran and the passes, with stretches broken by a room's wait or the unpaced rule.
 
 --plant NAME runs with one deliberate error in the cut runtime text or the translator: each must
 fail (tools/pace_check.sh, which also plants clock.cpp). --expect-fail inverts the exit.
@@ -58,6 +62,7 @@ DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_wait_alley", "rt_hle
            "rt_hle_wait_title")
 CALLS = ("rt_clock_alley", "rt_clock_wait", "rt_clock_spin")
 FRAME, LINE, POLY = 29868, 114, 131071
+PASSES = D.STATE + 0xC0
 STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
 S = 0xF0
 
@@ -67,6 +72,7 @@ PLANTS = {
     "alley-x": ("asm", "\tsub.b\td6,d1\n\trts\n", "\tsub.b\td7,d1\n\trts\n"),
     "wait-carry": ("asm", "\tlsr.b\t#1,d6\t\t\t; X back\n", "\tlsr.b\t#2,d6\t\t\t; X back\n"),
     "spin-window": ("asm", "\tmovem.l\t(a7),d0-d1\t\t; A and X\n", "\tmoveq\t#0,d0\n"),
+    "room-pass": ("asm", "\taddq.l\t#1,a0\n", "\taddq.l\t#2,a0\n"),
     "alley-turn": ("hle", None, None),
 }
 
@@ -119,6 +125,11 @@ class Lib:
         self.l.pace_get(out)
         return list(out)
 
+    def passes(self) -> list[int]:
+        out = (ctypes.c_uint32 * 3)()
+        self.l.pace_passes(out)
+        return list(out)
+
     def stats(self) -> list[int]:
         out = (ctypes.c_uint32 * 32)()
         self.l.pace_stats(out)
@@ -139,7 +150,9 @@ def runtime_text(plant: str | None) -> str:
     src = ENTRIES.read_text()
     a = src.index("; pace_alley (translator/hle.py)")
     end = "\tWAIT\trt_hle_wait_title,2\n"
-    text = src[a:src.index(end) + len(end)]
+    # rt_hle_pace_room counts the rooms' passes in rt_passes + 4 (clock.cpp's): here a free long
+    # of the core's state page
+    text = f"rt_passes\tequ\t${PASSES:x}\n" + src[a:src.index(end) + len(end)]
     p = PLANTS.get(plant or "")
     if p and p[0] == "asm":
         if text.count(p[1]) != 1:
@@ -332,11 +345,14 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
                 mem[a] = rng.getrandbits(8)
         rg = regs(rng, x, a5)
         out = []
+        p0 = lib.passes()[0]
         for side in (hs, ps):
             lib.set(gt, kal)
             stop = side.run(side.pg.host[g + (0x55FB,)], {side.pg.host[g + (0x560F,)]}, rg, mem,
                             0x2700 | rng.getrandbits(1) << 4)
             out.append((stop, side.calls, side.state()))
+            if side is hs:
+                passes = lib.passes()[0] - p0
         (s1, c1, st1), (s2, c2, st2) = out
         name = f"pace_alley X={x} a5={a5} guest=${gt[0]:08X}.{gt[1]:04X}"
         if s1 or s2:
@@ -345,6 +361,8 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
         d = diff(st1, st2, ("A", "X", "a5", "S", "mem") + live(hle_pg, 0x560F))
         if c1 != c2:
             d.append(f"$66BA calls {c1[:3]} / {c2[:3]}")
+        if passes != 1:
+            d.append(f"the row counts {passes} passes, not 1")
         if d:
             ck.fail(f"{name}: " + "; ".join(d))
         ck.count("alley cases")
@@ -357,16 +375,20 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
         rg["d0"] = rng.getrandbits(24) << 8 | a
         sr = 0x2700 | rng.getrandbits(1) << 4
         out = []
+        p0 = int.from_bytes(hs.c.read(PASSES + 4, 4), "big")
         for side in (hs, ps):
             lib.set((0, 0), kro)
             stop = side.run(side.pg.host[g + (0x1E40,)], {side.pg.host[g + (0x1E44,)]}, rg,
                             ram, sr)
             out.append((stop, side.state()))
+        passes = (int.from_bytes(hs.c.read(PASSES + 4, 4), "big") - p0) & 0xFFFFFFFF
         (s1, st1), (s2, st2) = out
         if s1 or s2:
             ck.fail(f"pace_room A=${a:02X}: stopped: row {s1}, loop {s2}")
             continue
         d = diff(st1, st2, ("A", "X", "a5") + live(hle_pg, 0x1E44))
+        if passes != 1:
+            d.append(f"the row counts {passes} passes, not 1")
         if d:
             ck.fail(f"pace_room A=${a:02X}: " + "; ".join(d))
         ck.count("room cases")
@@ -634,6 +656,62 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
         if k == 4 and g != 90_000:
             ck.fail("the fifth VBI without a wait left guest time off real time")
     ck.count("policy cases", 2)
+    rates(lib, rng, ck, cases, kal)
+
+
+def rates(lib: Lib, rng, ck: Check, cases: int, kal: int) -> None:
+    """T16 point 7's sums (clock.cpp, rt_clock_wait): over consecutive waits of the alley's row,
+    the real time from the last wait's start (its spin included), the guest time the code ran
+    (the fold's, from the last wait's end) and the passes; a stretch broken by another row's wait
+    or by the unpaced rule adds nothing."""
+    def signed(v: int) -> int:
+        v &= 0xFFFFFFFF
+        return v - (1 << 32) if v & 0x80000000 else v
+
+    def td(a, b) -> int:
+        return signed(a[0] - b[0]) - (1 if a[1] < b[1] else 0)
+
+    RR, RG, RP = 18, 21, 24
+    lib.set((7_000_000, 0), kal, (7_000_000, 0))
+    lib.l.pace_paced(1)
+    lib.call(5, 0, 2)                                   # the title's row: no alley stretch open
+    lib.call(5, 0, 0)
+    want = [0, 0, 0]
+    start = (7_000_000, 0)                              # the last alley wait's real time
+    base = lib.stats()
+    for k in range(cases):
+        g = lib.get()
+        end_guest, end_real = (g[0], g[1]), (g[3], g[4])
+        # every seventh case breaks the stretch, a room's wait and the unpaced rule in turn
+        broken = k % 7 == 3 or rng.random() < 0.1
+        if broken:
+            if (k // 7) % 2 == 0 if k % 7 == 3 else rng.random() < 0.5:
+                lib.call(5, rng.getrandbits(10), 1)    # a room's wait between
+            else:
+                for _ in range(5):                      # the unpaced rule
+                    lib.call(3, 0, 0)
+            g = lib.get()
+            end_guest, end_real = (g[0], g[1]), (g[3], g[4])
+        passes = rng.randrange(0, 4)
+        for _ in range(passes):
+            lib.call(4, 0, 0, 1, 12)                    # one turn: a pass's last
+        real = (end_real[0] + rng.randrange(0, 3 * FRAME)) & 0xFFFFFFFF
+        a5 = rng.getrandbits(15)
+        lib.set(end_guest, kal, (real, 0))
+        lib.call(5, a5, 0)
+        if not broken:
+            f = lib.scale(a5, kal)
+            t = ((end_guest[0] << 16 | end_guest[1]) + (f[0] << 16 | f[1])) & ((1 << 48) - 1)
+            want[0] += td((real, 0), start)
+            want[1] += td((t >> 16, t & 0xFFFF), end_guest)
+            want[2] += passes
+        start = (real, 0)
+        ck.count("rate cases")
+    st = lib.stats()
+    got = [(st[RR] - base[RR]) & 0xFFFFFFFF, (st[RG] - base[RG]) & 0xFFFFFFFF,
+           (st[RP] - base[RP]) & 0xFFFFFFFF]
+    if got != [w & 0xFFFFFFFF for w in want]:
+        ck.fail(f"the alley's rate sums (real, guest, passes) {got}, want {want}")
 
 
 def main(argv=None) -> int:
@@ -679,7 +757,8 @@ def main(argv=None) -> int:
     print("pace: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items()) if k != "bad"))
     need = ("alley cases", "alley cases calling $66BA", "room cases", "hook cases",
             "wait entry cases", "scale cases", "random and vcount cases", "wsync cases", "pm write cases",
-            "collision entry cases", "collision fold cases", "wait cases", "policy cases")
+            "collision entry cases", "collision fold cases", "wait cases", "policy cases",
+            "rate cases")
     missing = [k for k in need if not n.get(k)]
     ok = not n.get("bad") and not missing
     if missing:

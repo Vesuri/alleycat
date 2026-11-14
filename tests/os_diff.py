@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The runtime's OS VBI services against AltirraOS's ROM on the host 6502 core (make test-os).
+"""The runtime's OS interrupt services against AltirraOS's ROM on the host 6502 core (make test-os).
 
 Usage: tests/os_diff.py LIB REFDIR [--cases N] [--seed S] [--expect-fail]
 
@@ -15,6 +15,14 @@ dump the test derives cases, every one run twice on the same memory: on the 6502
   carries; ATRACT; the five timers at 0, 1, $0100 and random; SRTIMR and KEYDEL; VVBLKI,
   VVBLKD, CDTMA1 and CDTMA2 at their ROM forms, a RAM address, or the dump's; and every chip
   read random, NMIST included (a DLI or the RESET key now and then).
+- **The keyboard IRQ.** The 6502 side takes the IRQ as the 6502 does (the frame with B clear,
+  I set) at $E8AE and runs until it leaves the ROM: the RTI back to the interrupted PC, or a
+  JMP (abs) into RAM through another source's vector (each set to a RAM address), VIMIRQ or
+  VKEYBD. Each case varies IRQST (the keyboard's request alone mostly; the serial, timer and
+  BREAK requests, or none, now and then), POKMSK, KBCODE (CONTROL-1 and CH1's key among them),
+  CH1, KEYDEL, SSFLAG, VIMIRQ and VKEYBD at the ROM's or a RAM address, and PACTL and PBCTL.
+  The service must give the same outcome: no stop where the ROM handles the key, with the same
+  memory and chip writes and reads, and the stop naming the source or the vector where it leaves.
 - **SETVBV.** A random vector number (1-7, and out of range now and then), X, Y and P, and a
   random VCOUNT; the 6502 side JSRs to $E866 and runs to its RTS.
 
@@ -41,10 +49,24 @@ sys.path.insert(0, str(REPO / "tests"))
 import m6502_diff as X  # noqa: E402
 from translator.decode import decode  # noqa: E402
 
-NMI_ENTRY, SETVBV = 0xE891, 0xE866
+NMI_ENTRY, SETVBV, IRQ_ENTRY = 0xE891, 0xE866, 0xE8AE
 VBI_CODE = [(0xE891, 0xE8AE), (0xE71D, 0xE866)]
 SETVBV_CODE = [(0xE866, 0xE88B)]
-NOT_RUN = {0xE88B, 0xE88D, 0xE890}           # after BEQ $E87C at $E889, which always branches
+KBD_CODE = [(0xE8AE, 0xE8B1), (0xE8D9, 0xE951), (0xFED4, 0xFF08)]
+NOT_RUN = {0xE88B, 0xE88D, 0xE890,           # after BEQ $E87C at $E889, which always branches
+           0xE921, 0xE924, 0xE925}           # the BRK path: an IRQ's frame has B clear
+# Where the ROM's keyboard IRQ leaves, by the JMP (abs) it leaves through or the RTI's path, and
+# the word the service's stop must contain.
+KBD_JMP = {0xE8AE: "vimirq", 0xE8EB: "serin", 0xE8B6: "seror", 0xE8BE: "seroc", 0xE8C6: "timer1",
+           0xE8CE: "timer2", 0xE8D6: "timer4", 0xE939: "break", 0xE93F: "none", 0xE945: "none",
+           0xE931: "vkeybd"}
+KBD_WORDS = {"vimirq": "VIMIRQ", "serin": "serial input", "seror": "output needed",
+             "seroc": "output complete", "timer1": "timer 1", "timer2": "timer 2",
+             "timer4": "timer 4", "break": "BREAK", "none": "no POKEY IRQ source",
+             "vkeybd": "VKEYBD"}
+# Every other IRQ vector the dispatch can leave through: VPRCED, VINTER, VBRKOP, VSERIN, VSEROR,
+# VSEROC, VTIMR1, VTIMR2, VTIMR4, VBREAK.
+KBD_VECTORS = (0x202, 0x204, 0x206, 0x20A, 0x20C, 0x20E, 0x210, 0x212, 0x214, 0x236)
 TIMING = {0xD40A, 0xD40B}                    # WSYNC, VCOUNT
 CHIPS = range(0xD000, 0xD800)
 STORES = {"STA", "STX", "STY", "INC", "DEC", "ASL", "LSR", "ROL", "ROR"}
@@ -88,6 +110,11 @@ class Lib:
         stop = ctypes.c_char_p()
         h = self.lib.os_vbi(buf, ctypes.byref(stop))
         return h, list(buf.raw[4:8]), stop.value.decode() if stop.value else None
+
+    def kbd(self):
+        self.lib.os_kbd.restype = ctypes.c_char_p
+        stop = self.lib.os_kbd()
+        return stop.decode() if stop else None
 
     def setvbv(self, regs: list[int]):
         buf = ctypes.create_string_buffer(bytes(regs), 4)
@@ -260,6 +287,76 @@ def check_vbi(lib: Lib, rom: Rom, mem, reads, regs, s, pc) -> list[str]:
     return bad, kind
 
 
+def kbd_case(rng: random.Random, base: bytes):
+    m = bytearray(base)
+    w = lambda a, v: m.__setitem__(slice(a, a + 2), bytes([v & 0xFF, v >> 8]))  # noqa: E731
+    pick = rng.random
+    ram = lambda: rng.randrange(0x0600, 0xC000)  # noqa: E731
+    for v in KBD_VECTORS:
+        w(v, ram())
+    w(0x216, 0xE8D9 if pick() < 0.9 else ram())
+    w(0x208, 0xFED4 if pick() < 0.9 else ram())
+    m[0x10] = rng.randrange(256)
+    m[0x2F1] = 0 if pick() < 0.5 else rng.choice([1, 3, rng.randrange(256)])
+    m[0x2F2] = rng.randrange(256)
+    m[0x2FF] = rng.choice([0, 0xFF, rng.randrange(256)])
+    reads = bytearray(rng.randrange(256) for _ in range(0x800))
+    r = pick()
+    reads[0x20E] = (0xBF if r < 0.7 else rng.choice([0xFF, 0x7F, 0x3F]) if r < 0.85
+                    else rng.randrange(256))
+    k = pick()
+    reads[0x209] = m[0x2F2] if k < 0.3 else 0x9F if k < 0.45 else rng.randrange(256)
+    p = rng.randrange(256) & ~0x14 | 0x20
+    regs = [rng.randrange(256) for _ in range(3)] + [p]
+    s = rng.randrange(0x20, 0x100)
+    pc = rng.randrange(0x0600, 0xC000)
+    return bytes(m), bytes(reads), regs, s, pc
+
+
+def check_kbd(lib: Lib, rom: Rom, mem, reads, regs, s, pc):
+    m = bytearray(mem)
+    m[0x100 + s] = pc >> 8
+    m[0x100 + ((s - 1) & 0xFF)] = pc & 0xFF
+    m[0x100 + ((s - 2) & 0xFF)] = regs[3]
+    r = X.Regs(IRQ_ENTRY, regs[0], regs[1], regs[2], (s - 3) & 0xFF, regs[3] | 0x04)
+    (at, op), rlog = rom.run(bytes(m), reads, r)
+    if op == 0x40:
+        kind = "none" if 0xE928 in rom.path else "keyboard"
+        if (r.pc, r.a, r.x, r.y, r.s, r.p & FLAGS) != (pc, *regs[:3], s, regs[3] & FLAGS):
+            raise SystemExit(f"os_diff: the ROM's keyboard IRQ does not return to the "
+                             f"interrupted state (${r.pc:04X} {r.a:02X} {r.x:02X} {r.y:02X})")
+    elif op == 0x6C:
+        kind = KBD_JMP.get(at, f"jmp at ${at:04X}")
+    else:
+        kind = f"opcode ${op:02X} at ${at:04X}"
+    lib.load(mem, reads)
+    stop = lib.kbd()
+    bad = []
+    if kind == "keyboard":
+        if stop:
+            bad.append(f"the ROM takes the key; the service stops ({stop})")
+    elif kind in KBD_WORDS:
+        if not stop or KBD_WORDS[kind] not in stop:
+            bad.append(f"the ROM leaves by {kind}; the service gives {stop!r}")
+    else:
+        bad.append(f"the ROM's keyboard IRQ leaves by {kind}")
+    if kind in ("keyboard", "vkeybd") and not bad:
+        rw, rr = compared(rlog)
+        sw, sr = compared(lib.log())
+        if rw != sw:
+            bad.append(f"chip writes: ROM {fmt(rw)}; service {fmt(sw)}")
+        if rr != sr:
+            bad.append(f"chip registers read: ROM {sorted(map(hex, rr))}; "
+                       f"service {sorted(map(hex, sr))}")
+        if kind == "keyboard":
+            d = diff_mem(rom.o.memory(), lib.memory(), outside(s))
+            if d:
+                bad.append(f"{len(d)} bytes differ: " + " ".join(
+                    f"${a:04X} ROM {rom.o.memory()[a]:02X} service {lib.memory()[a]:02X}"
+                    for a in d[:6]))
+    return bad, kind
+
+
 def fmt(ws):
     return " ".join(f"{a:04X}={v:02X}" for a, v in ws[:12]) + (" ..." if len(ws) > 12 else "")
 
@@ -336,12 +433,18 @@ def main(argv=None) -> int:
             kinds[kind] = kinds.get(kind, 0) + 1
             n += 1
             fails += [f"{dump.parent.name}: VBI: {b}" for b in bad]
+        for _ in range(a.cases):
+            bad, kind = check_kbd(lib, rom, *kbd_case(rng, base))
+            kinds["keyboard IRQ " + kind] = kinds.get("keyboard IRQ " + kind, 0) + 1
+            n += 1
+            fails += [f"{dump.parent.name}: keyboard IRQ: {b}" for b in bad]
         for _ in range(a.cases // 4):
             bad, kind = check_setvbv(lib, rom, rng, base)
             kinds["setvbv " + kind] = kinds.get("setvbv " + kind, 0) + 1
             n += 1
             fails += [f"{dump.parent.name}: {b}" for b in bad]
-    missed = sorted((starts(rom, VBI_CODE) | starts(rom, SETVBV_CODE)) - NOT_RUN - rom.ran)
+    missed = sorted((starts(rom, VBI_CODE) | starts(rom, SETVBV_CODE) | starts(rom, KBD_CODE))
+                    - NOT_RUN - rom.ran)
     print(f"os_diff: {n} cases over {len(a.dumps)} dumps: "
           + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items())))
     for f in fails[:12]:

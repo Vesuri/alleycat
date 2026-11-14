@@ -461,8 +461,8 @@ writes are MEASURED and classified ([static map](static-map.md),
   - Pointer accesses that might reach page one are checked by the host monitor.
 - **The generation-time proof** (`translator/irq.py`, run by `make gen`) re-derives this
   footprint and the handlers' D, and adds the OS RAM the runtime's own interrupt services write:
-  the VBI's RTCLOK, attract state, timers and controller shadows, and the keyboard's CH, KEYDEL
-  and SRTIMR. It counts each main-code instruction's guest-memory lines against a model of its
+  the VBI's RTCLOK, attract state, timers and controller shadows, and the keyboard's CH, CH1,
+  KEYDEL, SSFLAG and SRTIMR. It counts each main-code instruction's guest-memory lines against a model of its
   touches. A guest instruction that touches the footprint twice fails generation, with one
   exception below. A host monitor checks every access (SWOTL `docs/irq-plan.md`).
 - **Masked shifts.** MEASURED by `make gen`: 770 main-code instructions touch the footprint

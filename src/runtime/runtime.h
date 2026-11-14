@@ -109,6 +109,20 @@ void osVbi(const OsRegs& in, VbiResult& out);
 // SETVBV: A the vector's number (1-7), X its high byte, Y its low byte; returns the registers
 // and flags the ROM leaves.
 void osSetvbv(OsRegs& r);
+// The OS's IRQ dispatch of a keyboard IRQ and its keyboard handler, from the IRQ vector to the
+// RTI. A, X, Y and the flags come back as interrupted, so nothing returns but a stop: a request
+// the service does not implement (another IRQ source pending, a vector not the ROM's), else 0.
+const char* osKeyboardIrq();
+
+// ---- input (docs/runtime.md, "Input") ------------------------------------------------------
+// The controllers and the keyboard as POKEY, GTIA and PIA give them, kept by the platform (on the
+// Amiga, Input.cpp): PORTA (stick 0 in bits 0-3, active low: up, down, left, right; stick 1 in
+// bits 4-7), TRIG0 (0 pressed), CONSOL (bits 0-2 active low: START, SELECT, OPTION), KBCODE (the
+// last key, with SHIFT $40 and CONTROL $80), SKSTAT (bit 2 clear while a key is held, bit 3
+// while SHIFT is), and the keyboard IRQ pending (IRQST bit 6 clear), raised at a key's press while
+// IRQEN bit 6 is set.
+extern "C" volatile uint8_t rt_in_porta, rt_in_trig0, rt_in_consol, rt_in_kbcode, rt_in_skstat,
+    rt_in_irq;
 
 // ---- the chip registers the C services access (chips.cpp) ---------------------------------
 // A read of a register chipRead has no value for returns $FF and sets g_chipReadUnknown to its
@@ -241,7 +255,15 @@ struct PaceStats {
     uint32_t unpaced;       // VBIs that set guest time to real time (no row waits)
     uint32_t randoms, vcounts, wsyncs;      // the clock accesses of guest code
     uint32_t lastWait;      // real time at the last wait, its cycles (the boot check's bound)
+    // T16 point 7, the paced screens' rates: per row, over the stretches between two waits of the
+    // row with no other row's wait and no unpaced VBI between them, the real time, the guest time
+    // the code ran (NTSC machine cycles, the dropped lag left out), the passes counted in them
+    // (alley and rooms; the title's pass makes no runtime call), and the alley's $66BA calls
+    uint32_t rateReal[3], rateGuest[3], ratePasses[3], rate66ba;
 };
+// The passes counted (alley, rooms, title): the alley's in rt_clock_alley, the rooms' in
+// entries.s's rt_hle_pace_room, once a pass each; none for the title.
+extern "C" uint32_t rt_passes[3];
 extern PaceStats g_pace;
 extern GuestTime g_realAtDelivery;
 

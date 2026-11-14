@@ -119,6 +119,33 @@ static void report(uint16_t kind)
     outHex(g_pace.lastWait, 8);
     out(clockPaced() ? " paced=1" : " paced=0");
     flush();
+    // the paced screens' rates (T16 point 7): per row (alley, rooms, title) the real and guest
+    // time of its stretches between waits, in NTSC machine cycles, and their passes; the alley's
+    // $66BA calls in them
+    out("AlleyCat: rate:");
+    for (int k = 0; k < 3; k++) {
+        out(k == 0 ? " alley real=" : k == 1 ? " room real=" : " title real=");
+        outHex(g_pace.rateReal[k], 8);
+        out(" guest=");
+        outHex(g_pace.rateGuest[k], 8);
+        out(" passes=");
+        outHex(g_pace.ratePasses[k], 6);
+    }
+    out(" $41=");
+    outHex(g_pace.rate66ba, 6);
+    flush();
+    // input: the keyboard IRQs delivered, and the input state at the stop
+    out("AlleyCat: input: keys=");
+    outHex(g_keyIrqs, 6);
+    out(" porta=");
+    outHex(rt_in_porta, 2);
+    out(" trig0=");
+    outHex(rt_in_trig0, 2);
+    out(" consol=");
+    outHex(rt_in_consol, 2);
+    out(" kbcode=");
+    outHex(rt_in_kbcode, 2);
+    flush();
     out("AlleyCat: clock: unpaced=");
     outHex(g_pace.unpaced, 6);
     out(" random=");
@@ -249,7 +276,9 @@ int main()
         } else {
             displayStart();
             audioStart();
+            inputStart();
             uint16_t kind = rt_run(label);
+            inputStop();
             audioStop();
             handBack();
             report(kind);

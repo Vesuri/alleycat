@@ -1,0 +1,6 @@
+# Start with the trigger and walk the cat right with the stick (docs/reference-loop.md,
+# make test-input): play, then cat-right within 300 frames of it.
+title+90  trig0 down
+title+94  trig0 up
+play+20   joy0 right
+play+120  joy0 centre

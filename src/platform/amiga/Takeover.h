@@ -11,6 +11,8 @@ extern volatile uint32_t g_vbiCount;
 extern uint32_t g_quitAfter;
 // DLIs delivered (VbiDelivery.cpp).
 extern uint32_t g_dliCount;
+// Keyboard IRQs delivered (VbiDelivery.cpp).
+extern uint32_t g_keyIrqs;
 // VBIs that preempted the presenter's conversions, whose frames were dropped (entries.s).
 extern "C" uint32_t g_vbiLate;
 
@@ -34,3 +36,9 @@ void audioStart();
 void audioFlush(const SoundVoice v[kSoundChannels], uint8_t changed);
 void audioStop();
 void audioFree();
+
+// Input (Input.cpp): the keyboard's interrupt after the takeover and before the hand back; the
+// joystick sampled at each VBI.
+bool inputStart();
+void inputPoll();
+void inputStop();

@@ -73,6 +73,12 @@ uint16_t os_vbi(uint8_t* regs, const char** stop)
     *stop = r.stop;
     return r.handler;
 }
+// osKeyboardIrq: returns the stop, if any.
+const char* os_kbd()
+{
+    s_log = 0;
+    return osKeyboardIrq();
+}
 // osSetvbv: regs = A X Y P, updated; returns the stop, if any.
 const char* os_setvbv(uint8_t* regs)
 {

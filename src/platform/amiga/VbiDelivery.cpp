@@ -1,5 +1,6 @@
 // The VBI's and the DLIs' delivery, their C half, and the quit request (docs/runtime.md, "The
-// VBI", "The DLIs", "The sound"). entries.s's rt_level3 calls rt_vbi_service at every vertical
+// VBI", "The DLIs", "The sound", "Input"). The keyboard's IRQ is delivered here too, at the first
+// VBI after the key's press that finds the interrupted I clear. entries.s's rt_level3 calls rt_vbi_service at every vertical
 // blank while guest code runs, and rt_dli_service at every copper interrupt, which the presenter's copper
 // list requests at each DLI's scanline.
 
@@ -21,6 +22,7 @@ VbiRun rt_vbi_out;
 
 uint32_t g_quitAfter = 0;
 uint32_t g_dliCount = 0;
+uint32_t g_keyIrqs = 0;
 // The DLI handler to run (rt_dli_service).
 extern "C" const void* rt_dli_label;
 const void* rt_dli_label = 0;
@@ -33,6 +35,8 @@ static volatile uint16_t* const kIntena = (volatile uint16_t*)0xDFF09A;
 
 extern "C" uint8_t rt_chip_latch[0x50];
 static const uint16_t kNmien = 0x4E;    // NMIEN's latch (chips.cpp)
+static const uint16_t kIrqen = 0x2E;    // IRQEN's latch
+static const uint8_t kI = 0x04;         // P's I
 static const uint16_t kPokey = 0x20;    // AUDF1's latch: AUDF1, AUDC1 ... AUDC4, AUDCTL
 // The voices Paula plays (Audio.cpp).
 static SoundVoice s_voices[kSoundChannels];
@@ -83,6 +87,25 @@ extern "C" int rt_vbi_service()
         presentRestart();
     else
         presentSwap();
+    // The joystick for the OS's VBI to read; the keyboard's IRQ, as if it came just before the
+    // VBI, while IRQEN enables it (a write of IRQEN with bit 6 clear ends the request) and the
+    // interrupted code has I clear (else it waits for a later VBI).
+    inputPoll();
+    if (rt_in_irq) {
+        if (!(rt_chip_latch[kIrqen] & 0x40)) {
+            rt_in_irq = 0;
+        } else if (!(rt_vbi_in.p & kI)) {
+            g_chipReadUnknown = 0;
+            const char* k = osKeyboardIrq();
+            rt_in_irq = 0;
+            g_keyIrqs++;
+            if (g_chipReadUnknown)
+                return stop(kStopService, "the keyboard IRQ: a chip read with no value",
+                            g_chipReadUnknown);
+            if (k)
+                return stop(kStopService, k);
+        }
+    }
     // NMIEN bit 6 enables the VBI's NMI.
     if (!(rt_chip_latch[kNmien] & 0x40))
         return 0;

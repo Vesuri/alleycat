@@ -206,6 +206,13 @@ the title 8 frames in), which `make test-present` and `make test-amiga` use ([ru
 "The presenter"), and the `pm-` frame states on the tapes, where players and missiles are on
 show, which `make test-present` reaches with each tape's input.
 
+`reference/input/joystick.txt` starts the game with the trigger (title + 90 frames) and holds
+the stick right from play + 20 to play + 120. MEASURED: play at frame 1409, and `cat-right`
+(`$9987`, HPOSP0's source, past `$7F`) at play + 58. Without the stick the cat walks in to `$78`
+by itself and passes `$7F` only at play + 1140, so `cat-right` within 300 frames of play needs
+the stick. `tools/a500_tape.py` runs the same scripts on the A500 setup ([runtime](runtime.md),
+"Input").
+
 ## The tapes
 
 `reference/tapes.txt` lists every tape: its input script, the states it must reach and its

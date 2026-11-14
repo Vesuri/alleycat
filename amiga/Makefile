@@ -39,6 +39,7 @@ CXX_SRCS := \
     $(AMIGA_SRC)/GCCRuntime.cpp \
     $(AMIGA_SRC)/main.cpp \
     $(AMIGA_SRC)/Audio.cpp \
+    $(AMIGA_SRC)/Input.cpp \
     $(AMIGA_SRC)/Display.cpp \
     $(AMIGA_SRC)/RealTime.cpp \
     $(AMIGA_SRC)/Takeover.cpp \

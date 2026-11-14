@@ -158,7 +158,7 @@
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
-	xref	rt_clock_wait,rt_clock_spin
+	xref	rt_clock_wait,rt_clock_spin,rt_in_consol,rt_passes
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
 	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx
 	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
@@ -1029,11 +1029,12 @@ gtia_w_hitclr:
 	movem.l	(a7)+,d0-d1
 	rts
 
-; Reads with a constant value on a machine with nothing plugged in, MEASURED in the game on
-; every tape (make survey): CONSOL $07 with no console key held (the input model adds the keys),
-; ALLPOT $FF (read only through a drawing routine's pointer at $7EA5).
+; CONSOL: the console keys the input keeps (runtime.h, rt_in_consol; Input.cpp on the Amiga),
+; bits 0-2 active low, $07 with none held. ALLPOT reads with a constant value on a machine with
+; nothing plugged in, MEASURED in the game on every tape (make survey): $FF (read only through a
+; drawing routine's pointer at $7EA5).
 gtia_r_consol:
-	move.b	#$07,d7
+	move.b	rt_in_consol,d7
 	rts
 pokey_r_allpot:
 	move.b	#$ff,d7
@@ -1091,8 +1092,12 @@ rt_hle_pace_alley:
 
 ; pace_room (translator/hle.py): TAX / DEX / BPL from A, d6 TAX's cycles, d7 a turn's. X <= $80
 ; runs X + 1 turns and leaves $FF; above it, one turn. N and Z as the last DEX leaves them; C
-; (in X) is kept: nothing here writes the X bit (dbf, not subq).
+; (in X) is kept: nothing here writes the X bit (dbf, not subq; the pass is counted through a0,
+; scratch, whose addq and move leave X alone).
 rt_hle_pace_room:
+	movea.l	rt_passes+4,a0		; a room's pass (T16 point 7)
+	addq.l	#1,a0
+	move.l	a0,rt_passes+4
 	moveq	#0,d1
 	move.b	d0,d1
 	adda.w	d6,a5

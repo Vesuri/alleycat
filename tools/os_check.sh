@@ -1,6 +1,7 @@
 #!/bin/bash
-# make test-os: the runtime's OS VBI services (src/runtime/vbi.cpp) against AltirraOS's ROM on
-# the host 6502 core (tests/os_diff.py, docs/runtime.md "The VBI").
+# make test-os: the runtime's OS interrupt services (src/runtime/vbi.cpp: the VBI, SETVBV and the
+# keyboard IRQ) against AltirraOS's ROM on the host 6502 core (tests/os_diff.py, docs/runtime.md
+# "The VBI", "Input").
 #  1. vbi.cpp built for the host with tests/os_shim.cpp: build/os/libos.dylib.
 #  2. Every tape of reference/tapes.txt run to its named states (and game-entry; boot-loader on
 #     the boot tape): their ram.bin dumps in OUTDIR/ref/TAPE/STATE/ are the corpus.
@@ -69,4 +70,8 @@ plant colours 'for (int k = 8; k >= 0; k--)
 plant timers 'r == kExpired ? 0x00 : 0xFF' 'r == kExpired ? 0xFF : 0x00'
 plant critic 'if (guestRead(CRITIC) || (in.p & kI))' 'if (guestRead(CRITIC))'
 plant setvbv 'r.x = 0x7C;' 'r.x = 0x7D;'
+plant kbd-debounce 'if (a == guestRead(CH1) && guestRead(KEYDEL))' 'if (a == guestRead(CH1))'
+plant kbd-attract 'guestWrite(ATRACT, 0x00);' 'guestWrite(ATRACT, 0x01);'
+plant kbd-ack 'chipWrite(IRQEN, 0xBF);' 'chipWrite(IRQEN, 0x3F);'
+plant kbd-break '"the keyboard IRQ: the BREAK IRQ is pending"' '"the keyboard IRQ: no POKEY IRQ source is pending"'
 exit $fail
