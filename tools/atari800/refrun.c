@@ -96,6 +96,24 @@ static const char *budget_split_name;   /* --budget: the same, for the CPU budge
    folding its mirrors; -1 never written. */
 static int wr_latch[0x800];
 
+/* Each scanline's players and missiles as GTIA drew them (the line hook): pm.bin with each frame
+   image, and --trace pm. A line's record is PM_REGS bytes of registers, then GTIA_pm_scanline,
+   one byte a colour clock from colour clock 32 (frame x 2c-64), bits 0-3 players 0-3 and bits
+   4-7 missiles 0-3:
+     0 GRAFP0-3   4 GRAFM   5 HPOSP0-3   9 HPOSM0-3   13 SIZEP0-3   17 SIZEM   18 COLPM0-3
+     22 COLPF3   23 PRIOR   24 DMACTL (ANTIC's)   25 GRACTL   26 VDELAY   27 the CPU's writes on
+     the line before ANTIC drew it (bit 0 HPOS or SIZE, bit 1 a colour or PRIOR, bit 2 GRAF)
+     28 COLPF0-2   31 COLBK */
+#define PM_REGS 32
+#define PM_COVER (Screen_WIDTH / 2)
+#define PM_REC (PM_REGS + PM_COVER)
+#define PM_FIRST 8
+#define PM_LINES 240
+static UBYTE pm_frame[PM_LINES][PM_REC];
+static UBYTE pm_writes[PM_LINES];
+static int pm_drawn = -1;    /* the last line the hook recorded: a write after it is the next's */
+static FILE *trace_pm;
+
 static void die(int code, const char *fmt, ...)
 {
 	va_list ap;
@@ -483,6 +501,61 @@ static void reach(State *s, const char *why)
 	requested_left--;
 }
 
+static void line_hook(int line)
+{
+	UBYTE *r;
+	int k;
+	if (line < PM_FIRST || line >= PM_FIRST + PM_LINES)
+		return;
+	r = pm_frame[line - PM_FIRST];
+	r[0] = GTIA_GRAFP0; r[1] = GTIA_GRAFP1; r[2] = GTIA_GRAFP2; r[3] = GTIA_GRAFP3;
+	r[4] = GTIA_GRAFM;
+	r[5] = GTIA_HPOSP0; r[6] = GTIA_HPOSP1; r[7] = GTIA_HPOSP2; r[8] = GTIA_HPOSP3;
+	r[9] = GTIA_HPOSM0; r[10] = GTIA_HPOSM1; r[11] = GTIA_HPOSM2; r[12] = GTIA_HPOSM3;
+	r[13] = GTIA_SIZEP0; r[14] = GTIA_SIZEP1; r[15] = GTIA_SIZEP2; r[16] = GTIA_SIZEP3;
+	r[17] = GTIA_SIZEM;
+	r[18] = GTIA_COLPM0; r[19] = GTIA_COLPM1; r[20] = GTIA_COLPM2; r[21] = GTIA_COLPM3;
+	r[22] = GTIA_COLPF3; r[23] = GTIA_PRIOR; r[24] = ANTIC_DMACTL; r[25] = GTIA_GRACTL;
+	r[26] = GTIA_VDELAY; r[27] = pm_writes[line - PM_FIRST];
+	r[28] = GTIA_COLPF0; r[29] = GTIA_COLPF1; r[30] = GTIA_COLPF2; r[31] = GTIA_COLBK;
+	pm_writes[line - PM_FIRST] = 0;
+	pm_drawn = line;
+	memcpy(r + PM_REGS, GTIA_pm_scanline, PM_COVER);
+	/* --trace pm: the lines with a player or missile on them, without the coverage */
+	if (trace_pm) {
+		for (k = 0; k < PM_COVER && !r[PM_REGS + k]; k++)
+			;
+		if (k < PM_COVER) {
+			put_u32(trace_pm, frame_no);
+			fputc(line, trace_pm);
+			fwrite(r, 1, PM_REGS, trace_pm);
+		}
+	}
+}
+
+/* a CPU write to a GTIA player, missile or colour register on a line before ANTIC draws it */
+static void pm_write(UWORD addr)
+{
+	unsigned r = addr & 0x1f;
+	int line = ANTIC_ypos - PM_FIRST + (ANTIC_ypos == pm_drawn);
+	if ((addr & 0xff00) != 0xd000 || line < 0 || line >= PM_LINES)
+		return;
+	if (r <= 0x0c)
+		pm_writes[line] |= 1;
+	else if (r <= 0x11)
+		pm_writes[line] |= 4;
+	else if (r <= 0x1b)
+		pm_writes[line] |= 2;
+}
+
+static void write_pm(const char *dir, const char *name)
+{
+	FILE *f = open_out(dir, name, "wb");
+	if (fwrite(pm_frame, 1, sizeof pm_frame, f) != sizeof pm_frame)
+		die(EXIT_IO, "short write in %s", dir);
+	fclose(f);
+}
+
 /* The first frame drawn wholly after the state: 384x240, as a PPM and as the Atari colour bytes
    GTIA put out (frame.bin, one byte a pixel, the screen buffer itself). */
 static void write_frame(const State *s)
@@ -496,6 +569,7 @@ static void write_frame(const State *s)
 	for (i = 0; i < Screen_WIDTH * Screen_HEIGHT; i++)
 		fputc(src[i], f);
 	fclose(f);
+	write_pm(dir, "pm.bin");
 	f = open_out(dir, "frame.ppm", "wb");
 	fprintf(f, "P6\n%d %d\n255\n", Screen_WIDTH, Screen_HEIGHT);
 	for (i = 0; i < Screen_WIDTH * Screen_HEIGHT; i++) {
@@ -521,6 +595,8 @@ static void write_range_frame(void)
 	f = open_out(dir, name, "wb");
 	fwrite(src, 1, (size_t) Screen_WIDTH * Screen_HEIGHT, f);
 	fclose(f);
+	snprintf(name, sizeof name, "%05lu.pm", frame_no);
+	write_pm(dir, name);
 }
 
 /* ---- the host trace ---- */
@@ -649,6 +725,10 @@ static void insn_hook(void)
 		fputc(op, trace_pc);
 		fputc(0, trace_pc);
 	}
+	/* an RTI ends the interrupt handler the irq trace's last open nmi, irq or brk entered */
+	if (trace_irq && op == 0x40)
+		fprintf(trace_irq, "rti instructions=%llu frame=%lu line=%d cycle=%d pc=$%04X\n",
+		        insn_count, frame_no, ANTIC_ypos, machine_cycle(), pc);
 	in_insn = 1;
 	check_insn_states();
 	in_insn = 0;
@@ -689,6 +769,7 @@ static void hw_write_hook(UWORD addr, UBYTE value)
 	int i;
 	survey_hw(1, addr, value);
 	budget_hw(1, addr, value);
+	pm_write(addr);
 	if (addr >= 0xd000 && addr < 0xd800) {
 		/* GTIA repeats every $20 bytes, POKEY and ANTIC every $10, PIA every 4 */
 		static const unsigned mask[8] = {0x1f, 0xff, 0x0f, 0x03, 0x0f, 0xff, 0xff, 0xff};
@@ -729,7 +810,7 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code,host] [--survey SPLIT] [--config FILE]\n"
+	        "              [--trace pc,irq,io,code,host,pm] [--survey SPLIT] [--config FILE]\n"
 	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n"
 	        "              [--frames FIRST:LAST]\n");
 	exit(EXIT_USAGE);
@@ -810,6 +891,7 @@ int main(int argc, char **argv)
 	if (strstr(trace, "pc")) trace_pc = open_out(out_dir, "trace-pc.bin", "wb");
 	if (strstr(trace, "irq")) trace_irq = open_out(out_dir, "irq.log", "w");
 	if (strstr(trace, "io")) trace_io = open_out(out_dir, "io.log", "w");
+	if (strstr(trace, "pm")) trace_pm = open_out(out_dir, "pm.trace", "wb");
 	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
 	if (strstr(trace, "host")) {
 		trace_sync = open_out(out_dir, "host-sync.txt", "w");
@@ -826,6 +908,7 @@ int main(int argc, char **argv)
 	ALLEYCAT_hw_read_hook = hw_read_hook;
 	ALLEYCAT_hw_write_hook = hw_write_hook;
 	ALLEYCAT_code_write_hook = code_write_hook;
+	ALLEYCAT_line_hook = line_hook;
 	if (survey_split_name) {
 		survey_open(survey_split_name);
 		ALLEYCAT_dl_hook = survey_dl;
@@ -896,6 +979,7 @@ int main(int argc, char **argv)
 	if (trace_irq) fclose(trace_irq);
 	if (trace_io) fclose(trace_io);
 	if (trace_code) fclose(trace_code);
+	if (trace_pm) fclose(trace_pm);
 	if (trace_sync) fclose(trace_sync);
 	if (trace_hostio) fclose(trace_hostio);
 	if (survey_split_name) {

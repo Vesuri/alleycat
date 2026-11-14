@@ -24,6 +24,19 @@ static jmp_buf s_jmp;
 
 GuestTime realNow() { return s_real; }
 
+// the presenter's side of rt_present_pm: the last write it was given
+static int s_pm[6];
+void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value)
+{
+    int w[6] = {1, dli, line, cycle, reg, value};
+    memcpy(s_pm, w, sizeof w);
+}
+void presentPmHandler(bool dli, uint8_t reg, uint8_t value)
+{
+    int w[6] = {2, dli, 0, 0, reg, value};
+    memcpy(s_pm, w, sizeof w);
+}
+
 extern "C" void rt_stop_service(const char* what)
 {
     s_stop = what;
@@ -74,6 +87,17 @@ void pace_scale(int32_t c, uint32_t k16, uint32_t* out)
     GuestTime t = timeScale(c, k16);
     out[0] = t.cyc;
     out[1] = t.frac;
+}
+// rt_present_pm (an HPOS or SIZE write) in main code, the deferred VBI or a DLI: what it gave
+// the presenter: 1 presentPmWrite or 2 presentPmHandler, then its arguments
+void pace_pm(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, int* out)
+{
+    g_inVbi = in_vbi;
+    g_inDli = in_dli;
+    memset(s_pm, 0, sizeof s_pm);
+    rt_present_pm(a5, regval);
+    memcpy(out, s_pm, sizeof s_pm);
+    g_inVbi = g_inDli = 0;
 }
 uint8_t pace_random_at(uint32_t cyc) { return clockRandom({cyc, 0}); }
 uint8_t pace_vcount_at(uint32_t cyc) { return clockVcount({cyc, 0}); }

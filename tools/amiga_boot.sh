@@ -6,12 +6,13 @@
 #     present-title, NTSC, with the io and irq traces and frames 1313-1360.
 #  2. The Amiga: amiga/diag_run.sh with amiga/boot.gdb, which dumps the guest memory and records
 #     the registers at both states (the first execution of $0706 and of $932D), and dumps the
-#     presenter's copper list and planes on the loading screen and the title.
+#     presenter's copper list, planes and sprite blocks on the loading screen and the title, with
+#     a one-field FS-UAE profile after the title's (its screenshot: the real video).
 #  3. tools/amiga_boot_check.py: both states recorded, RAM equal outside the named OS ranges,
 #     A, X, Y, S, D and I equal; from game-entry to the next stop, RTCLOK advanced once per
 #     vertical blank; the report (dh1/out.txt) shows RANDOM read on the guest clock.
-#  4. tools/amiga_present_check.py: the two frames, decoded from the copper list and the
-#     bitplanes, against atari800's.
+#  4. tools/amiga_present_check.py: the two frames, decoded from the copper list, the bitplanes
+#     and the sprites, against atari800's, and the title's against the real video.
 #  5. Controls: each sabotage of the Amiga side fails its check.
 # usage: amiga_boot.sh [OUTDIR]   (default tmp/amiga-boot, inside the repository; the probe's
 # deadline is BOOT_SECONDS, 120)
@@ -66,8 +67,8 @@ if python3 "$root/tools/amiga_present_check.py" "$t/ref" "$t/amiga" "$log" > "$t
 else
 	bad "the presented frames differ from atari800's (see $t/present.log)"
 fi
-grep -E "^(loading|title): " "$t/present.log" | sed 's/^/amiga-boot:      /'
-for s in shift colour dli; do
+grep -E "^(loading|title|video): " "$t/present.log" | sed 's/^/amiga-boot:      /'
+for s in shift colour dli sprite; do
 	python3 "$root/tools/amiga_present_check.py" "$t/ref" "$t/amiga" "$log" --sabotage "$s" \
 		> "$t/present-sabotage-$s.log" 2>&1; rc=$?
 	if [ $rc -eq 1 ]; then
@@ -78,4 +79,4 @@ for s in shift colour dli; do
 done
 
 echo "amiga-boot: $pass passed, $fail failed"
-[ $fail -eq 0 ] && [ $pass -eq 12 ]
+[ $fail -eq 0 ] && [ $pass -eq 13 ]

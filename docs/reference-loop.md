@@ -31,6 +31,14 @@ The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOK
 | RANDOM seed | `POKEY_Initialise` | replaces the host-time seed |
 | cycles | `CPU_GO`, after each instruction | the cycles `CPU_GO` charged the instruction (`ANTIC_xpos` after minus before) |
 | CPU cycle counters | `CPU_GO` entry and return | `ALLEYCAT_go_cycles` sums every call's `ANTIC_xpos` advance, and `ALLEYCAT_wsync_cycles` the part that resumes a WSYNC halt |
+| scanline | `antic.c`, after each scanline is drawn, on both draw paths | `ALLEYCAT_line_hook` with the scanline drawn: GTIA's registers and its player and missile coverage for that line |
+
+atari800's library build is not cycle-exact: configure's `libatari800` branch sets
+`WANT_NEW_CYCLE_EXACT` but never defines `NEW_CYCLE_EXACT` (`config.h`: `#undef`). ANTIC draws a
+whole scanline at once, when the CPU reaches the line's cycle 28 (`SCR_C`), after the instruction
+that crosses it, so a register written later on the line shows from the next one. The machine
+cycle the traces give for an access is its instruction's end, since `CPU_GO` adds an
+instruction's cycles as it dispatches it.
 
 Rescue on Fractalus drove atari800 through its FIFO monitor and captured states by hand
 ([donors](donors.md)); refrun links the emulator as a library instead, so every stop is a
@@ -59,7 +67,7 @@ reaches guest state. `make test-ref` checks the result.
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]
-       [--trace pc,irq,io,code,host]
+       [--trace pc,irq,io,code,host,pm]
        [--survey SPLIT] [--budget SPLIT --budget-table FILE [--budget-display FILE]]
        [--frames FIRST:LAST]
 ```
@@ -68,8 +76,8 @@ refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
 copy, the states file and the config (`-` for no input).
 
 `--frames FIRST:LAST` writes every frame of the range as `OUTDIR/frames/NNNNN.bin`, GTIA's
-colour bytes, one a pixel, 384 × 240, and runs on to LAST even when the stops are reached
-first. `make test-amiga` compares the title on the A500 with frames 1313–1360 ([runtime](runtime.md),
+colour bytes, one a pixel, 384 × 240, with its `NNNNN.pm` (below, `pm.bin`), and runs on to LAST
+even when the stops are reached first. `make test-amiga` compares the title on the A500 with frames 1313–1360 ([runtime](runtime.md),
 "The presenter").
 
 `--survey SPLIT` (`tools/atari800/survey.c`) writes `OUTDIR/survey.txt`, the external-surface
@@ -144,6 +152,7 @@ Per requested state, in `OUTDIR/NAME/`:
 | `info.txt` | the state, the reason, frame, line, machine cycle and retired instruction count |
 | `frame.ppm` | the first frame drawn wholly after the state (a `frame` state: that frame), 384 × 240 |
 | `frame.bin` | the same frame as GTIA's colour bytes, one a pixel: what the presenter's checks compare against |
+| `pm.bin` | the same frame's players and missiles, a record per scanline 8–247 from the line hook: 32 bytes of registers as GTIA drew the line (GRAFP0–3, GRAFM, HPOSP0–3, HPOSM0–3, SIZEP0–3, SIZEM, COLPM0–3, COLPF3, PRIOR, ANTIC's DMACTL, GRACTL, VDELAY, the CPU's writes on the line before it was drawn as bits, COLPF0–2, COLBK; the layout is in `refrun.c`), then GTIA's coverage, a byte a colour clock from colour clock 32, bits 0–3 players 0–3 and 4–7 missiles 0–3 |
 | `coverage.bin` | (`--trace host`) the execution count of every address so far, as the run's `coverage.bin`; a state reached at an instruction is before it, so that instruction's own execution is not counted |
 
 Per run, in `OUTDIR/`: `run.txt` (the configuration), `coverage.bin` (the execution count of
@@ -152,8 +161,9 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | Trace | File | Record |
 |---|---|---|
 | `pc` | `trace-pc.bin` | 12 bytes per instruction: frame u32, line u16, machine cycle u16, PC u16, opcode u8, 0 u8 (little-endian; about 146 MB to the play state) |
-| `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST |
+| `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST; `rti` with the count, frame, line, cycle and PC of each RTI |
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
+| `pm` | `pm.trace` | each scanline with a player or missile on it: frame u32, line u8, and `pm.bin`'s 32 register bytes |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
 | `host` | `host-sync.txt` | the host run's sync log (`make test-host`): one line per NMI, IRQ, BRK and requested state, in order, with the guest PC, `visit` (the ordinal of that PC's execution since the previous line), A, X, Y, S, P, the instructions retired before it, the frame, and the CRC-32 of each 4 KB block of `$0000–$BFFF` with page one zeroed. An interrupt is before the instruction at PC, and so is a state reached at an instruction, which starts the next line's count with that PC at 1 |
 | `host` | `host-io.bin` | every CPU chip access in order, 10 bytes each: instruction count u32 (retired before it), PC u16, address u16, read 0 or write 1 u8, value u8 (little-endian) |
@@ -188,7 +198,8 @@ Also MEASURED on this tape (NTSC, to `play`):
 `make test-image` uses ([runtime image](runtime-image.md)), and the frame states
 `present-loading` (frame 120, the loading screen 60 frames up) and `present-title` (frame 1320,
 the title 8 frames in), which `make test-present` and `make test-amiga` use ([runtime](runtime.md),
-"The presenter").
+"The presenter"), and the `pm-` frame states on the tapes, where players and missiles are on
+show, which `make test-present` reaches with each tape's input.
 
 ## The tapes
 

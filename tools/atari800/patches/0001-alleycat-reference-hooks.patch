@@ -1,9 +1,10 @@
 --- a/src/cpu.c
 +++ b/src/cpu.c
-@@ -370,6 +370,37 @@
+@@ -369,6 +369,38 @@
+ #define PHPB0			PH(CPU_regP & 0xef)	/* push flags with B flag clear (NMI, IRQ) */
  
  #endif /* FALCON_CPUASM */
- 
++
 +#ifdef ALLEYCAT_HOOKS
 +void (*ALLEYCAT_insn_hook)(void) = NULL;
 +void (*ALLEYCAT_irq_hook)(int kind, UWORD pc) = NULL;
@@ -12,6 +13,7 @@
 +void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value) = NULL;
 +void (*ALLEYCAT_dl_hook)(UWORD at, UBYTE ir, UWORD operand) = NULL;
 +void (*ALLEYCAT_cycles_hook)(int cycles) = NULL;
++void (*ALLEYCAT_line_hook)(int line) = NULL;
 +unsigned long long ALLEYCAT_go_cycles;
 +unsigned long long ALLEYCAT_wsync_cycles;
 +UBYTE ALLEYCAT_exec_map[65536];
@@ -34,11 +36,10 @@
 +#define ALLEYCAT_IRQ_NOTE(kind, pc)
 +#define ALLEYCAT_IRQ_REGS
 +#endif
-+
+ 
  /* Triggers a Non-Maskable Interrupt */
  void CPU_NMI(void)
- {
-@@ -381,6 +412,7 @@
+@@ -381,6 +413,7 @@
  	if(CPU_delayed_nmi > 0)
  		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
  
@@ -46,7 +47,7 @@
  	S = CPU_regS;
  	PHW(CPU_regPC);
  	PHPB0;
-@@ -403,6 +435,8 @@
+@@ -403,6 +436,8 @@
  /* Check pending IRQ, helps in (not only) Lucasfilm games */
  #define CPUCHECKIRQ \
  	if (CPU_IRQ && !(CPU_regP & CPU_I_FLAG) && ANTIC_xpos < ANTIC_xpos_limit) { \
@@ -55,7 +56,7 @@
  		CPUCHECKIRQ_SAVE_S; \
  		PHPC; \
  		PHPB0; \
-@@ -574,6 +608,10 @@
+@@ -574,6 +609,10 @@
  void CPU_GO(int limit)
  {
  #endif /* FALCON_CPUASM */
@@ -66,7 +67,7 @@
  
  /*
     This used to be in the main loop but has been removed to improve
-@@ -616,6 +654,9 @@
+@@ -616,6 +655,9 @@
  #endif /* NEW_CYCLE_EXACT */
  
  		ANTIC_wsync_halt = 0;
@@ -76,7 +77,7 @@
  	}
  	ANTIC_xpos_limit = limit;			/* needed for WSYNC store inside ANTIC */
  
-@@ -693,6 +734,15 @@
+@@ -693,6 +735,15 @@
  
  #if defined(WRAP_64K) && !defined(PC_PTR)
  		MEMORY_mem[0x10000] = MEMORY_mem[0];
@@ -92,7 +93,7 @@
  #endif
  
  		insn = GET_CODE_BYTE();
-@@ -902,6 +952,7 @@
+@@ -902,6 +953,7 @@
  #endif
  
  	OPCODE(00)				/* BRK */
@@ -100,7 +101,7 @@
  #ifdef LIBATARI800
  #ifdef HAVE_SETJMP
  		if (!libatari800_continue_on_brk)
-@@ -2455,6 +2506,13 @@
+@@ -2455,6 +2507,13 @@
  	}
  #else
  	next:
@@ -114,7 +115,7 @@
  #endif
  
  #ifdef MONITOR_PROFILE
-@@ -2485,6 +2543,9 @@
+@@ -2485,6 +2544,9 @@
  
  #endif /* FALCON_CPUASM */
  	UPDATE_GLOBAL_REGS;
@@ -126,7 +127,7 @@
  void CPU_Reset(void)
 --- a/src/cpu.h
 +++ b/src/cpu.h
-@@ -91,4 +91,43 @@
+@@ -91,4 +91,48 @@
  extern int CPU_instruction_count[256];
  #endif
  
@@ -149,6 +150,11 @@
 +   for it (ANTIC_xpos after minus before; DMA-free while ANTIC draws). It includes an IRQ entry
 +   taken inside the instruction, and a WSYNC halt the instruction starts. */
 +extern void (*ALLEYCAT_cycles_hook)(int cycles);
++/* ANTIC drew scanline `line` (8-247): GTIA's player and missile registers and GTIA_pm_scanline
++   are those it drew the line with. Without NEW_CYCLE_EXACT ANTIC draws a line at once, after the
++   CPU's first cycles of it, and the hook runs before the rest of the line; with it, after the
++   line's end. */
++extern void (*ALLEYCAT_line_hook)(int line);
 +/* The CPU's cycles: every CPU_GO's ANTIC_xpos at return minus at entry, so everything but DMA
 +   and the NMI entries (CPU_NMI runs outside CPU_GO); and the part of it that resumes a WSYNC
 +   halt at CPU_GO entry. */
@@ -302,3 +308,47 @@
  
  #ifdef NEW_CYCLE_EXACT
  		/* begin drawing here */
+@@ -3085,6 +3100,10 @@
+ 		if (anticmode < 2 || (ANTIC_DMACTL & 3) == 0) {
+ 			GOEOL_CYCLE_EXACT;
+ 			draw_partial_scanline(ANTIC_cur_screen_pos, RBORDER_END);
++#ifdef ALLEYCAT_HOOKS
++			if (ALLEYCAT_line_hook)
++				ALLEYCAT_line_hook(ANTIC_ypos - 1);
++#endif
+ 			UPDATE_DMACTL;
+ 			UPDATE_GTIA_BUG;
+ 			ANTIC_cur_screen_pos = ANTIC_NOT_DRAWING;
+@@ -3099,6 +3118,10 @@
+ 
+ 		GOEOL_CYCLE_EXACT;
+ 		draw_partial_scanline(ANTIC_cur_screen_pos, RBORDER_END);
++#ifdef ALLEYCAT_HOOKS
++		if (ALLEYCAT_line_hook)
++			ALLEYCAT_line_hook(ANTIC_ypos - 1);
++#endif
+ 		UPDATE_DMACTL;
+ 		UPDATE_GTIA_BUG;
+ 		ANTIC_cur_screen_pos = ANTIC_NOT_DRAWING;
+@@ -3114,6 +3137,10 @@
+ 
+ 		if (anticmode < 2 || (ANTIC_DMACTL & 3) == 0) {
+ 			draw_antic_0_ptr();
++#ifdef ALLEYCAT_HOOKS
++			if (ALLEYCAT_line_hook)
++				ALLEYCAT_line_hook(ANTIC_ypos);
++#endif
+ 			GOEOL;
+ 			YPOS_BREAK_FLICKER;
+ 			scrn_ptr += Screen_WIDTH / 2;
+@@ -3144,6 +3171,10 @@
+ 			antic_memory + ANTIC_margin + ch_offset[md],
+ 			scrn_ptr + x_min[md],
+ 			(ULONG *) &GTIA_pm_scanline[x_min[md]]);
++#ifdef ALLEYCAT_HOOKS
++		if (ALLEYCAT_line_hook)
++			ALLEYCAT_line_hook(ANTIC_ypos);
++#endif
+ 
+ 		GOEOL;
+ #endif /* NEW_CYCLE_EXACT */

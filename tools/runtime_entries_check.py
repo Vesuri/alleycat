@@ -8,7 +8,7 @@ through a table per chip and direction, by register index. Each table must name,
 index, the entry translator/chips.py gives that register (`entry()`), or chip_none_w/_r where
 the register has no such direction; the page descriptors must carry chips.py's masks. The linker
 already proves every entry the program references exists; this proves the indexed path reaches
-the same entry as the constant path. Each LATCH entry must latch at its register's index
+the same entry as the constant path. Each LATCH and PMLATCH entry must latch at its register's index
 (GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, from the address chips.py gives the
 entry). --plant swaps two GTIA write entries in a copy, --plant-latch moves COLBK's latch to
 COLPF3's, so the check's controls fail.
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 from translator import chips  # noqa: E402
 
 TABLE = re.compile(r"^chip_([wr])_(gtia|pokey|pia|antic):$")
-LATCH = re.compile(r"^\s+LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
+LATCH = re.compile(r"^\s+(?:PM)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
 
 
 def latch_index(a):

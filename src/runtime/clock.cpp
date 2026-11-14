@@ -162,6 +162,21 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
     g_guest = timeAdd(g_guest, d);
 }
 
+// An HPOS or SIZE write: main code's at the guest time's scanline and cycle in its NTSC frame,
+// that of a5 (its block's end: at most 40 counted cycles after the write, under one scanline at
+// the largest K; tools/pm_write_lag.py), with the VBI masked; a handler's by presentPmHandler.
+extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
+{
+    uint8_t reg = (uint8_t)(regval >> 8), value = (uint8_t)regval;
+    if (g_inVbi || g_inDli) {
+        presentPmHandler(g_inDli, reg, value);
+        return;
+    }
+    uint16_t f = mod16(guestTime(a5, 0).cyc, kFrame);
+    uint16_t line = div16(f, kLine);
+    presentPmWrite(kPresentMain, line, f - line * kLine, reg, value);
+}
+
 // The VBI's fold (entries.s, rt_level3): a5's count into g_guest with the current K, and the
 // real time of the delivery, for RANDOM in the deferred VBI. Where no pacing row has waited for
 // kPaced VBIs (the screens without a row, whose wait loops spin on RTCLOK at the 68000's own

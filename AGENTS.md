@@ -151,12 +151,13 @@ the host 6502 core (`tests/os_diff.py`), with its plants. `make test-pace` check
 (`translator/hle.py`) on the host 68000 core against the translated loops they replace, and the
 guest clock (`src/runtime/clock.cpp`) against its definitions (`tests/pace_diff.py`), with
 plants. `make test-present` checks the presenter's host model (`src/runtime/present.cpp`)
-against atari800's frames of the loading screen and the title (`tests/present_diff.py`), with
-plants.
+against atari800's frames of the loading screen and the title, and its players and missiles on
+sprites against atari800's on the tapes (`tests/present_diff.py`), with plants.
 `make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
 the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
 plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused), the
 quit, and the boot: the translated boot reaches `$932D` with the reference's RAM, the VBI
 then advances RTCLOK, the game reads RANDOM on the guest clock, and the loading screen and the
-title, decoded from the bitplanes, match atari800's frames ([Amiga build](docs/amiga-build.md),
+title, decoded from the bitplanes and sprites, match atari800's frames and the title the A500's
+real video ([Amiga build](docs/amiga-build.md),
 [runtime](docs/runtime.md)).

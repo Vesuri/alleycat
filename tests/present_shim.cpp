@@ -18,6 +18,7 @@ alignas(4) uint8_t rt_dirty[0x2000];
 
 static uint8_t s_planes[3 * kPresentPlane];
 static uint16_t s_copper[kPresentLists][kPresentCopperWords];
+static uint16_t s_sprites[kPresentLists][kPresentSprites * kPresentSpriteWords];
 
 extern "C" void rt_stop_service(const char*) { __builtin_trap(); }
 
@@ -25,6 +26,7 @@ extern "C" {
 // the stand-in chip addresses
 extern const uint32_t present_planes_chip = 0x20000;
 extern const uint32_t present_copper_chip[kPresentLists] = {0x10000, 0x14000, 0x18000};
+extern const uint32_t present_sprites_chip[kPresentLists] = {0x30000, 0x34000, 0x38000};
 
 void present_init()
 {
@@ -33,6 +35,8 @@ void present_init()
     for (int i = 0; i < kPresentLists; i++) {
         g_present.copper[i] = s_copper[i];
         g_present.copperChip[i] = present_copper_chip[i];
+        g_present.sprites[i] = s_sprites[i];
+        g_present.spritesChip[i] = present_sprites_chip[i];
     }
 }
 void present_memory(const uint8_t* ram, int markAll)
@@ -58,9 +62,22 @@ const char* present_frame(int list)
     presentSwap();
     return presentFrame(list);
 }
+// an HPOS or SIZE write into the frame being collected (presentPmWrite)
+void present_pm_write(int dli, int line, int cycle, int reg, int value)
+{
+    presentPmWrite((uint8_t)dli, line, cycle, (uint8_t)reg, (uint8_t)value);
+}
+// the sprites alone, with the DLIs at the lines given (presentSpritesFor)
+const char* present_sprites_for(int list, const uint8_t* lines, int n)
+{
+    presentSwap();
+    return presentSpritesFor(list, lines, n);
+}
 const uint8_t* present_planes() { return s_planes; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }
-// frames, converted, changes, dlis, copper words of list 0 and 1, recoloured, unchanged
+const uint16_t* present_sprites(int list) { return s_sprites[list]; }
+// frames, converted, changes, dlis, copper words of list 0 and 1, recoloured, unchanged, sprite
+// lines, SPRxPOS moves, the most MOVEs after a WAIT
 void present_stats(uint32_t* out)
 {
     out[0] = g_presentStats.frames;
@@ -71,8 +88,11 @@ void present_stats(uint32_t* out)
     out[5] = g_presentStats.copperWords[1];
     out[6] = g_presentStats.recoloured;
     out[7] = g_presentStats.unchanged;
+    out[8] = g_presentStats.spriteLines;
+    out[9] = g_presentStats.positions;
+    out[10] = g_presentStats.lineMoves;
 }
-// change i: its line, then its six colour bytes
+// change i: its line, then its colour bytes (kPresentColours)
 void present_change(int i, uint8_t* out)
 {
     out[0] = g_presentChanges[i].line;

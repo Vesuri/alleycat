@@ -147,6 +147,12 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   AUDCTL's latch). The presenter, the sound and
   the serial and keyboard model will read the latch. `tools/runtime_entries_check.py` holds each
   latch's index against the register's address in `chips.py`.
+- **HPOS and SIZE** (`$00–$0C`) latch and are recorded for the presenter (`PMLATCH`,
+  `rt_present_pm`): main code's write at its guest time's scanline and cycle in the NTSC frame,
+  a DLI handler's for that DLI, and the deferred VBI's into the frame's top if a DLI took it
+  already (else the latch is taken at the delivery's end). Main code's time is a5's, its
+  block's end: DERIVED by `tools/pm_write_lag.py`, at most 40 counted cycles after any HPOS or
+  SIZE store, 97 machine cycles at the largest K, under one scanline.
 - **NMIEN** latches too, and the VBI's and the DLIs' gates read it.
 - **HITCLR** does nothing: every collision read stops until the collision model.
 - **Reads with a constant value**, MEASURED in the game on every tape: CONSOL `$07` (no
@@ -226,14 +232,16 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
    - the flags live at the exits are compared too, and MEASURED none are;
    - the clock's functions against Python: the time scale exactly, VCOUNT, RANDOM against the
      polynomial's bit recurrence (s[n+17] = s[n] ⊕ s[n+5], from all ones), WSYNC, the wait's
-     spin, drop and limit, the unpaced rule, the deferred VBI.
+     spin, drop and limit, the unpaced rule, the deferred VBI, and an HPOS or SIZE write
+     (`rt_present_pm`): main code's at the guest time's scanline and cycle, a handler's to the
+     presenter's handler path.
 4. The plants, each of which must fail: five in the runtime's text and the rows (the room's
-   bound, the alley's X, the wait's X bit, the spin's A and X, a turn's cycles), and eleven in
+   bound, the alley's X, the wait's X bit, the spin's A and X, a turn's cycles), and thirteen in
    `clock.cpp`.
 
 MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
-and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC and 400
-wait cases: no mismatch, and every plant failing. On the A500 the title is paced by its row
+and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC, 400 HPOS
+and SIZE write and 400 wait cases: no mismatch, and every plant failing. On the A500 the title is paced by its row
 (the boot check, below).
 
 ## The VBI
@@ -344,7 +352,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 
 - **Its input** is the frame that ended, frozen at the VBI (`presentSwap`): the chip latch as the
   VBI's delivery leaves it, or as the first DLI finds it when a DLI preempts the deferred VBI;
-  the latch after each DLI's handler, up to 32; and the guest memory at the build.
+  the latch after each DLI's handler, up to 32; the HPOS and SIZE writes outside the VBI, up to
+  255 (more is a stop); and the guest memory at the build.
 - **The display:** three lowres bitplanes, one 40-byte slot per Atari scanline 8–247 at Amiga
   line 44 + s − 8, a modulo of 0, BPLCON0 `$3200`. The colour indexes: 0 COLBK (the border
   too), 1–4 COLPF0–3, 5 mode 2's foreground (COLPF2's hue, COLPF1's luminance), through
@@ -356,15 +365,41 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   the character set's marked glyphs. The conversions are lookup tables per glyph byte. Loud
   stops: another mode, HSCROL or VSCROL, a DLI on a jump, a GTIA mode, CHACTL's vertical
   reflection, a playfield width other than normal, more than 8 character sets in a frame.
-- **Three tiers:** a frame whose registers, display list and marks are the same as the last
-  built builds nothing; one whose colours alone differ builds the copper list alone; any other
-  is walked.
-- **The copper list:** the display's set-up and the top's colours, then at each DLI's scanline a
-  WAIT, the copper interrupt (`MOVE INTREQ,#$8010`), and from the next line the colours its
-  handler left: a DLI's registers take effect from the scanline after its own, as ANTIC raises
-  the NMI at the last line of the instruction. Three lists: a frame is built into the one the
-  copper neither runs nor ran before the last change, and shows from the next vertical blank
-  (COP1LC).
+- **Players and missiles** (`buildSprites`), single-line at PMBASE `$A0` with PRIOR `$11`:
+  player n on sprite n, missile n on sprite 4 + n, all in front of the playfield (BPLCON2
+  `$0024`), lower sprites in front, as GTIA puts players over missiles. Player 0 and 2 are
+  colour 1 of their pair, 1 and 3 colour 2, and so are missiles 0–3 (COLOR17/18, 21/22, 25/26,
+  29/30); a missile's colour is COLPMn, or COLPF3 for the fifth player (PRIOR bit 4). A
+  double-width player 2 or 3 shows its left half on its own sprite and its right half on sprite
+  4 or 6 as colour 3 (COLOR27 = COLPM2, COLOR31 = COLPM3). HPOS h is HSTART 2h + 32 (AmigaXDev's
+  "HSTART is $80 + x" with DIWSTRT `$81`, frame x 2(h − 32)); an object past the window's right
+  edge is not shown. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
+  from Amiga line 44 to 284; the lines last written are cleared at the next build into that
+  list. A sprite's new HSTART takes effect by a copper MOVE to SPRxPOS at the first line it
+  shows there. Loud stops: double-line resolution, another PMBASE, another PRIOR with an object
+  on show (the fishbowl's `$18`: item 18), a double-width player 0 or 1, a quad-width player, a double-width player and a
+  missile on one line, more SPRxPOS moves than 128.
+- **When HPOS and SIZE take effect**, as atari800 draws them: it draws a scanline once the CPU
+  reaches its cycle 28 (`SCR_C`), after the instruction that crosses it, so main code's write
+  shows from its scanline if the instruction starts before cycle 28, else from the next; a DLI
+  handler's write shows from the line after the DLI's, one line later for each WSYNC the
+  handler wrote before it. The writes apply in their order, each register's line kept from
+  falling behind its last (the A500's guest clock may wrap within a frame). On the A500, main
+  code's cycle is its block's end ("The chip registers", above), and a DLI's WSYNC is a stop
+  (item 20).
+- **Three tiers:** a frame whose registers, display list, HPOS and SIZE writes and marks
+  (the granules `$1460–$14FF`, players' and missiles' memory `$A300–$A7FF`, included) are the same as the
+  last built builds nothing; one whose colours alone, or players and missiles, differ builds the
+  copper list and the sprites alone; any other is walked.
+- **The copper list:** the display's set-up, the sprites' pointers before line 25, and the top's
+  16 colours; then down the display, at each line in order, the SPRxPOS moves from it, the
+  colours of the DLI before it, and at a DLI's scanline a WAIT and the copper interrupt
+  (`MOVE INTREQ,#$8010`). A DLI's registers take effect from the scanline after its own, as
+  ANTIC raises the NMI at the last line of the instruction. A DLI line moves only the colours
+  that changed and that the playfield or a sprite with data uses: a MOVE takes 4 colour clocks,
+  and about 13 fit between the WAIT and the window's first pixel (INFERRED; the checks print the
+  most, 9). Three lists: a frame is built into the one the copper neither runs nor ran before
+  the last change, and shows from the next vertical blank (COP1LC).
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next
@@ -373,26 +408,41 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 `make test-present` (`tools/present_check.sh`):
 
 1. `present.cpp` built for the host with `tests/present_shim.cpp`.
-2. The reference to the frame states `present-loading` and `present-title`, with the io and irq
-   traces.
-3. `tests/present_diff.py` rebuilds each frame's input from the traces, presents it, decodes the
-   copper list and the planes (`tools/copper_decode.py`), and compares the frame with atari800's
-   colour bytes (`frame.bin`), less what players and missiles cover (open work): each pixel's
-   colour byte and its 12-bit colour, and the copper's DLI lines. Then the marks: a frame with
-   none builds nothing, and a marked screen byte or glyph converts its slots again and equals a
-   fresh build. Then the colours: every colour register changed builds the copper list alone
-   and equals a fresh build.
-4. Six plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line, the
-   glyph marks, the recolour tier, a skipped conversion.
+2. The reference to the frame states `present-loading` and `present-title`, and to the players'
+   and missiles' states on their tapes (`pm-attract`, `pm-keys`, `pm-106`, `pm-121-wide`,
+   `pm-121-miss`, `pm-121-all`, `pm-275`, `pm-347`: [reference states](../reference/states.txt)),
+   with the io and irq traces.
+3. `tests/present_diff.py` rebuilds each frame's input from the traces: the latch, the DLIs'
+   latches, and the HPOS and SIZE writes outside the VBI, with each main-code write's starting
+   cycle (the traced cycle less the store's) and each DLI write's WSYNCs. It presents the frame,
+   decodes the copper list, the planes and the sprite blocks (`tools/copper_decode.py`, which
+   follows sprite DMA, the SPRxPOS moves and BPLCON2), and compares the frame with atari800's
+   colour bytes (`frame.bin`): each pixel's colour byte and its 12-bit colour, and the copper's
+   DLI lines. Then the marks: a frame with none builds nothing, and a marked screen byte or
+   glyph converts its slots again and equals a fresh build. Then the colours: every colour
+   register changed builds the copper list alone and equals a fresh build. The pm states'
+   playfields scroll (HSCROL, item 20's rooms), so their frames are built with the sprites
+   alone (`presentSpritesFor`) and compared on the pixels inside the window that `pm.bin` says a
+   player or missile covers, each object's pixels against GTIA's (refrun's `pm.bin`). Left out:
+   the lines after a DLI whose handler writes a colour after a WSYNC, which shows a line later
+   than the presenter's DLI model (item 20), with their count printed.
+4. Fifteen plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line, the
+   glyph marks, the recolour tier, a skipped conversion; and for players and missiles, HSTART
+   one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
+   width's right half, a DLI write a line late, a DLI write's WSYNCs ignored, and main code's
+   cycle rule.
 
-MEASURED: the loading screen, 92,160 pixels, and the title, 92,068 pixels with 92 under players
+MEASURED: the loading screen, 92,160 pixels, and the title, 92,160 pixels, 92 of them players
 and missiles, with DLIs at scanlines 75, 91, 119 and 209 and the copper's on them: no
-difference, and every plant failing.
+difference. The players and missiles: pm-attract 86 pixels, pm-keys 278 (8 left out),
+pm-106 504, pm-121-wide 340 (8 left out, 44 outside the window), pm-121-miss 190, pm-121-all
+814 (112 left out, 54 HPOS and SIZE writes, 10 in main code), pm-275 336 (12 left out),
+pm-347 296: no difference, at most 9 MOVEs after a WAIT, and every plant failing.
 
 On the A500 (`make test-amiga`, below), the title runs slower than on the Atari (O6), and the
-presenter's conversions with it: MEASURED, the longest presenter run was 5,971 and 6,063 lines,
-19 frames, on two runs, in the title's first conversions, and 76 frames were dropped by the
-600th vertical blank. Item 25 weighs the cost.
+presenter's conversions with it: MEASURED, the longest presenter run (the report's `max`) was
+7,027 and 7,019 lines, 22 frames, on two runs, in the title's first conversions. Item 25 weighs
+the cost.
 
 ## Takeover
 
@@ -406,8 +456,9 @@ It also wraps the level-1 and level-2 autovectors (`rt_level1`, `rt_level2`): ex
 runs as from the interrupt, and returns into `rt_level12`, which on the way back to guest code
 (user mode) turns on the VBI and DLI owed meanwhile, with the CPU's mask up until the `rte`.
 PORTS stays on exec's chain: FS-UAE's host filesystem needs it (AmigaXDev's hardware reference).
-The presenter's display starts after the takeover (`displayStart`): the copper on a blank list,
-copper and bitplane DMA, the copper interrupt.
+The presenter's display starts after the takeover (`displayStart`): the copper on a blank list
+(no planes, every sprite at an empty block), copper, bitplane and sprite DMA, the copper
+interrupt.
 
 `handBack` undoes this in the reverse order:
 
@@ -427,12 +478,15 @@ copper and bitplane DMA, the copper interrupt.
 2. `amiga/diag_run.sh` runs `amiga/boot.gdb` with `QUITAFTER=600`. It breaks at the first
    instruction of `b_0706` and of `g_932D`; at each, it records A, X, Y, S, D and I and dumps the
    64 KB of guest memory (`a6 − $8000`). At the frame wait's return it records the vertical
-   blanks and RTCLOK, and dumps the presenter's copper list on show and its planes: the loading
-   screen. From the title's first console poll (`$748B`) it breaks at each VBI (`rt_vbi_service`,
-   at IPL 3, before the presenter) and dumps the guest memory. The title's dump is at the first VBI, from the sixth on, whose
-   presenter converted nothing and was not preempted, with the copper list on show requesting 4
-   DLIs and 4 delivered in each of the two frames before: every slot on show is then converted
-   from the memory dumped at that VBI's start. Then it runs on to the stop.
+   blanks and RTCLOK, and dumps the presenter's copper list on show, its planes and its sprite
+   blocks: the loading screen. From the title's first console poll (`$748B`) it breaks at each
+   VBI (`rt_vbi_service`, at IPL 3, before the presenter) and dumps the guest memory. The
+   title's dump is at the first VBI, from the sixth on, whose presenter converted nothing and
+   was not preempted, with the copper list on show requesting 4 DLIs, 4 delivered in each of the
+   two frames before, and 4 latched in the input it was built from (a swap after a late VBI may
+   freeze fewer): every slot on show is then converted from the memory dumped at that VBI's
+   start. A one-field `monitor profile` follows, whose screenshot is the field that list drew.
+   Then it runs on to the stop.
 3. `tools/amiga_boot_check.py` checks the recorded states. Both must be recorded, and at each:
    - the RAM must equal the reference's under the runtime image's rule: a differing byte passes
      only inside a named OS range, written there by the OS;
@@ -455,13 +509,19 @@ copper and bitplane DMA, the copper interrupt.
    - the loading screen with the reference's frame at game-entry, which must equal
      present-loading's: the screen is still;
    - the title with frames 1313–1360, on the pixels they all agree on (the title cycles colours
-     and walks a cat), less what players and missiles cover at present-title. Its screen memory
-     differs from the reference's, since its pace and the guest clock's RANDOM do: of each mode
-     line's byte columns, only those whose screen byte and the glyph rows it shows are equal in
-     the two memories are compared, and the display lists must be equal.
+     and walks a cat), less what players and missiles cover at present-title and what the A500's
+     sprites cover (its cat walks at its own pace). Its screen memory differs from the
+     reference's, since its pace and the guest clock's RANDOM do: of each mode line's byte
+     columns, only those whose screen byte and the glyph rows it shows are equal in the two
+     memories are compared, and the display lists must be equal.
 
    Each must compare at least 90% of the frame with no difference, with the copper's DLI
-   requests on the reference's DLI lines, and the title with DLIs delivered.
+   requests on the reference's DLI lines, and the title with DLIs delivered. The title's
+   decoded frame, sprites included, must also equal the A500's real video: the profile's
+   screenshot (AmigaXDev's `amigaxdev.barto`), each lowres pixel 2 × 2 at the offset that matches
+   best, every pixel equal, at least 90% of the frame's, with sprite pixels among them. Sprites
+   are checked in the real video because Denise, not the dumps, decides what the sprite DMA
+   shows (AmigaXDev's hardware reference).
 5. The controls, each of which must fail:
    - `tabmap`: a cold-start constant the game reads (lives);
    - `sector`: a moved sector shifted by a byte;
@@ -471,15 +531,17 @@ copper and bitplane DMA, the copper interrupt.
    - `random`: no RANDOM read;
    - `lag`: guest time three PAL frames further behind;
    - the presenter's `shift` (the title a pixel to the left), `colour` (one colour of the loading
-     screen changed) and `dli` (the title's first DLI request dropped).
+     screen changed), `dli` (the title's first DLI request dropped) and `sprite` (each sprite
+     pixel of the decoded title one to the right, against the real video).
 
 MEASURED: both states equal the reference outside the named ranges. At boot-loader only RTCLOK+2
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
 returns after 1 vertical blank, RTCLOK +1. The loading screen: 92,160 pixels, no difference. The
-title, at the 408th vertical blank after 84 DLIs: 85,622 and 86,518 pixels on two runs (92.9%
-and 93.9%), no difference, the copper's DLI requests at scanlines 75, 91, 119 and 209, as on
-the reference; 4,800 and 3,904 pixels were left out for the different screen memory. At the
-quit, guest time was 52,306 and 76,585 cycles behind real time on two runs, the second 57,104
-cycles after the last wait. VCOUNT and WSYNC are not reached, and the report does not count
+title, at the 445th vertical blank after 185 DLIs: 85,916 and 85,512 pixels on two runs (93.2%
+and 92.8%), no difference, the copper's DLI requests at scanlines 75, 91, 119 and 209, as on
+the reference; 4,544 and 4,928 pixels were left out for the different screen memory. Its real
+video: 357,120 screenshot pixels at offset (10, 36) on both runs, 344 of them the cat's sprite
+pixels (86 in the frame), no difference. At the quit, guest time was 18,761 and 18,247 cycles
+behind real time on two runs. VCOUNT and WSYNC are not reached, and the report does not count
 SETVBV calls; `make test-os` holds the deferred VBI's path.

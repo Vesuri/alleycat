@@ -197,13 +197,24 @@ const int kPresentLines = 240;
 const int kPresentTop = 44;
 const int kPresentBytes = 40;
 const int kPresentPlane = kPresentLines * kPresentBytes;
-const int kPresentColours = 6;          // COLBK, COLPF0-3, mode 2's foreground
+// The colours the copper sets: 0 COLBK, 1-4 COLPF0-3, 5 mode 2's foreground (the playfield's
+// COLOR00-05), then the sprites' (present.cpp's kColourReg): 6 COLPM0 and 7 COLPM1 (sprites 0
+// and 1), 8 COLPM2 and 9 COLPM3 (sprites 2 and 3), 10, 11, 13 and 14 the missiles' (sprites 4-7),
+// 12 COLPM2 and 15 COLPM3 (a double-width player's right half).
+const int kPresentPfColours = 6;
+const int kPresentColours = 16;
 const int kPresentMaxDli = 32;
 const int kPresentCopperWords = 4096;
 // Three copper lists: the copper runs the one COP1LC held at the last vertical blank, COP1LC may
 // already hold the next, and the presenter builds into the third.
 const int kPresentLists = 3;
 const int kPresentMaxChanges = 256;
+// Players and missiles on the eight sprites: per copper list, a block per sprite of SPRxPOS,
+// SPRxCTL, two data words for each of the 240 scanlines, and the two end words.
+const int kPresentSprites = 8;
+const int kPresentSpriteWords = 2 + 2 * kPresentLines + 2;
+// HPOS and SIZE writes outside the VBI a frame holds (MEASURED: at most 104, random-121).
+const int kPresentPmWrites = 255;
 // Where the presenter writes: the planes (three of kPresentPlane bytes, contiguous) and the
 // copper lists, with their chip addresses (the platform's).
 struct PresentTarget {
@@ -211,16 +222,28 @@ struct PresentTarget {
     uint32_t planesChip;
     uint16_t* copper[kPresentLists];
     uint32_t copperChip[kPresentLists];
+    uint16_t* sprites[kPresentLists];   // kPresentSprites blocks of kPresentSpriteWords each
+    uint32_t spritesChip[kPresentLists];
 };
 extern PresentTarget g_present;
+// An HPOS or SIZE write outside the VBI: in DLI `dli`'s handler, after `line` WSYNCs of the
+// handler's, or (dli kPresentMain) in main code, taking effect from scanline `line`.
+const uint8_t kPresentMain = 0xFF;
+struct PresentPmWrite {
+    uint8_t dli, line, reg, value;      // reg: the latch's index, $00-$0C
+};
 // A frame's registers: the chip latch as the VBI's delivery left it, or before the frame's first
 // DLI when that comes first (a DLI preempts the deferred VBI and the presenter), and after each
-// DLI. Two: the frame being collected (g_presentCollect) and the one presented.
+// DLI; and the HPOS and SIZE writes outside the VBI, in order. Two: the frame being collected
+// (g_presentCollect) and the one presented.
 struct PresentInput {
     uint8_t top[0x50];
     uint8_t dli[kPresentMaxDli][0x50];
     uint8_t dlis;
     uint8_t topTaken;           // top holds the frame's registers
+    uint8_t npm;
+    uint8_t pmOver;             // more than kPresentPmWrites: the presenter stops
+    PresentPmWrite pm[kPresentPmWrites];
 };
 extern PresentInput g_presentIn[2];
 extern uint8_t g_presentCollect;
@@ -235,6 +258,9 @@ struct PresentStats {
     uint32_t unchanged;         // the frames that changed nothing
     uint16_t lines, maxLines;   // raster lines the last and the longest frame took (the platform's)
     uint32_t recoloured;        // the frames that changed only colours: the copper list alone
+    uint16_t spriteLines;       // the last frame's sprite lines with data, over all sprites
+    uint16_t positions;         // its SPRxPOS moves in the display
+    uint16_t lineMoves;         // the most MOVEs after one WAIT in the display, in its copper list
 };
 extern PresentStats g_presentStats;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
@@ -262,3 +288,15 @@ void presentRestart();
 extern "C" void rt_present_top();
 // The registers after a DLI's handler.
 extern "C" void rt_present_dli();
+// An HPOS or SIZE write (reg $00-$0C) outside the VBI, into the frame being collected: in DLI
+// `dli`'s handler after `line` WSYNCs of its own (cycle unused), or (kPresentMain) in main code
+// by an instruction that starts at machine cycle `cycle` of scanline `line`.
+void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value);
+// An HPOS or SIZE write by the handler running now: the deferred VBI's (the frame's top, if a
+// DLI has taken it already; else the latch is taken at the delivery's end) or a DLI's.
+void presentPmHandler(bool dli, uint8_t reg, uint8_t value);
+// An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
+extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
+// The sprites alone, with the DLIs at the scanlines given, into copper list `list` and its sprite
+// blocks (for the host check of frames whose playfield the presenter cannot show yet).
+const char* presentSpritesFor(int list, const uint8_t* dliLines, int n);

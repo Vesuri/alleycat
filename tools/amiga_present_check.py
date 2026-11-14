@@ -23,8 +23,18 @@ through kAtariPalette (src/runtime/palette.h):
 
 Each must compare at least 90% of the frame, with no difference, and the copper's DLI requests
 must be on the reference's DLI lines (none on the loading screen; the title's: [75, 91, 119,
-209], from irq.log). --sabotage applies one deliberate error to the A500's frame, which must fail.
+209], from irq.log). The title's playfield comparison leaves out the A500's own players and
+missiles (the cat walks at the A500's pace); the decoded frame, sprites included, must equal the
+A500's real video instead: the screenshot of a one-field `monitor profile` FS-UAE takes right
+after the dumps (present-title-field.bin, read with AmigaXDev's amigaxdev.barto), which shows
+the field the dumped copper list and sprite blocks drew. Each low-resolution pixel is 2 x 2 in
+it; the offset is the one that matches best, and then every pixel must match, at least 90% of
+the frame's, with sprite pixels among them. --sabotage applies one deliberate error to the
+A500's frame, which must fail.
 """
+import io
+import struct
+import zlib
 import os
 import re
 import sys
@@ -36,20 +46,24 @@ import copper_decode  # noqa: E402
 import present_diff  # noqa: E402
 
 W, H = copper_decode.W, copper_decode.H
-RECORD = re.compile(r"^ALLEYCAT_PRESENT (\S+) copper=(\d+) planes=(\d+) frames=(\d+) "
+RECORD = re.compile(r"^ALLEYCAT_PRESENT (\S+) copper=(\d+) planes=(\d+) sprites=(\d+) frames=(\d+) "
                     r"converted=(\d+) requests=(\d+) dlis=(\d+) vblanks=(\d+)$")
-SABOTAGES = ("shift", "colour", "dli")
+SABOTAGES = ("shift", "colour", "dli", "sprite")
+PYLIB = os.environ.get("AMIGA_PYLIB", os.path.expanduser("~/.local/share/amiga/pylib"))
 TITLE_FRAMES = range(1313, 1361)
 
 
 def decode(amigadir, name, rec):
     cop = open(os.path.join(amigadir, f"present-{name}-copper.bin"), "rb").read()
     planes = open(os.path.join(amigadir, f"present-{name}-planes.bin"), "rb").read()
-    cc, pc = rec["copper"], rec["planes"]
+    sprites = open(os.path.join(amigadir, f"present-{name}-sprites.bin"), "rb").read()
+    cc, pc, sc = rec["copper"], rec["planes"], rec["sprites"]
 
     def read(a, n):
         if pc <= a and a + n <= pc + len(planes):
             return planes[a - pc:a - pc + n]
+        if sc <= a and a + n <= sc + len(sprites):
+            return sprites[a - sc:a - sc + n]
         if cc <= a and a + n <= cc + len(cop):
             return cop[a - cc:a - cc + n]
         raise copper_decode.DecodeError(f"a read of ${a:06X} outside the dumps")
@@ -130,6 +144,83 @@ def input_mask(ram_a, ram_r, regs_lines):
     return mask
 
 
+def png_rgb(data):
+    """An 8-bit RGB PNG's pixels: (width, height, rows of (r, g, b))."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("the screenshot is no PNG")
+    pos, idat, hdr = 8, b"", None
+    while pos + 8 <= len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            hdr = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            break
+        pos += 12 + n
+    if hdr is None:
+        raise ValueError("the screenshot PNG has no header")
+    w, h, depth, ctype, _, _, interlace = hdr
+    if depth != 8 or ctype not in (2, 6) or interlace:
+        raise ValueError(f"a PNG of depth {depth}, colour type {ctype}, interlace {interlace}")
+    bpp = 3 if ctype == 2 else 4
+    raw, stride, prev, rows, o = zlib.decompress(idat), w * bpp, bytearray(w * bpp), [], 0
+    for _ in range(h):
+        f, line = raw[o], bytearray(raw[o + 1:o + 1 + stride])
+        o += 1 + stride
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b, c = prev[i], prev[i - bpp] if i >= bpp else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([(line[x * bpp] >> 4) << 8 | (line[x * bpp + 1] >> 4) << 4 | line[x * bpp + 2] >> 4
+                     for x in range(w)])
+        prev = line
+    return w, h, rows
+
+
+def video(path, rgb, cover):
+    """The decoded frame against the screenshot: (pixels compared, differing, sprite pixels,
+    offset)."""
+    sys.path.insert(0, PYLIB)
+    from amigaxdev import barto
+    fields = barto.load(path).fields
+    if not fields or not fields[-1].shot:
+        raise ValueError("the profile holds no screenshot")
+    w, h, shot = png_rgb(fields[-1].shot)
+    best = None
+    for oy in range(-40, 60):
+        for ox in range(-80, 60):
+            n = bad = 0
+            for y in range(40, 200, 7):
+                for x in range(40, 340, 11):
+                    sx, sy = 2 * x + ox, 2 * y + oy
+                    if 0 <= sx < w and 0 <= sy < h:
+                        n += 1
+                        bad += shot[sy][sx] != rgb[y][x]
+            if n > 500 and (best is None or bad < best[0]):
+                best = (bad, ox, oy)
+    _, ox, oy = best
+    n = bad = spr = 0
+    for y in range(H):
+        for x in range(W):
+            for d in range(4):
+                sx, sy = 2 * x + ox + (d & 1), 2 * y + oy + (d >> 1)
+                if 0 <= sx < w and 0 <= sy < h:
+                    n += 1
+                    bad += shot[sy][sx] != rgb[y][x]
+                    spr += cover[y][x] != 0
+    return n, bad, spr, (ox, oy)
+
+
 def dli_lines(refdir, frame):
     return [a for _, kind, a, v in present_diff.frame_events(refdir, frame) if kind == 0 and v & 0x80]
 
@@ -150,7 +241,7 @@ def main():
         m = RECORD.match(ln.strip())
         if m:
             recs[m.group(1)] = {k: int(m.group(i + 2)) for i, k in enumerate(
-                ("copper", "planes", "frames", "converted", "requests", "dlis", "vblanks"))}
+                ("copper", "planes", "sprites", "frames", "converted", "requests", "dlis", "vblanks"))}
     if set(recs) != {"loading", "title"}:
         print(f"amiga_present_check: FAIL the probe recorded {sorted(recs)}, not loading and title")
         return 1
@@ -186,7 +277,7 @@ def main():
 
     for name, ref, mask, want_dli in cases:
         try:
-            rgb, _, coper = decode(amigadir, name, recs[name])
+            rgb, _, coper, cover = decode(amigadir, name, recs[name])
         except copper_decode.DecodeError as e:
             print(f"amiga_present_check: FAIL {name}: the copper list does not decode: {e}")
             fails += 1
@@ -197,11 +288,15 @@ def main():
             rgb = [[v ^ 0x010 if v == rgb[100][100] else v for v in row] for row in rgb]
         if sab == "dli" and name == "title":
             coper = coper[1:]
+        if sab == "sprite" and name == "title":     # each sprite pixel one to the right
+            rgb = [[row[x - 1] if x and cover[y][x - 1] and not cover[y][x] else
+                    row[x + 1] if x + 1 < W and cover[y][x] and not cover[y][x - 1] else row[x]
+                    for x in range(W)] for y, row in enumerate(rgb)]
         n = bad = 0
         rows = set()
         for y in range(H):
             for x in range(W):
-                if not mask[y][x]:
+                if not mask[y][x] or (name == "title" and cover[y][x]):
                     continue
                 n += 1
                 if rgb[y][x] != pal[ref[y * W + x]]:
@@ -224,6 +319,18 @@ def main():
         if name == "title" and r["dlis"] == 0:
             print("amiga_present_check: FAIL title: no DLI was delivered")
             fails += 1
+        if name == "title":
+            try:
+                vn, vbad, vspr, off = video(os.path.join(amigadir, "present-title-field.bin"), rgb, cover)
+            except (OSError, ValueError, AssertionError) as e:
+                print(f"amiga_present_check: FAIL title: the real video: {e}")
+                fails += 1
+                continue
+            print(f"video: {vn} screenshot pixels compared at offset {off}, {vbad} differ, {vspr} of "
+                  f"them sprite pixels ({sum(1 for row in cover for v in row if v)} in the frame)")
+            if vbad or vn < 0.9 * 4 * W * H or not vspr:
+                print("amiga_present_check: FAIL title: the decoded frame is not the A500's real video")
+                fails += 1
     if fails:
         return 1
     print("amiga_present_check: ok")

@@ -126,7 +126,7 @@
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin
-	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present
+	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -717,19 +717,42 @@ LATCH	macro
 \1:	move.b	d7,rt_chip_latch+\2
 	rts
 	endm
-	LATCH	gtia_w_hposp0,$00
-	LATCH	gtia_w_hposp1,$01
-	LATCH	gtia_w_hposp2,$02
-	LATCH	gtia_w_hposp3,$03
-	LATCH	gtia_w_hposm0,$04
-	LATCH	gtia_w_hposm1,$05
-	LATCH	gtia_w_hposm2,$06
-	LATCH	gtia_w_hposm3,$07
-	LATCH	gtia_w_sizep0,$08
-	LATCH	gtia_w_sizep1,$09
-	LATCH	gtia_w_sizep2,$0a
-	LATCH	gtia_w_sizep3,$0b
-	LATCH	gtia_w_sizem,$0c
+; HPOS and SIZE latch, and rt_present_pm records the write for the frame being collected, with
+; the guest time's line in main code (a5: the block's end) or the DLI whose handler runs
+; (present.cpp, presentPmWrite); the VBI is masked in main code, as the VBI swaps the frames.
+PMLATCH	macro
+\1:	move.b	d7,rt_chip_latch+\2
+	movem.l	d0-d1,-(a7)
+	moveq	#0,d0
+	move.b	d7,d0
+	ori.w	#\2<<8,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	move.b	g_inVbi,d0
+	or.b	g_inDli,d0
+	bne.s	.int\@
+	move.w	#$4000,rt_intena
+	jsr	rt_present_pm
+	move.w	#$c000,rt_intena
+	bra.s	.done\@
+.int\@:	jsr	rt_present_pm
+.done\@:	addq.l	#8,a7
+	movem.l	(a7)+,d0-d1
+	rts
+	endm
+	PMLATCH	gtia_w_hposp0,$00
+	PMLATCH	gtia_w_hposp1,$01
+	PMLATCH	gtia_w_hposp2,$02
+	PMLATCH	gtia_w_hposp3,$03
+	PMLATCH	gtia_w_hposm0,$04
+	PMLATCH	gtia_w_hposm1,$05
+	PMLATCH	gtia_w_hposm2,$06
+	PMLATCH	gtia_w_hposm3,$07
+	PMLATCH	gtia_w_sizep0,$08
+	PMLATCH	gtia_w_sizep1,$09
+	PMLATCH	gtia_w_sizep2,$0a
+	PMLATCH	gtia_w_sizep3,$0b
+	PMLATCH	gtia_w_sizem,$0c
 	LATCH	gtia_w_colpm0,$12
 	LATCH	gtia_w_colpm1,$13
 	LATCH	gtia_w_colpm2,$14

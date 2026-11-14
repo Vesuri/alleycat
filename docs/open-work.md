@@ -12,18 +12,24 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 6: whole game
 
-18. **Players and missiles on sprites.**
-    - Single-line players, with double width on players 2 and 3.
-    - The fifth player.
-    - Reuse down the frame by the DLIs.
-    - Main-code HPOS writes in the middle of the frame.
-    - Accept: the sprite words and positions match atari800 frames on the tapes.
+18. **PRIOR `$18` on sprites.** Players and missiles are on sprites under PRIOR `$11`
+    ([runtime](runtime.md), "The presenter"); under any other PRIOR with an object on show the
+    presenter stops. The fishbowl (room 5, random-347 from frame 2428 to the tape's end; mode 4,
+    a DLI a mode line) writes PRIOR `$18`: PF0 and PF1 over the players, the players over PF2,
+    PF3 and the fifth player. One Amiga playfield has one priority against each sprite pair, so
+    this needs dual playfield, PF0 and PF1 in the front playfield, with its own plane encoding.
+    - Accept: a fishbowl frame's players, missiles and playfield match atari800 in
+      `make test-present`, with a control that the priority reversed fails.
 19. **Collision model.** Accept: the model's values match atari800's for every collision read
     on the tapes, with a control that a shifted player changes them.
 20. **DLIs.** There are six handlers, up to 25 a frame.
     - A copper interrupt runs the translated handler, and the presenter takes the registers
       it leaves ([runtime](runtime.md), "The DLIs"); the title's (`$5ABA`, colours and CHBASE)
-      is checked on the A500. The others write HPOS, SIZE and HSCROL too.
+      is checked on the A500. The others write HSCROL too, and HPOS and SIZE, which the
+      presenter places.
+    - A handler that writes WSYNC stops on the A500. One that writes a colour after a WSYNC
+      shows it a line later than the presenter's DLI model (`make test-present` leaves those
+      lines out and counts them: the rooms' handlers).
     - Where a handler is proved beam-free, its writes may become copper moves instead
       ([external surface](external-surface.md)).
     - Accept: the per-line colours, positions and CHBASE match atari800.
@@ -63,7 +69,7 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
       - screen changes: 218.0%, mostly the presenter's screen and character-set granules.
         MEASURED on the A500 (the boot check's report): the title's first conversions take
-        about 6,000 lines, 19 frames, and 76 frames are dropped by the 600th vertical blank;
+        about 7,000 lines, 22 frames;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
     - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass

@@ -1,10 +1,17 @@
-"""Decode an Amiga frame from its copper list and bitplanes (docs/runtime.md, "The presenter").
+"""Decode an Amiga frame from its copper list, bitplanes and sprites (docs/runtime.md, "The
+presenter").
 
 The presenter's output, read back as the display hardware would show it: the copper list's
 MOVEs and WAITs give each line's registers, and the bitplanes, fetched from the pointers and
-modulos, each pixel's colour index. The result is the 384 x 240 frame atari800 writes, as
-12-bit OCS colours and as colour indexes: Atari scanline s (8-247) is Amiga line 44 + s - 8,
-and the 320-pixel display window is frame x 32-351; outside it, the border shows COLOR00.
+modulos, each pixel's colour index. The sprites come from the blocks SPRxPT points at, as sprite
+DMA fetches them (SPRxPOS and SPRxCTL, then a DATA and DATB word a line from VSTART to VSTOP, then
+the next control words), with SPRxPOS moves in the display taking effect from their line; a pixel
+of sprite n with colour v shows COLOR16 + 4 * (n / 2) + v, in front of the playfield (BPLCON2
+$0024), sprite 0 in front of the others, and only inside the display window (OCS). HSTART is
+$80 + x for the window's playfield pixel x (AmigaXDev's hardware reference, MEASURED there).
+The result is the 384 x 240 frame atari800 writes, as 12-bit OCS colours and as colour indexes:
+Atari scanline s (8-247) is Amiga line 44 + s - 8, and the 320-pixel display window is frame x
+32-351; outside it, the border shows COLOR00.
 
 Used by tests/present_diff.py on the host model and by tools/amiga_present_check.py on the A500's
 chip memory, through a `read(address, length)` of chip memory.
@@ -20,8 +27,11 @@ BPLCON0, BPLCON1, BPLCON2, BPL1MOD, BPL2MOD = 0x100, 0x102, 0x104, 0x108, 0x10A
 BPLPT = 0x0E0
 COLOR00 = 0x180
 INTREQ = 0x09C
+SPRPT, SPRPOS = 0x120, 0x140
 KNOWN = {DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP, BPLCON0, BPLCON1, BPLCON2, BPL1MOD, BPL2MOD, INTREQ}
 KNOWN |= {BPLPT + i for i in range(24)} | {COLOR00 + 2 * i for i in range(32)}
+KNOWN |= {SPRPT + 2 * i for i in range(16)} | {SPRPOS + 8 * n for n in range(8)}
+SPRITE_FETCH = 25           # the Amiga line by which sprite DMA has read the first control words
 
 
 class DecodeError(Exception):
@@ -67,9 +77,41 @@ def copper(read, start, limit=8192):
     raise DecodeError("no end of the copper list")
 
 
+def sprite_lines(read, ptr, moves_pos, n):
+    """Sprite n's DMA from its pointer: {Amiga line: (HSTART, DATA, DATB)}, with the SPRxPOS
+    moves (line, value) applied from their line."""
+    out = {}
+    a = ptr
+    for _ in range(16):                     # control word pairs: a chain of blocks
+        w = read(a, 4)
+        a += 4
+        pos, ctl = w[0] << 8 | w[1], w[2] << 8 | w[3]
+        vstart = (pos >> 8) | ((ctl >> 2) & 1) << 8
+        vstop = (ctl >> 8) | ((ctl >> 1) & 1) << 8
+        hstart = (pos & 0xFF) << 1 | (ctl & 1)
+        if ctl & 0x80:
+            raise DecodeError(f"sprite {n}: attached")
+        if vstop <= vstart:
+            return out
+        if vstart <= SPRITE_FETCH:
+            raise DecodeError(f"sprite {n}: VSTART {vstart} before its control words are fetched")
+        for line in range(vstart, vstop):
+            for ml, v in moves_pos:
+                if ml == line:
+                    if v >> 8 != vstart & 0xFF:
+                        raise DecodeError(f"sprite {n}: a SPRxPOS move changes VSTART at line {line}")
+                    hstart = (v & 0xFF) << 1 | (hstart & 1)
+            d = read(a, 4)
+            a += 4
+            out[line] = (hstart, d[0] << 8 | d[1], d[2] << 8 | d[3])
+    raise DecodeError(f"sprite {n}: no end of its blocks")
+
+
 def frame(read, start):
-    """The frame: (rgb, index, coper) with rgb and index lists of H rows of W values (index -1 in
-    the border), and the copper interrupt requests as frame rows."""
+    """The frame: (rgb, index, coper, sprites) with rgb, index and sprites lists of H rows of W
+    values: index -1 in the border, 17-31 where a sprite shows (its colour register); sprites the
+    bits of the sprites with a pixel there (bit n sprite n, front or not, and bit 8 + n when
+    that pixel is colour 3); the copper interrupt requests as frame rows."""
     moves, coper = copper(read, start)
     regs = {}
     by_line = {}
@@ -84,7 +126,21 @@ def frame(read, start):
         if regs.get(reg) != v:
             raise DecodeError(f"register ${reg:03X} is {regs.get(reg)}, the geometry needs ${v:04X}")
     ptr = [regs.get(BPLPT + 4 * p, 0) << 16 | regs.get(BPLPT + 4 * p + 2, 0) for p in range(6)]
-    rgb, index = [], []
+    # the sprites: their pointers before the first control-word fetch, their moves in the display
+    sprites = []
+    for n in range(8):
+        hi, lo = SPRPT + 4 * n, SPRPT + 4 * n + 2
+        if any(reg in (hi, lo) and line >= SPRITE_FETCH for line, reg, v in moves):
+            raise DecodeError(f"sprite {n}: SPRxPT moves after line {SPRITE_FETCH}")
+        if any(reg == SPRPOS + 8 * n and line < TOP for line, reg, v in moves):
+            raise DecodeError(f"sprite {n}: a SPRxPOS move before the display")
+        if hi not in regs or lo not in regs:
+            raise DecodeError(f"sprite {n}: no pointer")
+        mp = [(line, v) for line, reg, v in moves if reg == SPRPOS + 8 * n]
+        sprites.append(sprite_lines(read, regs[hi] << 16 | regs[lo], mp, n))
+    if regs.get(BPLCON2) != 0x0024:
+        raise DecodeError(f"BPLCON2 {regs.get(BPLCON2)}: the sprites' priority is not $0024")
+    rgb, index, cover = [], [], []
     for y in range(H):
         line = TOP + y
         for reg, v in by_line.get(line, []) if line >= TOP else []:
@@ -105,7 +161,7 @@ def frame(read, start):
         for p in range(n):
             ptr[p] += 40
         colours = [regs.get(COLOR00 + 2 * i, 0) & 0xFFF for i in range(32)]
-        rrow, irow = [colours[0]] * W, [-1] * W
+        rrow, irow, srow = [colours[0]] * W, [-1] * W, [0] * W
         for x in range(320):
             byte, bit = x >> 3, 7 - (x & 7)
             c = 0
@@ -113,6 +169,23 @@ def frame(read, start):
                 c |= ((data[p][byte] >> bit) & 1) << p
             rrow[X0 + x] = colours[c]
             irow[X0 + x] = c
+        for sn in range(7, -1, -1):         # sprite 0 last: in front
+            got = sprites[sn].get(line)
+            if not got:
+                continue
+            hstart, da, db = got
+            for k in range(16):
+                v = ((db >> (15 - k)) & 1) << 1 | ((da >> (15 - k)) & 1)
+                if not v:
+                    continue
+                x = hstart + k - 0x80       # the window's playfield pixel
+                if not 0 <= x < 320:
+                    continue
+                reg = 16 + 4 * (sn >> 1) + v
+                rrow[X0 + x] = colours[reg]
+                irow[X0 + x] = reg
+                srow[X0 + x] |= 1 << sn | (v == 3) << (8 + sn)
         rgb.append(rrow)
         index.append(irow)
-    return rgb, index, [line - TOP for line in coper]
+        cover.append(srow)
+    return rgb, index, [line - TOP for line in coper], cover

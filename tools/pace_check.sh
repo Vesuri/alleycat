@@ -78,6 +78,8 @@ plant vcount41 'if (v == 0x41) {' 'if (v == 0x42) {'
 plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
 plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
 plant random-reset 'return 0xFF;' 'return 0x00;'
+plant pm-line 'presentPmWrite(kPresentMain, line, f - line * kLine' 'presentPmWrite(kPresentMain, line + 1, f - line * kLine'
+plant pm-handler 'presentPmHandler(g_inDli, reg, value);' 'presentPmHandler(g_inVbi, reg, value);'
 plant lag-bound 'if (lag > (int32_t)kFrame) {' 'if (lag > (int32_t)(2 * kFrame)) {'
 plant wait-k 'g_k16 = k16;
     g_pace.waits' 'g_pace.waits'
