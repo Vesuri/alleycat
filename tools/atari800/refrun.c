@@ -96,6 +96,20 @@ static void survey_dl_hook(UWORD at, UBYTE ir, UWORD operand);
 #define RAM_FIRST 0xa000
 #define RAM_SIZE 0x800
 static FILE *trace_ram;
+/* --trace readtime (docs/translator-design.md T17): every memory read a DLI makes, against the
+   memory at the evaluation instant, the VBI's RTI before it, with the DLIs' own stores since
+   applied (as a band generator would see it). Chip registers ($D000-$D7FF) and the stack are
+   not memory reads here. dli-reads.txt: per instruction, its reads and the differing ones; and
+   each differing read (up to RT_MAX_LOG). */
+static FILE *trace_rt, *trace_rt_log;
+static UBYTE rt_snap[0x10000];
+static int rt_have;             /* a snapshot taken */
+static int rt_depth;            /* open interrupts (NMI, IRQ, BRK entries less RTIs) */
+static int rt_vbi = -1;         /* the depth the VBI's NMI opened, -1 none */
+static long rt_store = -1;      /* a DLI's store, copied into the snapshot at the next instruction */
+static unsigned long rt_reads[0x10000], rt_diffs[0x10000], rt_dlis;
+static unsigned long rt_logged;
+#define RT_MAX_LOG 200000
 /* --trace host: the sync log and the chip accesses the host run replays (tests/m68k_host.py).
    An event's visit is the ordinal of its PC's execution since the previous event: the
    interrupted instruction's next execution, or the state's instruction. */
@@ -712,6 +726,111 @@ static void check_insn_states(void)
 	}
 }
 
+/* the 6502's effective address of op at pc, X and Y as now; *kind 1 a read, 2 a store, 3 both;
+   ptr the pointer's address for (zp,X) and (zp),Y, else -1. 0 for no memory operand. */
+static int rt_operand(UWORD pc, UBYTE op, int *kind, long *ptr)
+{
+	UBYTE cc = op & 3, aaa = op >> 5, bbb = (op >> 2) & 7;
+	UBYTE b1 = MEMORY_mem[(UWORD) (pc + 1)];
+	UWORD ab = (UWORD) (b1 | MEMORY_mem[(UWORD) (pc + 2)] << 8);
+	UBYTE x = CPU_regX, y = CPU_regY;
+	int mode = -1;          /* 0 zp, 1 zp,X, 2 zp,Y, 3 abs, 4 abs,X, 5 abs,Y, 6 (zp,X), 7 (zp),Y */
+	*ptr = -1;
+	*kind = 0;
+	if (cc == 1) {
+		static const int m[8] = {6, 0, -1, 3, 7, 1, 5, 4};
+		mode = m[bbb];
+		*kind = aaa == 4 ? 2 : 1;
+	}
+	else if (cc == 2) {
+		static const int m[8] = {-1, 0, -1, 3, -1, 1, -1, 4};
+		mode = m[bbb];
+		if (aaa == 4 || aaa == 5) {
+			if (mode == 1) mode = 2;
+			if (mode == 4) mode = 5;
+		}
+		*kind = aaa == 4 ? 2 : aaa == 5 ? 1 : 3;
+		if (mode < 0 && !(aaa == 5 && bbb == 0))
+			mode = -1;
+	}
+	else if (cc == 0) {
+		static const int m[8] = {-1, 0, -1, 3, -1, 1, -1, 4};
+		if (aaa >= 4 || (aaa == 1 && (bbb == 1 || bbb == 3))) {
+			mode = m[bbb];
+			*kind = aaa == 4 ? 2 : 1;
+		}
+		if (aaa == 4 && bbb == 7)
+			mode = -1;
+	}
+	else if (aaa == 5) {    /* LAX */
+		static const int m[8] = {6, 0, -1, 3, 7, 2, -1, 5};
+		mode = m[bbb];
+		*kind = 1;
+		if (mode < 0)
+			die(EXIT_EMULATOR, "--trace readtime: opcode $%02X in a DLI at $%04X", op, pc);
+	}
+	else
+		die(EXIT_EMULATOR, "--trace readtime: opcode $%02X in a DLI at $%04X", op, pc);
+	switch (mode) {
+	case 0: return b1;
+	case 1: return (UBYTE) (b1 + x);
+	case 2: return (UBYTE) (b1 + y);
+	case 3: return ab;
+	case 4: return (UWORD) (ab + x);
+	case 5: return (UWORD) (ab + y);
+	case 6: *ptr = (UBYTE) (b1 + x);
+		return MEMORY_mem[*ptr] | MEMORY_mem[(UBYTE) (*ptr + 1)] << 8;
+	case 7: *ptr = b1;
+		return (UWORD) ((MEMORY_mem[b1] | MEMORY_mem[(UBYTE) (b1 + 1)] << 8) + y);
+	default:
+		*kind = 0;
+		return 0;
+	}
+}
+
+static void rt_read(UWORD pc, long a)
+{
+	if (a >= 0xd000 && a < 0xd800)
+		return;
+	rt_reads[pc]++;
+	if (rt_snap[a] != MEMORY_mem[a]) {
+		rt_diffs[pc]++;
+		if (rt_logged++ < RT_MAX_LOG)
+			fprintf(trace_rt_log, "frame=%lu line=%d pc=$%04X addr=$%04lX instant=$%02X read=$%02X writer=$%05lX\n",
+			        frame_no, ANTIC_ypos, pc, a, rt_snap[a], MEMORY_mem[a],
+			        (unsigned long) ALLEYCAT_writer[a]);
+	}
+}
+
+static void rt_insn(UWORD pc, UBYTE op)
+{
+	int kind, a;
+	long ptr;
+	if (rt_store >= 0) {
+		rt_snap[rt_store] = MEMORY_mem[rt_store];
+		rt_store = -1;
+	}
+	if (op == 0x40) {       /* RTI */
+		rt_depth--;
+		if (rt_depth == rt_vbi) {
+			memcpy(rt_snap, MEMORY_mem, sizeof rt_snap);
+			rt_have = 1;
+			rt_vbi = -1;
+		}
+	}
+	if (!in_dli || !rt_have)
+		return;
+	a = rt_operand(pc, op, &kind, &ptr);
+	if (ptr >= 0) {
+		rt_read(pc, ptr);
+		rt_read(pc, (UBYTE) (ptr + 1));
+	}
+	if (kind & 1)
+		rt_read(pc, a);
+	if ((kind & 2) && !(a >= 0xd000 && a < 0xd800))
+		rt_store = a;
+}
+
 static void insn_hook(void)
 {
 	UWORD pc = CPU_regPC;
@@ -730,6 +849,8 @@ static void insn_hook(void)
 	budget_insn(pc, op);
 	for (i = 0; i < len; i++)
 		ALLEYCAT_exec_map[(UWORD) (pc + i)] = 1;
+	if (trace_rt)
+		rt_insn(pc, op);
 	if (trace_dli && in_dli) {
 		fputc(0, trace_dli);
 		fputc(op, trace_dli);
@@ -739,9 +860,9 @@ static void insn_hook(void)
 		fputc(CPU_regX, trace_dli);
 		fputc(CPU_regY, trace_dli);
 		put_u16(trace_dli, 0);
-		if (op == 0x40)
-			in_dli = 0;
 	}
+	if (in_dli && op == 0x40)
+		in_dli = 0;
 	if (trace_pc) {
 		/* 12 bytes: frame u32, line u16, machine cycle u16, pc u16, opcode u8, pad u8 */
 		put_u32(trace_pc, frame_no);
@@ -766,10 +887,16 @@ static void irq_hook(int kind, UWORD pc)
 	static const UWORD vectors[] = {0xfffa, 0xfffe, 0xfffe};
 	survey_irq(kind, pc);
 	budget_irq(kind, pc);
-	if (trace_dli && kind == 0 && (ANTIC_NMIST & 0x80)) {
+	if ((trace_dli || trace_rt) && kind == 0 && (ANTIC_NMIST & 0x80)) {
 		if (in_dli)
 			die(EXIT_EMULATOR, "--trace dli: a DLI's NMI inside a DLI (frame %lu line %d)", frame_no, ANTIC_ypos);
 		in_dli = 1;
+		rt_dlis++;
+	}
+	if (trace_rt) {
+		if (kind == 0 && !(ANTIC_NMIST & 0x80) && rt_vbi < 0)
+			rt_vbi = rt_depth;
+		rt_depth++;
 	}
 	if (trace_sync)
 		sync_event(names[kind], pc, 0);
@@ -872,7 +999,7 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code,host,pm,ram,dli,pokey] [--survey SPLIT] [--config FILE]\n"
+	        "              [--trace pc,irq,io,code,host,pm,ram,dli,pokey,readtime] [--survey SPLIT] [--config FILE]\n"
 	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n"
 	        "              [--frames FIRST:LAST]\n");
 	exit(EXIT_USAGE);
@@ -956,6 +1083,10 @@ int main(int argc, char **argv)
 	if (strstr(trace, "pm")) trace_pm = open_out(out_dir, "pm.trace", "wb");
 	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
 	if (strstr(trace, "ram")) trace_ram = open_out(out_dir, "ram.trace", "wb");
+	if (strstr(trace, "readtime")) {
+		trace_rt = open_out(out_dir, "dli-reads.txt", "w");
+		trace_rt_log = open_out(out_dir, "dli-reads.log", "w");
+	}
 	if (strstr(trace, "dli")) trace_dli = open_out(out_dir, "trace-dli.bin", "wb");
 	if (strstr(trace, "host")) {
 		trace_sync = open_out(out_dir, "host-sync.txt", "w");
@@ -1067,6 +1198,14 @@ int main(int argc, char **argv)
 	if (trace_code) fclose(trace_code);
 	if (trace_ram) fclose(trace_ram);
 	if (trace_dli) fclose(trace_dli);
+	if (trace_rt) {
+		fprintf(trace_rt, "dlis %lu differing %lu\n", rt_dlis, rt_logged);
+		for (i = 0; i < 0x10000; i++)
+			if (rt_reads[i])
+				fprintf(trace_rt, "pc $%04X reads %lu differ %lu\n", i, rt_reads[i], rt_diffs[i]);
+		fclose(trace_rt);
+		fclose(trace_rt_log);
+	}
 	if (trace_pm) fclose(trace_pm);
 	if (trace_sync) fclose(trace_sync);
 	if (trace_hostio) fclose(trace_hostio);

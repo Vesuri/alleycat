@@ -28,6 +28,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       region in `presentTimeDli`.
     - Accept: random-121's love-screen frames match atari800 in `make test-present`, every
       pixel, and every DLI instruction of them in `tests/dli_timing.py`.
+28. **DLIs on the copper** (O14, [translator design](translator-design.md) T17). The
+    copper-interrupt delivery costs about 14,500 A500 cycles a DLI (MEASURED: an FS-UAE profile
+    of 20 alley fields, 300 frames after play): the interrupt's entry, `guestLabel`, the step
+    recording at about 1,100 cycles a write. With 25 DLIs an alley frame that is about 2.5
+    frames of the A500, and main code gets no cycles (no translated main code in the profile).
+    - Build the band generators in the translator, the read sets and main code's keeps into
+      them, the lazy evaluation, and the fallback to the copper interrupt (T17).
+    - Accept: `make test-present` and `tests/dli_timing.py` as now, from generated steps; the
+      alley's profile on the A500 shows main code running; item 22's tapes reach their
+      milestones.
 22. **Input and the remaining OS services.**
     - Joystick, trigger and CONSOL, and the shadows the game reads.
     - The space bar, through the OS keyboard handler to CH.

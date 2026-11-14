@@ -36,6 +36,7 @@ Changing a decided contract needs a new measurement or proof, recorded here.
 | T14 | Undocumented opcodes and BRK | decided (MEASURED: LAX against the oracle, `make test-6502`) | — |
 | T15 | HLE | decided (G3) | — |
 | T16 | Pacing and the timing surfaces | decided (O10: option A, its three HLE rows, the lag dropped) | — |
+| T17 | DLIs on the copper | decided (O14; MEASURED: the read instant, `tools/dli_readtime.sh`) | `make test-present` |
 
 Secret Weapons of the Luftwaffe's decisions, and where each went:
 
@@ -689,6 +690,51 @@ So the alley fits with about 2% to spare. Rooms run about 3% late in their passe
 **Decided (O10):** option A; the three rows and T15's hook form for the title; the lag dropped
 past one NTSC frame. B and C are not built; C's saving can be measured later as an optimisation
 (item 25).
+
+### T17 DLIs on the copper (decided)
+
+The owner's decision O14 ([design](design.md)), settled by the read-time measurement below.
+
+1. **The generator.** The translator compiles each DLI handler (the closure of
+   `emit.Program.dli_code`) into a band generator, emitted 68000 code that never runs as an
+   interrupt. Given the DLI counter's value, it walks the handler's path and gives each chip write
+   the presenter reads (`translator/chips.py` DLI_TIMED) as a step: the register, the value and its
+   cycle from the handler's start, by the base cycles, WSYNC a halt (T16 point 8's model). Values
+   come from constants, registers and guest memory, read by the rule of point 4. POKEY's sound
+   writes go to the latch, and RANDOM is read from the guest clock, as in the handler.
+2. **The evaluation.** The runtime runs the generator of VDSLST's handler for each DLI line of
+   the walked display list, in order. The handlers' own state (the DLI counter `$02A8`, `$9A78`
+   on the love screen) is taken at the frame's start, after the VBI and its deferred VBI (where
+   `rt_present_top` takes the frame's top registers), and the handlers' stores to it are applied
+   as they make them. It evaluates lazily: up to a collision read's line at that read, and the
+   rest at the frame's end, before the presenter places the steps (O11). The steps go to the
+   collecting frame's input, as the counted handler's do now, and the collision model reads them.
+3. **What it cannot express** fails generation for that handler, which keeps the copper
+   interrupt's delivery. That covers a chip read other than RANDOM and the DLI_TIMED stores, a
+   loop not bounded by constants, a code write, an indirect transfer, a call outside the
+   handler's closure, and a read of the handlers' own state by code other than the handlers and
+   the VBIs. At run time it is a loud stop if main code writes VDSLST or NMIEN between a frame's
+   DLIs, if a DLI's handler is not the one the frame started with, or if the counter passes the
+   read set's bound.
+4. **The read instant: as of the DLI's line, by kept bytes.** A DLI on the Atari reads memory at
+   its own scanline, after main code has run part of the frame. MEASURED
+   (`tools/dli_readtime.sh`, refrun's `--trace readtime`, every tape): of 1,789,229 memory reads
+   in 339,717 DLIs, 40,158 differ from the memory at the VBI's RTI before them (with the DLIs' own
+   stores applied). The title's DLIs never differ. The alley's `LDA $98DC,X` (`$773A`, HPOSP2)
+   differs in 22,029 of 140,478 reads, `LDA $9A65` (`$7710`) in 1,014 of 10,806, the love
+   screen's `$49D4` and `$49DD` in 7,504 and 7,508 of 32,560. Every differing read follows a
+   store by main code into a few small tables (`STA $98DC,Y` and `STA $98DD,Y` at `$7A5C` and
+   `$7A5F`, the `$989C,Y` stores at `$339F–$33B1`, `STA $9A65`), none by an interrupt. So reading
+   at one instant would move those bands by a frame's motion. Instead:
+   - The translator derives each handler's read set: its absolute addresses, and each indexed
+     table from its base over the counter's bound (the most DLIs a frame's display list
+     requests, 25 on the tapes).
+   - A main-code store that may reach the read set (an absolute store into it, an indexed store
+     whose range meets it) calls a runtime keep, as `rt_pm_store` does for PM memory: the
+     frame's first store to a byte keeps the byte it replaces and the store's line by the guest
+     clock (T16). A pointer store that may reach the set stops at run time.
+   - A generator's read for the DLI of line L gets the kept byte where that byte's first store
+     in the frame came after L, else memory. `make test-present` holds the frames to atari800's.
 
 ## IR and semantics
 
