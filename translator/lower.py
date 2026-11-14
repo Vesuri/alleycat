@@ -39,6 +39,11 @@ from .support import HELPERS
 DISPLAY_RANGES = tuple((image.addr(r["first"]), image.addr(r["last"]))
                        for r in image.rows("display.csv"))
 MARK_SHIFT = 3        # one dirty mark per 8 guest bytes (rt_dirty, T9)
+# T9: PM memory, whose stores the collision model sees before they land (rt_pm_store)
+PM_RANGES = tuple((image.addr(r["first"]), image.addr(r["last"]))
+                  for r in image.rows("display.csv") if r["kind"] == "pm")
+PM_STORE = "rt_pm_store"
+PM_STORE_EFFECT = Effect(frozenset(), False, False, frozenset(), True)   # keeps everything
 REG = {"A": "d0", "X": "d1", "Y": "d2"}
 INDEX = {"abx": "d1", "aby": "d2", "zpx": "d1", "zpy": "d2"}
 INTENA = "rt_intena"  # T13: the runtime's INTENA address (Amiga $DFF09A), writable in user mode
@@ -67,6 +72,10 @@ def guest(a: int) -> str:
 
 def mark_range(lo: int, hi: int) -> bool:
     return chips.meets(lo, hi, DISPLAY_RANGES)
+
+
+def pm_range(lo: int, hi: int) -> bool:
+    return chips.meets(lo, hi, PM_RANGES)
 
 
 def writes(i: Insn) -> frozenset:
@@ -137,6 +146,7 @@ class Body:
     # -- emission ----------------------------------------------------------------------
     def calls(self) -> dict:
         t = dict(HELPERS)
+        t[PM_STORE] = PM_STORE_EFFECT
         if self.ctx.os_entry:
             t[self.ctx.os_entry] = OS_EFFECT
         return t
@@ -405,19 +415,31 @@ class Body:
             self.stats["chip access"] += 1
             return
         if k != "checked":
+            self.pm_store(k)
             self.emit(f"move.b\t{src},{op}")
             self.marks(k)
             return
-        hit, back = self.local(), self.local()
-        self.emit("cmpi.w\t#$c000,d7")
-        self.emit(f"bcc.w\t{hit}")
+        # one test on the way to RAM: below PM memory's start. At or above it, out of line: the
+        # chips and ROM ($C000 on), PM memory (rt_pm_store first, T9), and RAM after it.
+        if len(PM_RANGES) != 1 or not PM_RANGES[0][1] < 0xC000:
+            raise LowerError(f"${i.addr:04X}: the pointer store's test takes one PM range below "
+                             f"$C000, not {PM_RANGES}")
+        lo, hi = PM_RANGES[0]
+        high, store, chip, back = self.local(), self.local(), self.local(), self.local()
+        self.emit(f"cmpi.w\t#{hx(lo)},d7")
+        self.emit(f"bcc.w\t{high}")
+        self.at(store)
         self.emit("eori.w\t#$8000,d7")
         self.emit(f"move.b\t{src},{op}")
         self.marks(k)
         self.at(back)
-        self.cold_path([f"{hit}:", "\tmove.w\td7,d6", f"\tmove.b\t{src},d7",
+        self.cold_path([f"{high}:", "\tcmpi.w\t#$c000,d7", f"\tbcc.s\t{chip}",
+                        f"\tcmpi.w\t#{hx(hi + 1)},d7", f"\tbcc.w\t{store}",
+                        "\tmove.w\td7,d6", f"\tjsr\t{PM_STORE}", f"\tbra.w\t{store}",
+                        f"{chip}:", "\tmove.w\td7,d6", f"\tmove.b\t{src},d7",
                         f"\tjsr\t{chips.POINTER_W}", f"\tbra.w\t{back}"])
         self.stats["pointer check"] += 1
+        self.stats["PM store check"] += 1
 
     def rmw(self, op: Callable[[str], None]) -> str:
         """A read-modify-write of the operand (INC, DEC, the memory shifts); returns the kind
@@ -426,8 +448,26 @@ class Body:
         if k in ("chip", "chipx", "checked"):
             raise LowerError(f"${self.i.addr:04X}: {self.i.text()}: a read-modify-write of the "
                              f"chips or through a run-time address")
+        self.pm_store(k)
         op(ea)
         return k
+
+    def pm_store(self, k: str) -> None:
+        """T9: before a store that may hit PM memory, rt_pm_store with its address in d6.w, so
+        the collision model keeps a byte ANTIC has already fetched this frame (docs/runtime.md,
+        "Collisions"). It keeps every register and the CCR. A pointer store's test is in
+        write()."""
+        i = self.i
+        m, o = i.mode, i.operand
+        if k == "const" and pm_range(o, o):
+            lines = [f"move.w\t#{hx(o)},d6", f"jsr\t{PM_STORE}"]
+        elif k == "index" and pm_range(o, o + 0xFF):
+            lines = [f"move.w\t{INDEX[m]},d6", f"addi.w\t#{hx(o)},d6", f"jsr\t{PM_STORE}"]
+        else:
+            return
+        for ln in lines:
+            self.emit(ln)
+        self.stats["PM store check"] += 1
 
     def marks(self, k: str) -> None:
         """T9: mark the dirty lines of a store that may hit display memory, after the store.

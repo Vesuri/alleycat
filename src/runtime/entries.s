@@ -122,11 +122,15 @@
 	xdef	rt_hle_pace_alley,rt_hle_pace_room
 	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title
 	xdef	g_inVbi,g_inDli,g_vbiLate
+	xdef	rt_pm_store
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
+	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
+	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
+	xref	rt_coll_dirty
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -792,9 +796,116 @@ antic_w_nmien:
 	move.b	d7,rt_chip_latch+$4e
 	rts
 
-; HITCLR clears the collision registers. Nothing reads them yet: every collision read stops
-; until the collision model (docs/open-work.md).
+; ---- the collision model's entries (collide.cpp; clock.cpp's rt_collide_*) ------------------
+; T9: before a store that may hit PM memory, with the guest address in d6.w (the translator's
+; pm_store). Keeps every register and the CCR. A store into $A300-$A7FF marks its page in
+; rt_coll_dirty (collide.cpp finds the page's rows again), and goes to C
+; (rt_collide_store) when a5 has reached rt_coll_next (the guest clock's next scanline), or in
+; an interrupt handler, where C stops (never MEASURED: every PM store on the tapes is main
+; code's). Otherwise, into a row ANTIC has fetched in this frame (at or before rt_coll_row), it
+; keeps the byte the store replaces, once a frame, as collide.cpp's collideKeep: rt_coll_valid
+; and rt_coll_shadow at the byte's index from $A300, the index onto rt_coll_list, the row into
+; the kept rows [rt_coll_klo, rt_coll_khi), and the count (CollideStats.late). The VBI is masked
+; around it, as the VBI ends the frame (collideFrame). tests/pm_store_diff.py runs it on the host
+; 68000 core against collideKeep's rule.
+rt_pm_store:
+	move.w	sr,-(a7)
+	cmpi.w	#$a300,d6
+	bcs.w	.out
+	cmpi.w	#$a800,d6
+	bcc.w	.out
+	move.l	d0,-(a7)
+	move.w	#$4000,rt_intena
+	move.w	d6,d0
+	lsr.w	#8,d0
+	bset	d0,rt_coll_dirty	; the page's bit, 3-7 for $A3-$A7: its rows are found again
+	move.b	g_inVbi,d0
+	or.b	g_inDli,d0
+	bne.w	.c			; in a handler: C stops
+	cmpa.l	rt_coll_next,a5
+	bcc.w	.c
+	moveq	#0,d0
+	move.b	d6,d0			; the row
+	cmp.w	rt_coll_row,d0
+	bgt.w	.done			; not fetched yet in this frame
+	movem.l	d1/a0,-(a7)
+	move.w	d6,d0
+	subi.w	#$a300,d0		; the index, $000-$4FF
+	lea	rt_coll_valid,a0
+	tst.b	0(a0,d0.w)
+	bne.s	.kept			; kept already
+	st	0(a0,d0.w)
+	movea.l	rt_guest,a0
+	adda.l	#$a300,a0
+	move.b	0(a0,d0.w),d1
+	lea	rt_coll_shadow,a0
+	move.b	d1,0(a0,d0.w)
+	move.w	rt_coll_n,d1
+	addq.w	#1,rt_coll_n
+	add.w	d1,d1
+	lea	rt_coll_list,a0
+	move.w	d0,0(a0,d1.w)
+	moveq	#0,d1
+	move.b	d6,d1			; the row into the kept rows
+	cmp.w	rt_coll_klo,d1
+	bge.s	.lo
+	move.w	d1,rt_coll_klo
+.lo:	addq.w	#1,d1
+	cmp.w	rt_coll_khi,d1
+	ble.s	.hi
+	move.w	d1,rt_coll_khi
+.hi:	addq.l	#1,g_collideStats+8	; CollideStats.late (collide.cpp checks the offset)
+.kept:	movem.l	(a7)+,d1/a0
+	bra.s	.done
+.c:	movem.l	d1/a0-a1,-(a7)
+	moveq	#0,d0
+	move.w	d6,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	jsr	rt_collide_store
+	addq.l	#8,a7
+	movem.l	(a7)+,d1/a0-a1
+.done:	move.w	#$c000,rt_intena
+	move.l	(a7)+,d0
+.out:	move.w	(a7)+,ccr
+	rts
+
+; The collision registers' reads and HITCLR, with the guest clock as the clock's entries take it
+; (d6.w the cycles the block counts after the access).
+COLLR	macro		; \1 entry, \2 the register (GTIA $08-$0F): its value back in d7.b
+\1:	movem.l	d0-d1,-(a7)
+	move.w	#$4000,rt_intena
+	moveq	#0,d0
+	move.w	d6,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	pea	\2.w
+	jsr	rt_collide_read
+	lea	12(a7),a7
+	move.w	#$c000,rt_intena
+	move.b	d0,d7
+	movem.l	(a7)+,d0-d1
+	rts
+	endm
+	COLLR	gtia_r_m0pl,$08
+	COLLR	gtia_r_m1pl,$09
+	COLLR	gtia_r_m2pl,$0a
+	COLLR	gtia_r_m3pl,$0b
+	COLLR	gtia_r_p0pl,$0c
+	COLLR	gtia_r_p1pl,$0d
+	COLLR	gtia_r_p2pl,$0e
+	COLLR	gtia_r_p3pl,$0f
 gtia_w_hitclr:
+	movem.l	d0-d1,-(a7)
+	move.w	#$4000,rt_intena
+	moveq	#0,d0
+	move.w	d6,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	jsr	rt_collide_clear
+	addq.l	#8,a7
+	move.w	#$c000,rt_intena
+	movem.l	(a7)+,d0-d1
 	rts
 
 ; Reads with a constant value on a machine with nothing plugged in, MEASURED in the game on
@@ -918,21 +1029,13 @@ WAIT	macro		; \1 entry, \2 the row (clock.cpp)
 	UNBUILT	antic_r_penh
 	UNBUILT	antic_r_penv
 	UNBUILT	gtia_r_m0pf
-	UNBUILT	gtia_r_m0pl
 	UNBUILT	gtia_r_m1pf
-	UNBUILT	gtia_r_m1pl
 	UNBUILT	gtia_r_m2pf
-	UNBUILT	gtia_r_m2pl
 	UNBUILT	gtia_r_m3pf
-	UNBUILT	gtia_r_m3pl
 	UNBUILT	gtia_r_p0pf
-	UNBUILT	gtia_r_p0pl
 	UNBUILT	gtia_r_p1pf
-	UNBUILT	gtia_r_p1pl
 	UNBUILT	gtia_r_p2pf
-	UNBUILT	gtia_r_p2pl
 	UNBUILT	gtia_r_p3pf
-	UNBUILT	gtia_r_p3pl
 	UNBUILT	gtia_r_pal
 	UNBUILT	gtia_r_trig0
 	UNBUILT	gtia_r_trig1

@@ -11,7 +11,7 @@
 
 extern "C" uint8_t rt_chip_latch[0x50];
 uint8_t rt_chip_latch[0x50];
-static uint8_t s_guest[0x10000];
+alignas(4) static uint8_t s_guest[0x10000];     // long-aligned, as AllocMem gives it (collide.cpp)
 uint8_t* rt_guest = s_guest;
 extern "C" uint8_t rt_dirty[0x2000];
 alignas(4) uint8_t rt_dirty[0x2000];

@@ -49,6 +49,8 @@ static inline bool leftButton() { return !(*(volatile uint8_t*)0xBFE001 & 0x40);
 
 static int stop(uint16_t kind, const char* name, uint16_t guestAddr = 0)
 {
+    if (s_presenting)       // preempting the conversions: they give up, and the stop is taken
+        presentAbort();
     rt_stop.kind = kind;
     rt_stop.name = name;
     rt_stop.guestAddr = guestAddr;
@@ -63,8 +65,17 @@ extern "C" int rt_vbi_service()
         return stop(kStopQuit, "the left mouse button");
     if (g_quitAfter && g_vbiCount >= g_quitAfter)
         return stop(kStopQuit, "QUITAFTER");
-    // ANTIC's frame that ended, whatever NMIEN says: its registers are complete. While the
-    // presenter still runs (this VBI preempts it), the frame is dropped.
+    // ANTIC's frame that ended, whatever NMIEN says: its registers are complete. The collision
+    // model walks its lines that remain; then, while the presenter still runs (this VBI preempts
+    // it), the frame is dropped.
+    uint16_t c0 = beamLine();
+    const char* why = collideFrame();
+    uint16_t c1 = beamLine();
+    g_collideStats.frameLines = (uint16_t)(c1 >= c0 ? c1 - c0 : c1 + 313 - c0);
+    if (g_collideStats.frameLines > g_collideStats.maxFrameLines)
+        g_collideStats.maxFrameLines = g_collideStats.frameLines;
+    if (why)
+        return stop(kStopService, why);
     if (s_presenting)
         presentRestart();
     else

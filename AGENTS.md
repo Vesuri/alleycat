@@ -153,6 +153,9 @@ guest clock (`src/runtime/clock.cpp`) against its definitions (`tests/pace_diff.
 plants. `make test-present` checks the presenter's host model (`src/runtime/present.cpp`)
 against atari800's frames of the loading screen and the title, and its players and missiles on
 sprites against atari800's on the tapes (`tests/present_diff.py`), with plants.
+`make test-collide` checks the collision model (`src/runtime/collide.cpp`) against every
+collision read atari800 makes on the tapes (`tests/collide_diff.py`), with a shifted-player
+control, plants, and `rt_pm_store` on the host 68000 core (`tests/pm_store_diff.py`).
 `make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
 the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
 plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused), the

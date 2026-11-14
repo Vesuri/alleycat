@@ -191,6 +191,7 @@ extern "C" uint8_t rt_os_siov()
         rt_stop_service("SIOV: a sector the disk does not have");
     for (uint16_t i = 0; i < 128; i++)
         guestWrite((uint16_t)(buffer + i), data[i]);
+    collideMemory();            // the sector may land in PM memory: the collision model looks again
     // The command frame, the receive state and the status, as SIO leaves them.
     put(CDEVIC, device);
     put(CCOMND, command);

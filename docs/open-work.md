@@ -20,8 +20,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     this needs dual playfield, PF0 and PF1 in the front playfield, with its own plane encoding.
     - Accept: a fishbowl frame's players, missiles and playfield match atari800 in
       `make test-present`, with a control that the priority reversed fails.
-19. **Collision model.** Accept: the model's values match atari800's for every collision read
-    on the tapes, with a control that a shifted player changes them.
 20. **DLIs.** There are six handlers, up to 25 a frame.
     - A copper interrupt runs the translated handler, and the presenter takes the registers
       it leaves ([runtime](runtime.md), "The DLIs"); the title's (`$5ABA`, colours and CHBASE)
@@ -69,7 +67,12 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
       - screen changes: 218.0%, mostly the presenter's screen and character-set granules.
         MEASURED on the A500 (the boot check's report): the title's first conversions take
-        about 7,000 lines, 22 frames;
+        about 8,000 lines, 25 frames;
+      - the collision model ([runtime](runtime.md), "Collisions"): on the A500 the title's
+        dump comes at the 480th vertical blank against the 445th without it, from the PM store
+        checks, `rt_pm_store`'s C calls (one per scanline while main code stores into PM
+        memory) and the frame walk, which tests no line on the title, but builds the frame's
+        registers by line for the pairs whose objects share rows;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
     - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass

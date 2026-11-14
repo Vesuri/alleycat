@@ -160,6 +160,7 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
     // g_guest moves by next - t, so that the same a5 - d6 gives next
     GuestTime d = {next.cyc - t.cyc - (t.frac ? 1 : 0), (uint16_t)-t.frac};
     g_guest = timeAdd(g_guest, d);
+    rt_coll_next = 0;
 }
 
 // An HPOS or SIZE write: main code's at the guest time's scanline and cycle in its NTSC frame,
@@ -177,6 +178,60 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
     presentPmWrite(kPresentMain, line, f - line * kLine, reg, value);
 }
 
+// ---- the collision model's entries (collide.cpp; entries.s, with the VBI masked) -----------
+// The scanline and cycle of guest time t in its NTSC frame.
+static void frameLine(GuestTime t, int& line, int& cycle)
+{
+    uint16_t f = mod16(t.cyc, kFrame);
+    uint16_t l = div16(f, kLine);
+    line = l;
+    cycle = f - l * kLine;
+}
+
+// rt_pm_store's slow path: a store into PM memory ($A300-$A7FF) at a5 (its block's end, as an
+// HPOS write's) when a5 has reached rt_coll_next, or into a row ANTIC has fetched this frame.
+// Past rt_coll_next, the scanline is found again and rt_coll_next set to where guest time
+// reaches the next: (114 - cycle) / K counted cycles on, rounded up.
+extern "C" void rt_collide_store(uint32_t a5, uint32_t addr)
+{
+    if (g_inVbi || g_inDli)
+        rt_stop_service("a store into PM memory in an interrupt handler (the collision model)");
+    if (a5 >= rt_coll_next) {
+        int line, cycle;
+        frameLine(guestTime(a5, 0), line, cycle);
+        collideAt(line);
+        uint16_t k = (uint16_t)(g_k16 >> 4);
+        uint32_t n = mul16((uint16_t)(kLine - cycle), 4096);
+        uint16_t c = div16(n + k - 1, k);
+        rt_coll_next = a5 + (c ? c : 1);
+    }
+    collideKeep((uint16_t)addr);
+}
+
+// A collision register read (reg $08-$0F) and HITCLR: d6 the cycles the block counts after the
+// instruction, whose 4 cycles (LDA, LDX, LDY and STA absolute) start before its guest time.
+extern "C" uint8_t rt_collide_read(uint32_t reg, uint32_t a5, uint32_t d6)
+{
+    if (g_inVbi || g_inDli)
+        rt_stop_service("a collision register read in an interrupt handler");
+    int line, cycle;
+    frameLine(guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
+    const char* why;
+    uint8_t v = collideRead((uint8_t)reg, line, cycle, why);
+    if (why)
+        rt_stop_service(why);
+    return v;
+}
+
+extern "C" void rt_collide_clear(uint32_t a5, uint32_t d6)
+{
+    if (g_inVbi || g_inDli)
+        rt_stop_service("HITCLR written in an interrupt handler");
+    int line, cycle;
+    frameLine(guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
+    collideClear(line, cycle);
+}
+
 // The VBI's fold (entries.s, rt_level3): a5's count into g_guest with the current K, and the
 // real time of the delivery, for RANDOM in the deferred VBI. Where no pacing row has waited for
 // kPaced VBIs (the screens without a row, whose wait loops spin on RTCLOK at the 68000's own
@@ -184,6 +239,7 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
 extern "C" void rt_clock_vbi(uint32_t a5)
 {
     clockFold(a5, g_k16);
+    rt_coll_next = 0;
     g_realAtDelivery = realNow();
     if (s_vbisSinceWait < kPaced)
         s_vbisSinceWait++;
@@ -242,6 +298,7 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     static const uint16_t rs[3] = {kRAlley, kRRoom, kRTitle};
     uint32_t k16 = ks[row];
     clockFold(a5, k16);
+    rt_coll_next = 0;
     g_k16 = k16;
     g_pace.waits[row]++;
     if (s_vbisSinceWait >= kPaced) {    // into a paced screen: guest time starts at real time

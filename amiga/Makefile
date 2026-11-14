@@ -45,6 +45,7 @@ CXX_SRCS := \
     $(RUNTIME)/atr.cpp \
     $(RUNTIME)/chips.cpp \
     $(RUNTIME)/clock.cpp \
+    $(RUNTIME)/collide.cpp \
     $(RUNTIME)/labels.cpp \
     $(RUNTIME)/os.cpp \
     $(RUNTIME)/present.cpp \

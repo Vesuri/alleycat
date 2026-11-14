@@ -305,6 +305,23 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
 - MEASURED by `make gen`: 25 static and 186 computed marks, the boot's included. `make
   test-m68k` and `make test-blocks` check that every display byte the 68000 side writes has its
   mark.
+- **PM stores and the collision model.** A store that may hit PM memory calls `rt_pm_store`
+  first, with the address in `d6.w`, so the collision model keeps a byte that ANTIC has fetched
+  already this frame ([runtime](runtime.md), "Collisions"). The call keeps every register and
+  the CCR, so no flag is saved for it.
+  - A constant or indexed store in PM memory always calls.
+  - A pointer store's test on the way to RAM compares with `$A300`, PM memory's start, not
+    `$C000`. Below it the store goes on as it did. At or above it, a cold path sends `$C000` on
+    to the chips' pointer path, `$A300–$A7FF` to `rt_pm_store` and then the store, and
+    `$A800–$BFFF` to the store. Generation fails unless there is one PM range, below `$C000`.
+  - MEASURED by `make gen`: 163 PM store checks, 107 of them pointer stores. On the A500 the
+    boot reached the loading screen at the 358th vertical blank on two runs. A build with no
+    check emitted reached it at the 353rd, as before the model. With the PM test as two compares
+    after the `$C000` one, the boot reached it at the 370th.
+  - The oracle: `make test-m68k` and `make test-blocks`, whose states point a block's pointer
+    stores into PM memory in a third of the cases, with the plants `pm-store-dropped` (no call),
+    `pm-store-late` (the call after the store), `pm-store-range` (the PM test a page short) and
+    `pm-store-start` (the test on the way to RAM a page late).
 - **Display lists are not marked.** The presenter re-walks the display list each frame (a few
   dozen bytes), since the game rewrites the one at `$0642`.
 - Without marks, the presenter would have to compare whole frames, which Rescue on Fractalus
@@ -540,7 +557,8 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      counts it, since the callee returns there or stops (T10). Such points chain.
    - Handler code (T13) does not count: it runs per Amiga frame, and K below already accounts
      for the NTSC interrupts' share.
-   - **A read's offset.** A runtime entry that reads the clock (VCOUNT, WSYNC, RANDOM) takes in
+   - **A read's offset.** A runtime entry that reads the clock (VCOUNT, WSYNC, RANDOM, and the
+     collision reads and HITCLR, which the collision model places among the scanlines) takes in
      `d6.w` the cycles its block (with the folded points after it) counts after the access's
      instruction: the access's guest time is `a5 − d6`. Handler code passes 0. The indexed and
      pointer paths pass 0 too (the end of the block).

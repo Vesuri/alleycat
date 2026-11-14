@@ -243,6 +243,7 @@ struct PresentInput {
     uint8_t topTaken;           // top holds the frame's registers
     uint8_t npm;
     uint8_t pmOver;             // more than kPresentPmWrites: the presenter stops
+    uint8_t shown;              // the display has begun: a DLI ran or main code wrote at its lines
     PresentPmWrite pm[kPresentPmWrites];
 };
 extern PresentInput g_presentIn[2];
@@ -280,6 +281,9 @@ const char* presentFrame(int list);
 // the walk found to convert, which may run with guest code preempting it (VbiDelivery.cpp).
 const char* presentBuild(int list);
 void presentConvert();
+// A stop while the conversions run (a VBI or a DLI that preempts them stops): the conversions
+// left are given up, so the stop waits no longer than one more conversion. Until the next build.
+void presentAbort();
 // At a vertical blank while the presenter still runs: the frame collected so far is dropped,
 // and the next starts.
 void presentRestart();
@@ -300,3 +304,57 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
 // The sprites alone, with the DLIs at the scanlines given, into copper list `list` and its sprite
 // blocks (for the host check of frames whose playfield the presenter cannot show yet).
 const char* presentSpritesFor(int list, const uint8_t* dliLines, int n);
+// A scanline's player and missile registers, for the collision model: HPOS and SIZE (the
+// latch's $00-$0C) as the frame's top and its HPOS and SIZE writes set them, and DMACTL, GRACTL
+// and PMBASE from its top and its DLIs' registers, at the DLI lines of the presenter's last walk.
+// HPOS and SIZE by scanline, for the collision model: a register's values from the line each
+// takes effect; and the frame's DMACTL, GRACTL and PMBASE from the line each takes effect (the
+// top's, then each DLI's from the line after it).
+struct PmSeg {
+    uint8_t from, value;
+};
+struct PmDma {
+    uint8_t from, dmactl, gractl, pmbase;
+};
+// Builds frame `in`'s segments and DMA list; returns a loud stop's text, or 0.
+const char* presentPmBegin(const PresentInput& in);
+// Register `reg`'s (0-12: HPOSP0-3, HPOSM0-3, SIZEP0-3, SIZEM) segments, at least one, the
+// first from line 8; and the DMA list, at least one entry, the first from line 8.
+const PmSeg* presentPmSegs(int reg, int& n);
+const PmDma* presentPmDmas(int& n);
+// The DLIs' scanlines, as the walk would find them (for the host checks).
+void presentDliLines(const uint8_t* lines, int n);
+
+// ---- the collision model (collide.cpp, docs/runtime.md "Collisions") ------------------------
+// The player-player and missile-player registers (P0PL-P3PL, M0PL-M3PL) as GTIA accumulates
+// them over the scanlines ANTIC draws between HITCLR and the read, from the frame being collected
+// (the presenter's input) and PM memory as ANTIC fetched it. Lines are the guest time's scanline
+// in its NTSC frame, and a main-code access's cycle is its instruction's first.
+// A store into PM memory ($A300-$A7FF) by main code at scanline `line`, before it lands:
+// collideAt(line), then collideKeep(addr).
+void collideStore(uint16_t addr, int line);
+// Main code is at scanline `line` (rt_pm_store's sync).
+void collideAt(int line);
+// A store into PM memory at the scanline of the last access, before it lands: a byte ANTIC
+// has fetched this frame is kept as fetched, once a frame.
+void collideKeep(uint16_t addr);
+// Guest memory written natively (SIOV's sectors): every PM page's rows are found again.
+void collideMemory();
+// HITCLR by an instruction that starts at machine cycle `cycle` of scanline `line`.
+void collideClear(int line, int cycle);
+// A read of collision register `reg` (GTIA $08-$0F) by an instruction that starts at `cycle` of
+// `line`: its value; a loud stop's text in `why`, else 0.
+uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why);
+// At the vertical blank, before presentSwap: the rest of the frame collected; then the next
+// starts. Returns a loud stop's text, or 0.
+const char* collideFrame();
+// rt_pm_store's state (entries.s): the a5 at which guest time reaches the next scanline (0 after
+// a fold, which moves a5), and the last PM row ANTIC has fetched in the frame, -1 for none.
+extern "C" uint32_t rt_coll_next;
+extern "C" int16_t rt_coll_row;
+struct CollideStats {
+    uint32_t reads, clears, late;   // collision reads, HITCLRs, PM bytes kept as fetched
+    uint32_t lines;                 // scanlines tested with a player on them (a candidate pair)
+    uint16_t frameLines, maxFrameLines;     // raster lines collideFrame took (the platform's)
+};
+extern CollideStats g_collideStats;

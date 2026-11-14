@@ -226,6 +226,8 @@ class Runner:
             return lambda core: (setb(core, "d7", gread(core, core.r("d6"))), False)[1]
         if name in (chips.INDEXED_W, chips.POINTER_W):
             return lambda core: (gwrite(core, core.r("d6"), core.r("d7")), False)[1]
+        if name == L.PM_STORE:
+            return lambda core: D.pm_store_stub(core, self.pm_calls)
         if name in chips.all_entries():
             rw = name.split("_", 2)[1]
 
@@ -259,6 +261,8 @@ class Runner:
         for k in range(0x100, 0x200):
             if k > 0x100 + s:
                 mem[k] = rng.getrandbits(8)       # what the block may pull
+        if rng.random() < 0.33:                   # the block's pointer stores into PM (T9)
+            self.pm_pointers(n, a, mem, rng)
         targets = pg.dispatch_targets[n]
         if targets and rng.random() < 0.5:        # a depth-2 RTS that finds its table (T11)
             t = rng.choice(targets) - 1
@@ -270,6 +274,25 @@ class Runner:
             p = p & ~0x08 | (0x08 if ds == {1} else 0)
         return mem, (a_, x, y, s, p)
 
+    def pm_pointers(self, n: str, a: int, mem, rng) -> None:
+        """Point the zero-page pointers of the block's indirect stores into PM memory, at a
+        random byte of $A300-$A7FF (less a Y the state does not know yet: off by up to $FF
+        either way), so the checked stores' PM test meets PM bytes, the edges among them."""
+        g = self.pg.prog.cfgs[n]
+        while a in g.insns:
+            i = g.insns[a]
+            if i.mnem == "STA" and i.mode in ("izy", "izx"):
+                t = rng.choice((0xA300, 0xA7FF, 0xA700, 0xA6FF, rng.randrange(0xA300, 0xA800)))
+                if i.mode == "izy":
+                    t -= rng.randrange(0x100)
+                zp = i.operand & 0xFF
+                mem[zp], mem[(zp + 1) & 0xFF] = t & 0xFF, t >> 8 & 0xFF
+            nxt = a + i.size
+            if i.mnem in K.ENDS or i.mnem == "JSR" or i.mnem in L.BRANCHES \
+                    or nxt in self.pg.leaders[n]:
+                return
+            a = nxt
+
     def enter(self, n: str, a: int, mem, st) -> None:
         c, rng = self.c, self.rng
         a_, x, y, s, p = st
@@ -278,6 +301,7 @@ class Runner:
                                   0xFF if p & 0x08 else 0, 0xFF if p & 0x04 else 0]))
         c.e.write(D.DIRTY, bytes(0x2000))
         c.e.write(D.INTENA, b"\xc0\x00")
+        self.pm_calls = []
         c.w("d0", rng.getrandbits(24) << 8 | a_)
         c.w("d1", rng.getrandbits(16) << 16 | x)
         c.w("d2", rng.getrandbits(16) << 16 | y)
@@ -369,6 +393,10 @@ class Runner:
                         diffs.append(f"display byte ${gaddr:04X} written without its mark")
                         break
                     self.counts["display bytes marked"] += 1
+            pm = D.pm_unchecked(c.written, self.pm_calls)
+            diffs += pm[:1]
+            self.counts["PM bytes checked"] += sum(1 for w in c.written
+                                                   if L.pm_range(w - D.GUEST, w - D.GUEST))
         return diffs
 
     def block(self, n: str, a: int) -> None:
@@ -567,10 +595,11 @@ def main(argv=None) -> int:
           f"timed")
     print(f"blocks: return protocol: {k['returns resumed']} resumed, "
           f"{k['return mismatches stopped']} mismatches stopped; "
-          f"{k['display bytes marked']} display bytes marked")
+          f"{k['display bytes marked']} display bytes marked, {k['PM bytes checked']} PM bytes "
+          f"with rt_pm_store first")
     need = ("leader", "native return", "os entry", "returns resumed", "return mismatches stopped",
             "dispatched", "dispatcher stop", "clock: blocks counted", "clock: handler blocks",
-            "clock reads timed")
+            "clock reads timed", "PM bytes checked")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

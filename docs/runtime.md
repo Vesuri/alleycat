@@ -5,7 +5,7 @@ each contract is in [translator design](translator-design.md) (T4–T13), and th
 build](amiga-build.md). Built so far: the ATR, the guest memory, the OS's cold start and disk
 boot, SIOV, the stops, the takeover, the VBI with the OS's VBI services, SETVBV and XITVBV, the
 quit, the chip registers the game writes, pacing (the guest clock, RANDOM, VCOUNT, WSYNC and
-the waits), the DLIs, and the presenter. With them the translated boot runs from the boot
+the waits), the DLIs, the presenter, and the collision model. With them the translated boot runs from the boot
 record's entry to the game's entry at `$932D`, and the guest RAM there equals the reference's
 (`make test-amiga`). The VBI then advances RTCLOK, so the game gets past `wait_frame`
 (`$733D`) and reads RANDOM on the guest clock. The loading screen and the title, with its DLIs,
@@ -20,6 +20,7 @@ show as atari800 shows them.
 | `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label, the presenter's run, the DLI's handler |
 | `src/platform/amiga/Display.cpp` | the presenter's chip memory, its DMA and the copper interrupt, COP1LC |
 | `src/runtime/present.cpp`, `palette.h` | the presenter: the display-list walk, the conversions, the copper list |
+| `src/runtime/collide.cpp` | the collision model: P0PL–P3PL and M0PL–M3PL by scanline |
 | `src/runtime/runtime.h` | the guest memory, the guest CPU at entry, the stop record, the services' declarations |
 | `src/runtime/entries.s` | every entry the generated program references: `rt_run`, the stops, the OS entries, the chip registers' entries and their indexed and pointer paths, `rt_intena`; and the level-3 autovector, `rt_level3` |
 | `src/runtime/atr.cpp`, `sha256.cpp` | the ATR through DOS and its SHA-256 check |
@@ -36,6 +37,7 @@ show as atari800 shows them.
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
 | `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
 | `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
+| `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp`, `tests/pm_store_diff.py` | `make test-collide`: the collision model against atari800's collision reads, and `rt_pm_store` on the host 68000 core |
 | `tools/copper_decode.py` | a frame from a copper list and its bitplanes, as the display shows it |
 | `tools/amiga_present_check.py` | the A500's presented frames against atari800's |
 
@@ -137,7 +139,8 @@ delivery reads. A masked VBI waits and runs after it.
 The generated program reaches every chip register through its entry (T8, `translator/chips.py`):
 a write's value in `d7.b`, a read's result in `d7.b`. An indexed or pointer access arrives at
 `rt_chip_wx`, `rt_chip_rx`, `rt_ind_w8` or `rt_ind_r8` with the guest address in `d6.w`. Every
-entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
+entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM memory calls
+`rt_pm_store` first (T9, below, "Collisions").
 
 - **The indexed path** decodes the page's register mask and jumps to the same entry as a
   constant address. The tables follow `chips.py` (`tools/runtime_entries_check.py`).
@@ -154,13 +157,13 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`.
   block's end: DERIVED by `tools/pm_write_lag.py`, at most 40 counted cycles after any HPOS or
   SIZE store, 97 machine cycles at the largest K, under one scanline.
 - **NMIEN** latches too, and the VBI's and the DLIs' gates read it.
-- **HITCLR** does nothing: every collision read stops until the collision model.
+- **HITCLR and the collision reads** (P0PL–P3PL, M0PL–M3PL) go to the collision model at their
+  guest time (below, "Collisions").
 - **Reads with a constant value**, MEASURED in the game on every tape: CONSOL `$07` (no
   console key) and ALLPOT `$FF` (read once through a drawing routine's pointer).
 - **RANDOM, VCOUNT and WSYNC** read and move the guest clock (below, "Pacing").
-- **Every other entry is a loud stop**, named "not built yet". The game reaches the collision
-  reads.
-  Only the OS reads the other read registers (the controllers, the keyboard, NMIST), and the
+- **Every other entry is a loud stop**, named "not built yet". The game never reads the
+  playfield collision registers (M0PF–P3PF). Only the OS reads the other read registers (the controllers, the keyboard, NMIST), and the
   game never writes GRAFP0–3, GRAFM, VDELAY, the serial port's registers or PIA.
 - **The C services** (`chips.cpp`) write through the same latch. Their reads give a machine
   with nothing plugged in and no key held: POT0–7 `$E4`, TRIG0–3 1, PORTA and PORTB `$FF`, the
@@ -254,7 +257,9 @@ way out), it also:
 1. saves every register, and G_V, G_D and G_I. The exception frame keeps the SR, so the
    interrupted X (the carry), N and Z come back with `rte`;
 2. calls `rt_vbi_service` (`VbiDelivery.cpp`) with the interrupted A, X, Y, D and I. It checks
-   the quit first; then, if NMIEN bit 6 is set, it runs the OS's VBI (`osVbi`);
+   the quit first; then the collision model walks the rest of the frame that ended
+   (`collideFrame`, below, "Collisions"); then, if NMIEN bit 6 is set, it runs the OS's VBI
+   (`osVbi`);
 3. if the OS's VBI names a deferred VBI, runs its label, found in the program's dispatch table:
    - with the registers and flags the ROM leaves at `JMP (VVBLKD)`, `a6` the guest, and `a4`
      6 bytes below the interrupted S, for the 6502's frame and the dispatch's A, X and Y. Those
@@ -290,7 +295,9 @@ down. RANDOM, VCOUNT and WSYNC in a handler are loud stops.
 delivery puts `stop_vbi` in the frame's PC and returns into it, in user mode with the
 interrupted registers, which go into the stop record. The interrupted PC goes in as the
 record's 68000 address. If the VBI interrupted a lower-level interrupt (supervisor mode), the
-stop waits for the next VBI.
+stop waits for the next VBI. If it preempted the presenter's conversions, they give up the lines
+left (`presentAbort`), so the stop waits for one conversion at most, not for the rest of the
+frame's (the title's take up to 25 frames).
 
 **The OS's VBI** (`vbi.cpp`, `osVbi`) does what AltirraOS does from the NMI dispatch to `JMP
 (VVBLKD)` (`$E891–$E8AB`, `$E71D–$E865`), on the guest memory and through `chipRead` and
@@ -383,8 +390,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   reaches its cycle 28 (`SCR_C`), after the instruction that crosses it, so main code's write
   shows from its scanline if the instruction starts before cycle 28, else from the next; a DLI
   handler's write shows from the line after the DLI's, one line later for each WSYNC the
-  handler wrote before it. The writes apply in their order, each register's line kept from
-  falling behind its last (the A500's guest clock may wrap within a frame). On the A500, main
+  handler wrote before it. Main code's writes on lines 248–261 come after the VBI that starts
+  the frame. They show from the display's first line while nothing shows that the display has
+  begun, that is, no DLI and no main-code write on lines 0–247 since the VBI. Once something
+  does, they show after the display's end. The writes apply in their order, each register's
+  line kept from falling behind its last (the A500's guest clock may wrap within a frame). On the A500, main
   code's cycle is its block's end ("The chip registers", above), and a DLI's WSYNC is a stop
   (item 20).
 - **Three tiers:** a frame whose registers, display list, HPOS and SIZE writes and marks
@@ -403,7 +413,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next
-  frame, so no write is lost between the walk's read of a mark and its clearing.
+  frame, so no write is lost between the walk's read of a mark and its clearing. A stop in a VBI
+  or a DLI that preempts the conversions gives up the ones left (`presentAbort`).
 
 `make test-present` (`tools/present_check.sh`):
 
@@ -426,7 +437,7 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    player or missile covers, each object's pixels against GTIA's (refrun's `pm.bin`). Left out:
    the lines after a DLI whose handler writes a colour after a WSYNC, which shows a line later
    than the presenter's DLI model (item 20), with their count printed.
-4. Fifteen plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line, the
+4. Fourteen plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line, the
    glyph marks, the recolour tier, a skipped conversion; and for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
    width's right half, a DLI write a line late, a DLI write's WSYNCs ignored, and main code's
@@ -441,8 +452,123 @@ pm-347 296: no difference, at most 9 MOVEs after a WAIT, and every plant failing
 
 On the A500 (`make test-amiga`, below), the title runs slower than on the Atari (O6), and the
 presenter's conversions with it: MEASURED, the longest presenter run (the report's `max`) was
-7,027 and 7,019 lines, 22 frames, on two runs, in the title's first conversions. Item 25 weighs
+7,999 lines, 25 frames, on two runs, in the title's first conversions. Item 25 weighs
 the cost.
+
+## Collisions
+
+`collide.cpp` models GTIA's player-player and missile-player registers, P0PL–P3PL and
+M0PL–M3PL, which are the only collision registers the game reads ([external
+surface](external-surface.md), "Collisions"). Neither donor models them. It is shared with the
+host model.
+
+- **As atari800 draws:** a whole scanline once the CPU reaches the line's cycle 28, after the
+  instruction that crosses it. The line takes the PM bytes ANTIC fetched at its start, each
+  object's HPOS and SIZE, and its colour clocks clipped to `$22–$DD`. Each of a missile's two
+  GRAFM bits is 1, 2, 1 or 4 colour clocks wide by SIZEM, with the higher bit on the left. GTIA
+  ORs each line's overlaps into the registers until HITCLR clears them.
+- **The frame** is the one the presenter is collecting, from one VBI to the next. Its HPOS,
+  SIZE, DMACTL, GRACTL and PMBASE by line come from the presenter's input: the top, the DLIs'
+  latches, and the HPOS and SIZE writes (`presentPmBegin`), placed as the sprites place them
+  ("The presenter", above). The lines are walked in order, each once:
+  - up to each read;
+  - to the frame's end at the VBI (`collideFrame`, in `rt_vbi_service` before the swap).
+
+  A read, or HITCLR, from an instruction that starts at or after cycle 28 comes after its own
+  line's drawing. HITCLR clears the registers and skips the lines before it.
+- **The time of an access:** main code's guest time (T16), `a5 − d6`, less the instruction's
+  4 cycles, as a line and a cycle of the NTSC frame.
+- **PM memory as ANTIC fetched it.** A translated store into PM memory calls `rt_pm_store`
+  first (T9). If the store's row is at or before its line, ANTIC has fetched that row in this
+  frame, so the byte the store replaces is kept, once a frame. The walk then reads the kept
+  byte instead of memory.
+  - `rt_pm_store` finds the line in C (`rt_collide_store`) only once guest time may have reached
+    the next scanline (`rt_coll_next`, cleared at every fold). Otherwise it decides in assembly,
+    with the VBI masked.
+  - It also marks the page stored into, so that the walk finds that object's rows again.
+  - SIOV's sector copies mark every page.
+- **The walk's cost:**
+  - A frame with player and missile DMA off everywhere is not walked.
+  - A pair whose bit is already set is passed over, and so is one whose objects' colour clocks
+    over the whole frame do not meet (HPOS's extent at the widest SIZE).
+  - The objects such a pair needs have their rows with a byte, a bit a row, found again only
+    when their page was marked, and widened to every row with a byte kept.
+  - A pair whose objects share no row stops there. For the first that does, the registers by
+    line are built. The pair then tests only the shared rows, and passes over runs where its
+    objects' widest spans do not meet.
+- **Loud stops:**
+  - player or missile DMA on, in the top or a DLI's latch, with double-line resolution or a
+    PMBASE other than `$A0`;
+  - a PM store, a collision read or HITCLR in an interrupt handler (none on the tapes);
+  - more HPOS and SIZE writes in a frame than the presenter holds.
+
+  A line with DMA off has no object of that kind. MEASURED on every tape: no line with an
+  object on it has DMA off, so GTIA's held GRAF does not arise.
+
+`make test-collide` (`tools/collide_check.sh`):
+
+1. `collide.cpp` and `present.cpp` built for the host with `tests/present_shim.cpp` and
+   `tests/collide_shim.cpp`.
+2. The reference on every tape (`reference/tapes.txt`) to its last state, with the io, irq and
+   ram traces: every chip access, interrupt and RTI, and every store into PM memory, in order
+   ([reference loop](reference-loop.md)).
+3. `tests/collide_diff.py` replays them into the model, as the A500's delivery makes the calls:
+   - the frame's end at each VBI's entry;
+   - the latch, the frame's top and the DLIs' latches;
+   - the HPOS and SIZE writes;
+   - main code's PM stores before they land, at their scanline;
+   - HITCLR and each read at the first cycle of its instruction.
+
+   Each read's value must equal the one atari800 read.
+4. The control: HPOSP0 one colour clock right in everything the model is given must make some
+   read differ.
+5. Thirteen plants in `collide.cpp` and `present.cpp`, each of which must fail on some tape:
+   - no byte kept;
+   - the fetched rows one too many;
+   - HITCLR leaving the registers;
+   - the missile bits swapped;
+   - a player pair's bit set on one side only;
+   - the left clip at `$30`;
+   - the kept rows left out of the walk;
+   - the row scan testing a byte for a long;
+   - no page marked by a store;
+   - the frame's extents at half width, and a run's span at half width;
+   - a run ignoring HPOS changes;
+   - main code's early HPOS writes after the display.
+6. `tests/pm_store_diff.py`: `rt_pm_store`, cut from `entries.s`, on the host 68000 core
+   against a model of its rule. The cases are random addresses, rows, valid flags, `rt_coll_next`
+   and handler flags. The registers, the CCR, the stack, the C call, INTENA and every variable
+   it writes must match. Eleven plants must fail:
+   - the row test at or after;
+   - a byte kept twice;
+   - `rt_coll_next` ignored;
+   - the handler test dropped;
+   - the CCR lost;
+   - either row bound;
+   - the list;
+   - the count;
+   - INTENA left masked;
+   - the page mark.
+
+The tapes do not exercise some boundaries, so plants of them do not fail and are not among
+them:
+- a store into the row of its own line;
+- the lines HITCLR skips;
+- a DLI that changes DMACTL, GRACTL or PMBASE;
+- the draw cycle of a read's own line.
+
+MEASURED on the seven tapes: 59,773 collision reads, 843 of them non-zero, with no difference
+(random-121 42,064, random-275 11,252, random-347 3,828, random-106 1,808, keys 812, boot 9,
+attract 0). Over the tapes: 15,036 HITCLRs, 1,445,735 PM stores (413,461 bytes kept as fetched)
+and 364,087 HPOS and SIZE writes. With HPOSP0 one clock right, 43,184 reads differ. Every plant
+fails.
+
+On the A500 (`make test-amiga`, below), the report's `collide` line gives the reads, the
+HITCLRs, the bytes kept, the lines tested, and the raster lines of the last and the longest
+frame end. The title reads no collision register. On two runs, 428 bytes were kept, and a
+frame's end took 18 raster lines at the quit and 80 at most. The title's dump came at the 480th
+vertical blank. A build with no PM store check emitted and no frame walk had it at the 445th,
+as before the model (item 25).
 
 ## Takeover
 
@@ -538,10 +664,10 @@ MEASURED: both states equal the reference outside the named ranges. At boot-load
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
 returns after 1 vertical blank, RTCLOK +1. The loading screen: 92,160 pixels, no difference. The
-title, at the 445th vertical blank after 185 DLIs: 85,916 and 85,512 pixels on two runs (93.2%
-and 92.8%), no difference, the copper's DLI requests at scanlines 75, 91, 119 and 209, as on
-the reference; 4,544 and 4,928 pixels were left out for the different screen memory. Its real
-video: 357,120 screenshot pixels at offset (10, 36) on both runs, 344 of them the cat's sprite
-pixels (86 in the frame), no difference. At the quit, guest time was 18,761 and 18,247 cycles
-behind real time on two runs. VCOUNT and WSYNC are not reached, and the report does not count
+title, at the 480th vertical blank after 128 DLIs: 86,026 pixels on two runs (93.3%), no
+difference, the copper's DLI requests at scanlines 75, 91, 119 and 209, as on
+the reference; 4,416 pixels were left out for the different screen memory. Its real video:
+357,120 screenshot pixels at offset (10, 36) on both runs, 344 of them the cat's sprite pixels
+(86 in the frame), no difference. At the quit, guest time was 17,994 and 18,708 cycles behind
+real time on two runs. VCOUNT and WSYNC are not reached, and the report does not count
 SETVBV calls; `make test-os` holds the deferred VBI's path.

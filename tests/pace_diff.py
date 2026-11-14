@@ -96,6 +96,18 @@ class Lib:
         self.l.pace_delivery.argtypes = [ctypes.c_uint32, ctypes.c_uint16]
         self.l.pace_pm.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint8,
                                    ctypes.c_uint8, ctypes.POINTER(ctypes.c_int)]
+        self.l.pace_coll.restype = ctypes.c_char_p
+        self.l.pace_coll.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32,
+                                     ctypes.c_uint32, ctypes.c_uint8, ctypes.c_uint8,
+                                     ctypes.POINTER(ctypes.c_int)]
+        self.l.pace_coll_next.restype = ctypes.c_uint32
+        self.l.pace_coll_set_next.argtypes = [ctypes.c_uint32]
+
+    def coll(self, which: int, a5: int, b: int = 0, c: int = 0, vbi: int = 0, dli: int = 0):
+        out = (ctypes.c_int * 6)()
+        stop = self.l.pace_coll(which, a5 & 0xFFFFFFFF, b, c, vbi, dli, out)
+        return [v & 0xFFFFFFFF if k == 4 else v for k, v in enumerate(out)], \
+            stop.decode() if stop else None
 
     def set(self, g=(0, 0), k16=0x10000, real=(0, 0), skctl=3, in_vbi=0):
         self.l.pace_set(g[0] & 0xFFFFFFFF, g[1], k16, real[0] & 0xFFFFFFFF, real[1], skctl,
@@ -495,6 +507,53 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
             if list(out) != [2, dli, 0, 0, reg, v]:
                 ck.fail(f"an HPOS or SIZE write in a handler (VBI {vbi}, DLI {dli}): {list(out)}")
         ck.count("pm write cases")
+    # the collision model's entries (collide.cpp): a read's and HITCLR's scanline and cycle at
+    # the instruction's start (a5 - d6, less its 4 cycles); a PM store's scanline at a5 (its
+    # block's end) once a5 reaches rt_coll_next, which then moves to the a5 of the next scanline
+    def line_at(g, k16, n):
+        c = ((g[0] << 16 | g[1]) + n * k16) >> 16 & 0xFFFFFFFF
+        return c % FRAME // LINE, c % FRAME % LINE
+    for _ in range(cases):
+        g = (rng.getrandbits(32), rng.getrandbits(16))
+        k16, a5, d6 = rng.randrange(0x10000, 0x30000), rng.getrandbits(15) + 64, rng.getrandbits(5)
+        reg = rng.randrange(8, 16)
+        lib.set(g, k16)
+        line, cyc = line_at(g, k16, a5 - d6 - 4)
+        out, stop = lib.coll(1, a5, d6, reg)
+        if stop or out[:4] != [2, line, cyc, reg] or out[5] != 0x5A:
+            ck.fail(f"a collision read at a5 {a5} d6 {d6}: {out} {stop}, want line {line} cycle {cyc}")
+        out, stop = lib.coll(2, a5, d6)
+        if stop or out[:3] != [3, line, cyc]:
+            ck.fail(f"HITCLR at a5 {a5} d6 {d6}: {out} {stop}, want line {line} cycle {cyc}")
+        addr = rng.randrange(0xA300, 0xA800)
+        lib.l.pace_coll_set_next(0)
+        out, stop = lib.coll(0, a5, addr)
+        nxt = out[4]
+        if stop or out[:3] != [1, line_at(g, k16, a5)[0], addr]:
+            ck.fail(f"a PM store at a5 {a5} past rt_coll_next: {out} {stop}")
+        # rt_coll_next: the next scanline's, rounded up (at most a counted cycle late)
+        if not (nxt > a5 and line_at(g, k16, nxt)[0] != line_at(g, k16, a5)[0]
+                and (nxt - 2 <= a5 or line_at(g, k16, nxt - 2)[0] == line_at(g, k16, a5)[0])):
+            ck.fail(f"a PM store at a5 {a5}: rt_coll_next {nxt}, lines {line_at(g, k16, a5)} "
+                    f"{line_at(g, k16, nxt)}")
+        if nxt - 1 > a5:
+            out, stop = lib.coll(0, nxt - 1, addr)
+            if stop or out[:3] != [0, 0, addr]:
+                ck.fail(f"a PM store before rt_coll_next: {out} {stop}")
+        for vbi, dli in ((1, 0), (0, 1)):
+            for which in (0, 1, 2):
+                _, stop = lib.coll(which, a5, d6 if which else addr, reg, vbi, dli)
+                if not stop or "handler" not in stop:
+                    ck.fail(f"collision entry {which} in a handler (VBI {vbi}): {stop or 'no stop'}")
+        ck.count("collision entry cases")
+    # every fold moves a5, and rt_coll_next with it
+    for which, what in ((2, "WSYNC"), (3, "the VBI's fold"), (5, "a wait")):
+        lib.set((1000, 0), 0x20000, (1000, 0))
+        lib.l.pace_coll_set_next(12345)
+        lib.call(which, 10, 0)
+        if lib.l.pace_coll_next() != 0:
+            ck.fail(f"{what} leaves rt_coll_next {lib.l.pace_coll_next()}")
+    ck.count("collision fold cases", 3)
     # in the deferred VBI
     lib.set(in_vbi=1)
     for which, what in ((0, "VCOUNT"), (2, "WSYNC")):
@@ -602,7 +661,7 @@ def main(argv=None) -> int:
     print("pace: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items()) if k != "bad"))
     need = ("alley cases", "alley cases calling $66BA", "room cases", "hook cases",
             "wait entry cases", "scale cases", "random and vcount cases", "wsync cases", "pm write cases",
-            "wait cases", "policy cases")
+            "collision entry cases", "collision fold cases", "wait cases", "policy cases")
     missing = [k for k in need if not n.get(k)]
     ok = not n.get("bad") and not missing
     if missing:

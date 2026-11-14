@@ -33,7 +33,7 @@ TAG = {"boot": "b", "game": "g"}
 IMAGE_ID = {"boot": 0, "game": 1}
 ENTRY_D = {"boot": 0, "game": None}      # game: from the game-entry capture's P (T7)
 RUNTIME = ("rt_native_top", L.INTENA, chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
-           chips.POINTER_W) + L.STOPS
+           chips.POINTER_W, L.PM_STORE) + L.STOPS
 STATE_BYTES = ("G_V", "G_D", "G_I")
 
 

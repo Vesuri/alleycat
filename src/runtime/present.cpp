@@ -551,11 +551,13 @@ void showLines(int line, const Line& key, bool spanDirty, uint16_t cbase, const 
 const int kDrawCycle = 28;
 // HPOS and SIZE by scanline: each register's values, from the line each takes effect
 const int kSegs = 64;
-struct Seg {
-    uint8_t from, value;
+typedef PmSeg Seg;
+struct Segs {
+    Seg seg[kPmRegs][kSegs];
+    uint8_t n[kPmRegs];
 };
-Seg s_seg[kPmRegs][kSegs];
-uint8_t s_nseg[kPmRegs];
+Segs s_spr;     // buildSprites'
+Segs s_cseg;    // the collision model's (presentPmBegin)
 // The SPRxPOS moves in the display, in line order: a sprite's new HSTART from the line it first
 // shows at it.
 struct Pos {
@@ -575,21 +577,21 @@ uint32_t s_sprLines[kPresentLists][kPresentSprites][8];
 // The frame's HPOS and SIZE writes as each register's values by line, in their order: a write
 // takes effect no earlier than the one before it to the same register (on the A500 main code's
 // line comes from the guest clock, which may wrap within a frame).
-const char* pmSegments(const PresentInput& in)
+const char* pmSegments(const PresentInput& in, Segs& S)
 {
     if (in.pmOver)
         return "the presenter: more HPOS and SIZE writes in a frame than it holds";
     for (int r = 0; r < kPmRegs; r++) {
-        s_seg[r][0].from = kPresentFirst;
-        s_seg[r][0].value = in.top[r];
-        s_nseg[r] = 1;
+        S.seg[r][0].from = kPresentFirst;
+        S.seg[r][0].value = in.top[r];
+        S.n[r] = 1;
     }
     for (uint8_t i = 0; i < in.npm; i++) {
         const PresentPmWrite& w = in.pm[i];
         int at = w.dli == kPresentMain ? w.line
                  : w.dli < s_sigReq ? s_dliAt[w.dli] + 1 + w.line : kLast;
-        Seg* sg = s_seg[w.reg];
-        uint8_t& n = s_nseg[w.reg];
+        Seg* sg = S.seg[w.reg];
+        uint8_t& n = S.n[w.reg];
         if (at < sg[n - 1].from)
             at = sg[n - 1].from;
         if (at >= kLast)            // after the display: the next frame's top holds it
@@ -633,7 +635,7 @@ const char* buildSprites(int list)
     s_npos = 0;
     s_care = (1u << kPresentPfColours) - 1;
     g_presentStats.spriteLines = 0;
-    const char* why = pmSegments(in);
+    const char* why = pmSegments(in, s_spr);
     if (why)
         return why;
     uint16_t cur[kPresentSprites], first[kPresentSprites];
@@ -672,7 +674,7 @@ const char* buildSprites(int list)
         if ((regs[kPrior] & 0x3F) != 0x11)
             return "the presenter: a PRIOR other than $11 with players or missiles on show";
         for (int r = 0; r < kPmRegs; r++)
-            while (seg[r] + 1 < s_nseg[r] && s_seg[r][seg[r] + 1].from <= s)
+            while (seg[r] + 1 < s_spr.n[r] && s_spr.seg[r][seg[r] + 1].from <= s)
                 seg[r]++;
         // the objects on the line: (sprite, HSTART, colour 1-3, pixels)
         struct Obj {
@@ -683,8 +685,8 @@ const char* buildSprites(int list)
         for (int n = 0; n < 4; n++) {
             if (!g[n])
                 continue;
-            uint16_t h = (uint16_t)(2 * s_seg[n][seg[n]].value + 32);
-            uint8_t size = s_seg[8 + n][seg[8 + n]].value & 3;
+            uint16_t h = (uint16_t)(2 * s_spr.seg[n][seg[n]].value + 32);
+            uint8_t size = s_spr.seg[8 + n][seg[8 + n]].value & 3;
             uint8_t colour = (uint8_t)(1 + (n & 1));
             if (size == 0 || size == 2) {
                 Obj o = {(uint8_t)n, colour, h, s_double[g[n]]};
@@ -702,12 +704,12 @@ const char* buildSprites(int list)
             uint8_t d = (uint8_t)((m >> (2 * n)) & 3);
             if (!d)
                 continue;
-            int px = 2 * kWidth[(s_seg[12][seg[12]].value >> (2 * n)) & 3];     // a bit's pixels
+            int px = 2 * kWidth[(s_spr.seg[12][seg[12]].value >> (2 * n)) & 3];     // a bit's pixels
             uint16_t ones = (uint16_t)((1u << px) - 1);
             uint16_t word = (uint16_t)(((d & 2) ? ones << (16 - px) : 0) |
                                        ((d & 1) ? ones << (16 - 2 * px) : 0));
             Obj o = {(uint8_t)(4 + n), (uint8_t)(1 + (n & 1)),
-                     (uint16_t)(2 * s_seg[4 + n][seg[4 + n]].value + 32), word};
+                     (uint16_t)(2 * s_spr.seg[4 + n][seg[4 + n]].value + 32), word};
             obj[nobj++] = o;
         }
         uint8_t used = 0;
@@ -936,6 +938,7 @@ extern "C" void rt_present_dli()
     }
     if (c.dlis < 255)
         c.dlis++;
+    c.shown = 1;
 }
 
 void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value)
@@ -947,8 +950,18 @@ void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value
     }
     PresentPmWrite& w = c.pm[c.npm++];
     w.dli = dli;
-    if (dli == kPresentMain && cycle >= kDrawCycle)
-        line++;
+    // main code's lines 248-261 before the display has begun follow the VBI that starts the frame
+    // and come before its display; once it has begun, they come after its end (before the VBI
+    // that ends it)
+    if (dli != kPresentMain)
+        c.shown = 1;
+    else if (line >= kLast)
+        line = c.shown ? 255 : kPresentFirst;
+    else {
+        if (cycle >= kDrawCycle)
+            line++;
+        c.shown = 1;
+    }
     w.line = (uint8_t)(line < 255 ? line : 255);
     w.reg = reg;
     w.value = value;
@@ -974,6 +987,7 @@ void presentRestart()
     c.dlis = 0;
     c.npm = 0;
     c.pmOver = 0;
+    c.shown = 0;
 }
 
 void presentSwap()
@@ -1152,19 +1166,26 @@ const char* build(int list)
 
 }  // namespace
 
+namespace {
+volatile bool s_abort = false;      // presentAbort
+}  // namespace
+
 const char* presentBuild(int list)
 {
     if (!s_tables)
         buildTables();
     s_npend = 0;
+    s_abort = false;
     return build(list);
 }
+
+void presentAbort() { s_abort = true; }
 
 void presentConvert()
 {
     uint8_t n = s_npend;
     s_npend = 0;
-    for (uint8_t i = 0; i < n; i++)
+    for (uint8_t i = 0; i < n && !s_abort; i++)
         convert(s_pend[i].first, s_pend[i].h, s_pend[i].key, s_pend[i].cbase);
 }
 
@@ -1191,4 +1212,53 @@ const char* presentFrame(int list)
     if (!why)
         presentConvert();
     return why;
+}
+
+// ---- the players' and missiles' registers by scanline, for the collision model -------------
+namespace {
+PmDma s_dma[kPresentMaxDli + 1];
+int s_ndma;
+}  // namespace
+
+const char* presentPmBegin(const PresentInput& in)
+{
+    // the DMA registers: the top's, then each DLI's from the line after it (a DLI past those the
+    // frame recorded keeps the registers before it)
+    const uint8_t* regs = in.top;
+    s_dma[0] = {(uint8_t)kPresentFirst, regs[kDmactl], regs[kGractl], regs[kPmbase]};
+    s_ndma = 1;
+    for (int k = 0; k < s_sigReq && k < in.dlis && k < kPresentMaxDli; k++) {
+        regs = in.dli[k];
+        int from = s_dliAt[k] + 1;
+        PmDma& last = s_dma[s_ndma - 1];
+        if (from >= kLast)
+            break;
+        if (regs[kDmactl] == last.dmactl && regs[kGractl] == last.gractl && regs[kPmbase] == last.pmbase)
+            continue;
+        if (from <= last.from)
+            last = {last.from, regs[kDmactl], regs[kGractl], regs[kPmbase]};
+        else
+            s_dma[s_ndma++] = {(uint8_t)from, regs[kDmactl], regs[kGractl], regs[kPmbase]};
+    }
+    return pmSegments(in, s_cseg);
+}
+
+const PmSeg* presentPmSegs(int reg, int& n)
+{
+    n = s_cseg.n[reg];
+    return s_cseg.seg[reg];
+}
+
+const PmDma* presentPmDmas(int& n)
+{
+    n = s_ndma;
+    return s_dma;
+}
+
+void presentDliLines(const uint8_t* lines, int n)
+{
+    s_sigValid = false;
+    s_sigReq = (uint8_t)n;
+    for (int i = 0; i < n; i++)
+        s_dliAt[i] = lines[i];
 }

@@ -1,0 +1,124 @@
+#!/bin/bash
+# make test-collide: the collision model's host build against atari800's collision reads on every
+# tape (tests/collide_diff.py, docs/runtime.md "Collisions").
+#  1. src/runtime/collide.cpp and present.cpp built for the host with tests/present_shim.cpp and
+#     tests/collide_shim.cpp: build/collide/libcollide.dylib.
+#  2. The reference: every tape of reference/tapes.txt to its last state with the io, irq and ram
+#     traces (OUTDIR/ref/TAPE).
+#  3. tests/collide_diff.py on each tape: every collision read must match.
+#  4. The control: HPOSP0 one colour clock right must make some read differ.
+#  5. The plants: collide.cpp and present.cpp with one deliberate error each; each must fail on
+#     some tape.
+#  6. tests/pm_store_diff.py: rt_pm_store (entries.s) on the host 68000 core against collideKeep's
+#     rule, and its plants, each of which must fail.
+# usage: collide_check.sh [OUTDIR]   (default tmp/collide)
+set -u
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${1:-$root/tmp/collide}"
+cd "$root" || exit 3
+mkdir -p "$out/ref" build/collide
+fail=0
+ok() { echo "collide: ok   $1"; }
+bad() { fail=1; echo "collide: FAIL $1"; }
+
+build() { # build OUT COLLIDE PRESENT
+	clang++ -std=c++17 -O1 -Wall -Wextra -Werror -shared -fPIC -include stdint.h \
+		-Isrc/runtime "$2" "$3" tests/present_shim.cpp tests/collide_shim.cpp -o "$1"
+}
+build build/collide/libcollide.dylib src/runtime/collide.cpp src/runtime/present.cpp ||
+	{ echo "collide: FAIL building the host library"; exit 1; }
+
+# the reference, unless OUTDIR/ref/TAPE holds its traces and last state already
+tapes=""
+while read -r name input stops frames; do
+	case "$name" in ''|'#'*) continue ;; esac
+	tapes="$tapes $name"
+	dir="$out/ref/$name"
+	last="${stops##*,}"
+	if [ -f "$dir/$last/ram.bin" ] && [ -f "$dir/ram.trace" ] && [ -f "$dir/io.log" ]; then continue; fi
+	in="-"
+	[ "$input" = "-" ] || in="$root/reference/input/$input"
+	REF_VIDEO=ntsc "$root/tools/atari800/ref_run.sh" "$dir" "$stops" "$in" --max-frames "$frames" \
+		--trace io,irq,ram > "$dir.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir.log)"; exit 1; }
+done < reference/tapes.txt
+
+# diff_run NAME LIB [options]: every tape into OUTDIR/NAME.log; 0 when every tape ends ok (with
+# --expect-fail: when some tape differs)
+diff_run() {
+	local name="$1" lib="$2" log="$out/$1.log" t pass=0 failed=0
+	shift 2
+	: > "$log"
+	for t in $tapes; do
+		if python3 tests/collide_diff.py "$lib" "$out/ref/$t" "$@" >> "$log" 2>&1; then
+			pass=$((pass + 1))
+		else
+			failed=$((failed + 1))
+		fi
+	done
+	case " $* " in *" --expect-fail "*) [ $pass -gt 0 ]; return ;; esac
+	[ $failed -eq 0 ]
+}
+if diff_run diff build/collide/libcollide.dylib; then
+	grep '^collide: [a-z0-9-]*: [0-9]' "$out/diff.log"
+	ok "every collision read on $(echo $tapes | wc -w | tr -d ' ') tapes matches atari800's"
+else
+	grep 'FAIL\|differ\|model' "$out/diff.log" | head -12
+	bad "the model against atari800 (see $out/diff.log)"
+fi
+# the control: a shifted player
+if diff_run control build/collide/libcollide.dylib --shift --expect-fail; then
+	ok "control: HPOSP0 one colour clock right differs ($(grep -h '^collide: [a-z0-9-]*: [0-9]' "$out/control.log" | sed 's/.*reads (.*), \([0-9]*\) differ.*/\1/' | paste -sd+ - | bc) reads)"
+else
+	bad "control: HPOSP0 one colour clock right changes no read (see $out/control.log)"
+fi
+
+# plant NAME FILE OLD NEW: FILE (collide.cpp or present.cpp) with OLD (once) replaced by NEW must
+# make some tape differ.
+plant() {
+	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib" c=src/runtime/collide.cpp p=src/runtime/present.cpp
+	if ! python3 - "$3" "$4" "src/runtime/$2" "$src" <<'PY'
+import sys
+old, new, src, dst = sys.argv[1:]
+s = open(src).read()
+if s.count(old) != 1:
+    sys.exit(f"the plant's text occurs {s.count(old)} times")
+open(dst, "w").write(s.replace(old, new))
+PY
+	then bad "plant $1: its text is not in $2 once"; return; fi
+	if [ "$2" = collide.cpp ]; then c="$src"; else p="$src"; fi
+	build "$lib" "$c" "$p" || { bad "plant $1 does not build"; return; }
+	if diff_run "plant-$1" "$lib" --expect-fail; then
+		ok "plant $1 fails ($(grep -h '^collide: [a-z0-9-]*: [0-9]' "$out/plant-$1.log" | sed 's/.*reads (.*), \([0-9]*\) differ.*/\1/' | paste -sd+ - | bc) reads differ)"
+	else
+		bad "plant $1 (see $out/plant-$1.log)"
+	fi
+}
+plant keep collide.cpp 'rt_coll_valid[i] = 1;' 'return;'
+plant row-ahead collide.cpp '(int16_t)(addr & 0xFF) > rt_coll_row' '(int16_t)(addr & 0xFF) > rt_coll_row + 1'
+plant clear-keeps collide.cpp 's_pp[k] = s_mp[k] = 0;' '(void)k;'
+plant missile-bits collide.cpp '((d & 2) ? ones : 0) | ((d & 1) ? ones << w : 0)' '((d & 1) ? ones : 0) | ((d & 2) ? ones << w : 0)'
+plant pp-pair collide.cpp 's_pp[q] = (uint8_t)(s_pp[q] | (1 << p));' '(void)0;'
+plant clip-lo collide.cpp 'kClockLo = 0x22' 'kClockLo = 0x30'
+plant row-kept collide.cpp '? (anyKept ? r[w] | kept[w] : r[w]) & span[w] : 0;' '? r[w] & span[w] : 0;'
+plant row-scan collide.cpp 'if (!*(const uint32_t*)(row + r))' 'if (!*(row + r))'
+plant dirty-skip collide.cpp 'rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));' '(void)0;'
+plant extent-narrow collide.cpp 'hi[n] = xmax[n] + width[n] < kClockHi ? xmax[n] + width[n] : kClockHi;' 'hi[n] = xmax[n] + width[n] / 2 < kClockHi ? xmax[n] + width[n] / 2 : kClockHi;'
+plant span-narrow collide.cpp 'width = 8 << (' 'width = 4 << ('
+plant run-pos collide.cpp 'int next = o.pos + 1 < o.posEnd ? o.pos[1].from : kLast;' 'int next = kLast;'
+plant pm-before-vbi present.cpp 'line = c.shown ? 255 : kPresentFirst;' 'line = kPresentFirst;'
+
+# rt_pm_store on the host 68000 core, and its plants
+if python3 tests/pm_store_diff.py --tmp "$out" > "$out/pm-store.log" 2>&1; then
+	ok "rt_pm_store: $(tail -2 "$out/pm-store.log" | head -1 | sed 's/^pm-store: //')"
+else
+	tail -6 "$out/pm-store.log"
+	bad "rt_pm_store on the host 68000 core (see $out/pm-store.log)"
+fi
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import pm_store_diff as P; print(" ".join(P.PLANTS))'); do
+	if python3 tests/pm_store_diff.py --tmp "$out" --plant "$p" --expect-fail > "$out/pm-store-$p.log" 2>&1; then
+		ok "rt_pm_store plant $p fails ($(tail -1 "$out/pm-store-$p.log" | sed 's/.*(\([0-9]*\) cases)/\1/') cases)"
+	else
+		bad "rt_pm_store plant $p (see $out/pm-store-$p.log)"
+	fi
+done
+exit $fail

@@ -77,6 +77,37 @@ def wrong_return_check(i, ctx, out):
     return out
 
 
+def cold_plant(fn):
+    """Rewrite the cold-path lines of every lowering."""
+    def lower(i, ctx, fs):
+        lw = real_lower(i, ctx, fs)
+        lw.cold = fn(i, ctx, lw.cold)
+        return lw
+    return lower
+
+
+def short_pm_range(i, ctx, cold):
+    """A pointer store's PM test a page short: no rt_pm_store for $A700-$A7FF (T9)."""
+    return [ln.replace("cmpi.w\t#$a800,d7", "cmpi.w\t#$a700,d7") for ln in cold]
+
+
+def late_pm_start(i, ctx, out):
+    """A pointer store's test on the way to RAM a page late: $A300-$A3FF stored with no
+    rt_pm_store (T9)."""
+    return [ln.replace("cmpi.w\t#$a300,d7", "cmpi.w\t#$a400,d7") for ln in out]
+
+
+def late_pm_store(i, ctx, out):
+    """rt_pm_store after the store it precedes (T9)."""
+    k = next((j for j, ln in enumerate(out) if ln == f"\tjsr\t{L.PM_STORE}"), None)
+    if k is None:
+        return out
+    s = next((j for j in range(k + 1, len(out)) if out[j].startswith("\tmove.b\t")), None)
+    if s is None:
+        return out
+    return out[:k] + out[k + 1:s + 1] + [out[k]] + out[s + 1:]
+
+
 def wrong_chain(i, ctx, out):
     if i.mnem != "RTS" or ctx.depth != 2:
         return out
@@ -158,6 +189,8 @@ PLANTS = [
                      real_c_to_x(self, not want, tmp))),
     ("marks-dropped", "forms", "no dirty marks after display stores (T9)",
      lambda: patched(L.Body, "marks", lambda self, k: None)),
+    ("pm-store-dropped", "forms", "no rt_pm_store before PM stores (T9)",
+     lambda: patched(L.Body, "pm_store", lambda self, k: None)),
     ("unmask-dropped", "forms", "a masked shift never unmasks (T13)",
      lambda: patched(L, "UNMASK", "nop")),
     ("decimal-binary", "bcd", "a static decimal ADC/SBC lowered binary (T7)",
@@ -168,6 +201,12 @@ PLANTS = [
      lambda: patched(L, "lower", text_plant(wrong_return_check))),
     ("dispatch-chain", "program", "a depth-2 RTS compares other targets (T11)",
      lambda: patched(L, "lower", text_plant(wrong_chain))),
+    ("pm-store-late", "program", "rt_pm_store after the store, not before it (T9)",
+     lambda: patched(L, "lower", text_plant(late_pm_store))),
+    ("pm-store-range", "program", "a pointer store's PM test a page short (T9)",
+     lambda: patched(L, "lower", cold_plant(short_pm_range))),
+    ("pm-store-start", "program", "a pointer store's test on the way to RAM a page late (T9)",
+     lambda: patched(L, "lower", text_plant(late_pm_start))),
     ("leader-flags", "program", "no flags brought home at a fall-through into a leader (T6)",
      lambda: patched(E, "Mover", NoCanonical)),
     ("clock-fold", "program", "the guest clock folds every JSR's return point into the JSR's "

@@ -1,16 +1,16 @@
 --- a/src/cpu.c
 +++ b/src/cpu.c
-@@ -369,6 +369,38 @@
- #define PHPB0			PH(CPU_regP & 0xef)	/* push flags with B flag clear (NMI, IRQ) */
+@@ -370,6 +370,39 @@
  
  #endif /* FALCON_CPUASM */
-+
+ 
 +#ifdef ALLEYCAT_HOOKS
 +void (*ALLEYCAT_insn_hook)(void) = NULL;
 +void (*ALLEYCAT_irq_hook)(int kind, UWORD pc) = NULL;
 +void (*ALLEYCAT_hw_read_hook)(UWORD addr, UBYTE value) = NULL;
 +void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value) = NULL;
 +void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value) = NULL;
++void (*ALLEYCAT_ram_write_hook)(UWORD addr, UBYTE value) = NULL;
 +void (*ALLEYCAT_dl_hook)(UWORD at, UBYTE ir, UWORD operand) = NULL;
 +void (*ALLEYCAT_cycles_hook)(int cycles) = NULL;
 +void (*ALLEYCAT_line_hook)(int line) = NULL;
@@ -36,10 +36,11 @@
 +#define ALLEYCAT_IRQ_NOTE(kind, pc)
 +#define ALLEYCAT_IRQ_REGS
 +#endif
- 
++
  /* Triggers a Non-Maskable Interrupt */
  void CPU_NMI(void)
-@@ -381,6 +413,7 @@
+ {
+@@ -381,6 +414,7 @@
  	if(CPU_delayed_nmi > 0)
  		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
  
@@ -47,7 +48,7 @@
  	S = CPU_regS;
  	PHW(CPU_regPC);
  	PHPB0;
-@@ -403,6 +436,8 @@
+@@ -403,6 +437,8 @@
  /* Check pending IRQ, helps in (not only) Lucasfilm games */
  #define CPUCHECKIRQ \
  	if (CPU_IRQ && !(CPU_regP & CPU_I_FLAG) && ANTIC_xpos < ANTIC_xpos_limit) { \
@@ -56,7 +57,7 @@
  		CPUCHECKIRQ_SAVE_S; \
  		PHPC; \
  		PHPB0; \
-@@ -574,6 +609,10 @@
+@@ -574,6 +610,10 @@
  void CPU_GO(int limit)
  {
  #endif /* FALCON_CPUASM */
@@ -67,7 +68,7 @@
  
  /*
     This used to be in the main loop but has been removed to improve
-@@ -616,6 +655,9 @@
+@@ -616,6 +656,9 @@
  #endif /* NEW_CYCLE_EXACT */
  
  		ANTIC_wsync_halt = 0;
@@ -77,12 +78,10 @@
  	}
  	ANTIC_xpos_limit = limit;			/* needed for WSYNC store inside ANTIC */
  
-@@ -693,6 +735,15 @@
- 
- #if defined(WRAP_64K) && !defined(PC_PTR)
+@@ -695,6 +738,15 @@
  		MEMORY_mem[0x10000] = MEMORY_mem[0];
-+#endif
-+
+ #endif
+ 
 +#ifdef ALLEYCAT_HOOKS
 +		alleycat_insn_xpos = ANTIC_xpos;
 +		if (ALLEYCAT_insn_hook) {
@@ -90,10 +89,12 @@
 +			CPU_GetStatus();
 +			ALLEYCAT_insn_hook();
 +		}
- #endif
- 
++#endif
++
  		insn = GET_CODE_BYTE();
-@@ -902,6 +953,7 @@
+ 
+ #ifdef MONITOR_BREAKPOINTS
+@@ -902,6 +954,7 @@
  #endif
  
  	OPCODE(00)				/* BRK */
@@ -101,21 +102,21 @@
  #ifdef LIBATARI800
  #ifdef HAVE_SETJMP
  		if (!libatari800_continue_on_brk)
-@@ -2455,6 +2507,13 @@
- 	}
- #else
+@@ -2457,6 +2510,13 @@
  	next:
-+#endif
-+
+ #endif
+ 
 +#ifdef ALLEYCAT_HOOKS
 +		if (ALLEYCAT_cycles_hook) {
 +			UPDATE_GLOBAL_REGS;
 +			ALLEYCAT_cycles_hook(ANTIC_xpos - alleycat_insn_xpos);
 +		}
- #endif
- 
++#endif
++
  #ifdef MONITOR_PROFILE
-@@ -2485,6 +2544,9 @@
+ 		{
+ 			int cyc = ANTIC_xpos - old_xpos;
+@@ -2485,6 +2545,9 @@
  
  #endif /* FALCON_CPUASM */
  	UPDATE_GLOBAL_REGS;
@@ -127,7 +128,7 @@
  void CPU_Reset(void)
 --- a/src/cpu.h
 +++ b/src/cpu.h
-@@ -91,4 +91,48 @@
+@@ -91,4 +91,50 @@
  extern int CPU_instruction_count[256];
  #endif
  
@@ -143,6 +144,8 @@
 +extern void (*ALLEYCAT_hw_write_hook)(UWORD addr, UBYTE value);
 +/* A RAM write to a byte marked in ALLEYCAT_exec_map, before the store. */
 +extern void (*ALLEYCAT_code_write_hook)(UWORD addr, UBYTE old, UBYTE value);
++/* Every CPU store to RAM, before it. */
++extern void (*ALLEYCAT_ram_write_hook)(UWORD addr, UBYTE value);
 +/* ANTIC fetched display-list instruction IR from address at, on line ANTIC_ypos; operand is
 +   the jump target of a jump, else the current screen address (new if IR has LMS). */
 +extern void (*ALLEYCAT_dl_hook)(UWORD at, UBYTE ir, UWORD operand);
@@ -222,7 +225,7 @@
  	case 0x4f00:
 --- a/src/memory.h
 +++ b/src/memory.h
-@@ -37,6 +37,22 @@
+@@ -37,6 +37,24 @@
  
  extern UBYTE MEMORY_mem[65536 + 2];
  
@@ -236,6 +239,8 @@
 +		ALLEYCAT_CodeWrite((UWORD) addr, MEMORY_mem[addr], byte);
 +	if (addr < 65536)
 +		ALLEYCAT_writer[addr] = ALLEYCAT_writer_pc;
++	if (ALLEYCAT_ram_write_hook && addr < 65536)
++		ALLEYCAT_ram_write_hook((UWORD) addr, byte);
 +	MEMORY_mem[addr] = byte;
 +}
 +#undef MEMORY_dPutByte
@@ -245,7 +250,7 @@
  /* RAM size in kilobytes.
     Valid values for Atari800_MACHINE_800 are: 16, 48, 52.
     Valid values for Atari800_MACHINE_XLXE are: 16, 64, 128, 192, RAM_320_RAMBO,
-@@ -58,7 +74,11 @@
+@@ -58,7 +76,11 @@
  #define MEMORY_GetByte(addr)		(MEMORY_attrib[addr] == MEMORY_HARDWARE ? MEMORY_HwGetByte(addr, FALSE) : MEMORY_mem[addr])
  /* Reads a byte from ADDR, but without any side effects. */
  #define MEMORY_SafeGetByte(addr)		(MEMORY_attrib[addr] == MEMORY_HARDWARE ? MEMORY_HwGetByte(addr, TRUE) : MEMORY_mem[addr])

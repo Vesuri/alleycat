@@ -507,6 +507,11 @@ class Host:
 
     # -- the 68000 side ----------------------------------------------------------------
     def stub_fn(self, name: str):
+        if name == D.L.PM_STORE:
+            def pm_store(core):
+                self.counts["rt_pm_store calls"] += 1
+                return False
+            return pm_store
         if name in (chips.INDEXED_R, chips.POINTER_R, chips.INDEXED_W, chips.POINTER_W):
             rw = "r" if name in (chips.INDEXED_R, chips.POINTER_R) else "w"
 
@@ -954,7 +959,8 @@ def main(argv=None) -> int:
           f"{k['OS instructions']} OS instructions on the 6502 core; {k['68000 runs']} 68000 "
           f"runs; {k['handler entries']} handler entries ({k['handler exits through RTI']} RTI, "
           f"{k['handler exits through XITVBV']} XITVBV); OS calls: "
-          + ", ".join(f"{x} {k[x + ' calls']}" for x in ("os_siov", "os_setvbv")))
+          + ", ".join(f"{x} {k[x + ' calls']}" for x in ("os_siov", "os_setvbv"))
+          + f"; {k['rt_pm_store calls']} rt_pm_store calls")
     if err:
         print(f"host: FAIL {err}")
         return 1

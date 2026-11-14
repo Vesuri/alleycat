@@ -8,7 +8,8 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts gen gen-check test-m68k test-blocks test-host test-os test-pace test-present amiga test-amiga
+        contracts gen gen-check test-m68k test-blocks test-host test-os test-pace test-present test-collide amiga \
+        test-amiga
 
 all: inspect
 
@@ -140,6 +141,11 @@ test-pace: $(REFRUN) $(ATR)
 # The presenter's host model against atari800's frames (docs/runtime.md, "The presenter").
 test-present: $(REFRUN) $(ATR)
 	bash tools/present_check.sh
+
+# The collision model's host build against atari800's collision reads (docs/runtime.md,
+# "Collisions").
+test-collide: $(REFRUN) $(ATR)
+	bash tools/collide_check.sh
 
 # The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, the runtime (docs/runtime.md)
 # linked with make gen's program and the link audit. test-amiga checks the audit and the

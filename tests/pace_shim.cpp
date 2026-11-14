@@ -37,6 +37,20 @@ void presentPmHandler(bool dli, uint8_t reg, uint8_t value)
     memcpy(s_pm, w, sizeof w);
 }
 
+// the collision model's side of rt_collide_*: the calls it was given
+uint32_t rt_coll_next = 0;
+int16_t rt_coll_row = -1;
+static int s_coll[5];
+void collideAt(int line) { s_coll[0] = 1; s_coll[1] = line; }
+void collideKeep(uint16_t addr) { s_coll[2] = addr; }
+uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
+{
+    s_coll[0] = 2; s_coll[1] = line; s_coll[2] = cycle; s_coll[3] = reg;
+    why = 0;
+    return 0x5A;
+}
+void collideClear(int line, int cycle) { s_coll[0] = 3; s_coll[1] = line; s_coll[2] = cycle; }
+
 extern "C" void rt_stop_service(const char* what)
 {
     s_stop = what;
@@ -51,6 +65,9 @@ void rt_clock_vbi(uint32_t a5);
 uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_t turn);
 uint32_t rt_clock_wait(uint32_t a5, uint32_t row);
 uint32_t rt_clock_spin();
+void rt_collide_store(uint32_t a5, uint32_t addr);
+uint8_t rt_collide_read(uint32_t reg, uint32_t a5, uint32_t d6);
+void rt_collide_clear(uint32_t a5, uint32_t d6);
 
 void pace_set(uint32_t gcyc, uint16_t gfrac, uint32_t k16, uint32_t rcyc, uint16_t rfrac,
               uint8_t skctl, uint8_t in_vbi)
@@ -99,6 +116,35 @@ void pace_pm(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, int* 
     memcpy(out, s_pm, sizeof s_pm);
     g_inVbi = g_inDli = 0;
 }
+// rt_collide_store (which 0: a5, the address), rt_collide_read (1: a5, d6, the register) and
+// rt_collide_clear (2: a5, d6), in a handler or not: the stop's text or 0; out: the call the
+// model was given (1 collideAt, 2 collideRead, 3 collideClear, 0 none), its line, the address or
+// cycle, the register, then rt_coll_next and the value read.
+const char* pace_coll(int which, uint32_t a5, uint32_t b, uint32_t c, uint8_t in_vbi,
+                      uint8_t in_dli, int* out)
+{
+    memset(s_coll, 0, sizeof s_coll);
+    s_coll[2] = -1;
+    g_inVbi = in_vbi;
+    g_inDli = in_dli;
+    s_stop = 0;
+    uint32_t v = 0;
+    if (setjmp(s_jmp) == 0) {
+        if (which == 0)
+            rt_collide_store(a5, b);
+        else if (which == 1)
+            v = rt_collide_read(c, a5, b);
+        else
+            rt_collide_clear(a5, b);
+    }
+    g_inVbi = g_inDli = 0;
+    memcpy(out, s_coll, 4 * sizeof(int));
+    out[4] = (int)rt_coll_next;
+    out[5] = (int)v;
+    return s_stop;
+}
+uint32_t pace_coll_next() { return rt_coll_next; }
+void pace_coll_set_next(uint32_t v) { rt_coll_next = v; }
 uint8_t pace_random_at(uint32_t cyc) { return clockRandom({cyc, 0}); }
 uint8_t pace_vcount_at(uint32_t cyc) { return clockVcount({cyc, 0}); }
 // The entries through a stop guard: returns the stop's text, or 0, and the value in *v.

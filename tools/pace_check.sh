@@ -88,4 +88,12 @@ plant wsync-line '+ kLine, 0};' '+ 2 * kLine, 0};'
 plant vbi-vcount 'rt_stop_service("VCOUNT read in the deferred VBI");' '(void)0;'
 plant spin 'g_spinning = 1;' '(void)0;'
 plant scale-sign 't.cyc = -t.cyc - (t.frac ? 1 : 0);' 't.cyc = -t.cyc;'
+# the collision model's entries
+plant coll-start 'guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
+    const char* why;' 'guestTime(a5, (uint16_t)(d6 + 3)), line, cycle);
+    const char* why;'
+plant coll-next 'div16(n + k - 1, k);' 'div16(n, k);'
+plant coll-fold 'clockFold(a5, g_k16);
+    rt_coll_next = 0;' 'clockFold(a5, g_k16);'
+plant coll-handler 'rt_stop_service("a store into PM memory in an interrupt handler (the collision model)");' '(void)0;'
 exit $fail

@@ -27,6 +27,7 @@ The patch, `0001-alleycat-reference-hooks.patch`, adds (all under `ALLEYCAT_HOOK
 | chip read and write | `MEMORY_HwGetByte` (reads with side effects only), `MEMORY_HwPutByte` | every CPU access to the hardware pages |
 | code write | `MEMORY_dPutByte`, `MEMORY_PutByte` (as inline functions) | a RAM store to a byte marked as executed |
 | RAM writer | the same inline function; `CPU_NMI` and `CPUCHECKIRQ` | every RAM store records the storing instruction's PC, or a marker for an interrupt entry push |
+| RAM store | the same inline function | `ALLEYCAT_ram_write_hook`, when set, with every RAM store's address and value |
 | display list | `ANTIC_Frame`, after each display-list fetch | every instruction ANTIC fetches: its address, the instruction and its operand |
 | RANDOM seed | `POKEY_Initialise` | replaces the host-time seed |
 | cycles | `CPU_GO`, after each instruction | the cycles `CPU_GO` charged the instruction (`ANTIC_xpos` after minus before) |
@@ -67,7 +68,7 @@ reaches guest state. `make test-ref` checks the result.
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]
-       [--trace pc,irq,io,code,host,pm]
+       [--trace pc,irq,io,code,host,pm,ram]
        [--survey SPLIT] [--budget SPLIT --budget-table FILE [--budget-display FILE]]
        [--frames FIRST:LAST]
 ```
@@ -164,6 +165,7 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | `irq` | `irq.log` | `nmi`/`irq`/`brk` with the retired instruction count, frame, line, cycle, the interrupted PC, the vector, NMIST and IRQST; `rti` with the count, frame, line, cycle and PC of each RTI |
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
 | `pm` | `pm.trace` | each scanline with a player or missile on it: frame u32, line u8, and `pm.bin`'s 32 register bytes |
+| `ram` | `ram.trace` | PM memory (`$A000–$A7FF`, PMBASE `$A0`) at the start, 2,048 bytes; then every CPU store into it, 16 bytes each: the instruction count u32 (as `io.log`'s), frame u32, line u16, machine cycle u8, value u8, address u16, the storing instruction's PC u16 (little-endian; `make test-collide`) |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
 | `host` | `host-sync.txt` | the host run's sync log (`make test-host`): one line per NMI, IRQ, BRK and requested state, in order, with the guest PC, `visit` (the ordinal of that PC's execution since the previous line), A, X, Y, S, P, the instructions retired before it, the frame, and the CRC-32 of each 4 KB block of `$0000–$BFFF` with page one zeroed. An interrupt is before the instruction at PC, and so is a state reached at an instruction, which starts the next line's count with that PC at 1 |
 | `host` | `host-io.bin` | every CPU chip access in order, 10 bytes each: instruction count u32 (retired before it), PC u16, address u16, read 0 or write 1 u8, value u8 (little-endian) |

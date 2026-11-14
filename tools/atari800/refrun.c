@@ -82,6 +82,10 @@ static int crashed;
 static int write_hit = -1;   /* a write state whose write happened in this instruction */
 
 static FILE *trace_pc, *trace_irq, *trace_io, *trace_code;
+/* --trace ram: PM memory at PMBASE $A0 ($A000-$A7FF) at the start, then every CPU store into it */
+#define RAM_FIRST 0xa000
+#define RAM_SIZE 0x800
+static FILE *trace_ram;
 /* --trace host: the sync log and the chip accesses the host run replays (tests/m68k_host.py).
    An event's visit is the ordinal of its PC's execution since the previous event: the
    interrupted instruction's next execution, or the state's instruction. */
@@ -794,6 +798,21 @@ static void code_write_hook(UWORD addr, UBYTE old, UBYTE value)
 		        insn_count, frame_no, ANTIC_ypos, machine_cycle(), cur_pc, addr, old, value);
 }
 
+static void ram_write_hook(UWORD addr, UBYTE value)
+{
+	if (addr < RAM_FIRST || addr >= RAM_FIRST + RAM_SIZE)
+		return;
+	/* 16 bytes: instruction count u32 (this instruction's, as io.log's), frame u32, line u16,
+	   machine cycle u8, value u8, address u16, the storing instruction's PC u16 */
+	put_u32(trace_ram, (unsigned long) insn_count);
+	put_u32(trace_ram, frame_no);
+	put_u16(trace_ram, ANTIC_ypos);
+	fputc(machine_cycle(), trace_ram);
+	fputc(value, trace_ram);
+	put_u16(trace_ram, addr);
+	put_u16(trace_ram, cur_pc);
+}
+
 static int images_pending(void)
 {
 	int i;
@@ -810,7 +829,7 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code,host,pm] [--survey SPLIT] [--config FILE]\n"
+	        "              [--trace pc,irq,io,code,host,pm,ram] [--survey SPLIT] [--config FILE]\n"
 	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n"
 	        "              [--frames FIRST:LAST]\n");
 	exit(EXIT_USAGE);
@@ -893,6 +912,7 @@ int main(int argc, char **argv)
 	if (strstr(trace, "io")) trace_io = open_out(out_dir, "io.log", "w");
 	if (strstr(trace, "pm")) trace_pm = open_out(out_dir, "pm.trace", "wb");
 	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
+	if (strstr(trace, "ram")) trace_ram = open_out(out_dir, "ram.trace", "wb");
 	if (strstr(trace, "host")) {
 		trace_sync = open_out(out_dir, "host-sync.txt", "w");
 		trace_hostio = open_out(out_dir, "host-io.bin", "wb");
@@ -909,6 +929,8 @@ int main(int argc, char **argv)
 	ALLEYCAT_hw_write_hook = hw_write_hook;
 	ALLEYCAT_code_write_hook = code_write_hook;
 	ALLEYCAT_line_hook = line_hook;
+	if (trace_ram)
+		ALLEYCAT_ram_write_hook = ram_write_hook;
 	if (survey_split_name) {
 		survey_open(survey_split_name);
 		ALLEYCAT_dl_hook = survey_dl;
@@ -937,6 +959,8 @@ int main(int argc, char **argv)
 	if (!libatari800_init(a8argc, a8argv))
 		die(EXIT_EMULATOR, "libatari800_init failed");
 	libatari800_clear_input_array(&input);
+	if (trace_ram)
+		fwrite(MEMORY_mem + RAM_FIRST, 1, RAM_SIZE, trace_ram);
 
 	f = open_out(out_dir, "run.txt", "w");
 	fprintf(f, "atari800 7.2.1 libatari800, patched (tools/atari800/patches)\n"
@@ -979,6 +1003,7 @@ int main(int argc, char **argv)
 	if (trace_irq) fclose(trace_irq);
 	if (trace_io) fclose(trace_io);
 	if (trace_code) fclose(trace_code);
+	if (trace_ram) fclose(trace_ram);
 	if (trace_pm) fclose(trace_pm);
 	if (trace_sync) fclose(trace_sync);
 	if (trace_hostio) fclose(trace_hostio);

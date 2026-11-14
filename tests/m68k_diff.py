@@ -73,7 +73,21 @@ FLAGS6 = ("N", "V", "D", "I", "Z", "C")
 
 def stub_names() -> list[str]:
     return (["T_EXIT", "T_RET", chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
-             chips.POINTER_W, "rt_native_top"] + list(L.STOPS) + chips.all_entries())
+             chips.POINTER_W, "rt_native_top", L.PM_STORE] + list(L.STOPS) + chips.all_entries())
+
+
+def pm_store_stub(core, calls: list) -> bool:
+    """rt_pm_store (T9): the address in d6.w, and whether the code had written it already."""
+    a = core.r("d6") & 0xFFFF
+    calls.append((a, GUEST + a in core.written))
+    return False
+
+
+def pm_unchecked(written, calls) -> list[str]:
+    """PM bytes written without an rt_pm_store of their address before the first store."""
+    before = {a for a, late in calls if not late}
+    return [f"PM byte ${w - GUEST:04X} written without rt_pm_store before it"
+            for w in sorted(written) if L.pm_range(w - GUEST, w - GUEST) and w - GUEST not in before]
 
 
 STUBS = {n: STUB + 4 * k for k, n in enumerate(stub_names())}
@@ -191,6 +205,8 @@ class Runner:
 
         if name in ("T_EXIT", "T_RET") or name.startswith("rt_stop") or name == "rt_native_top":
             return lambda core: True
+        if name == L.PM_STORE:
+            return lambda core: pm_store_stub(core, self.pm_calls)
         if name in (chips.INDEXED_R, chips.POINTER_R):
             return lambda core: (setb(core, "d7", gread(core, core.r("d6"))), False)[1]
         if name in (chips.INDEXED_W, chips.POINTER_W):
@@ -263,6 +279,7 @@ class Runner:
                                 0xFF if p & 0x08 else 0, 0xFF if p & 0x04 else 0]))
         c.e.write(DIRTY, bytes(0x2000))
         c.e.write(INTENA, b"\x12\x34")
+        self.pm_calls = []
         c.w("d0", rng.getrandbits(24) << 8 | a)
         c.w("d1", rng.getrandbits(16) << 16 | x)
         c.w("d2", rng.getrandbits(16) << 16 | y)
@@ -347,6 +364,9 @@ class Runner:
                 break
             if L.mark_range(g, g):
                 self.counts[f"{corpus}:marks"] += 1
+        pm = pm_unchecked(c.written, self.pm_calls)
+        diffs += pm[:1]
+        self.counts[f"{corpus}:pm checked"] += sum(1 for w in c.written if L.pm_range(w - GUEST, w - GUEST))
         intena = c.read(INTENA, 2)
         if case.atomic and any(i.mnem in ("ASL", "LSR", "ROL", "ROR") and i.mode != "acc"
                                for i in case.insns):
@@ -501,6 +521,8 @@ def summary(run: Runner, corpora) -> tuple[bool, list[str]]:
             line += f", {run.counts[f'{c}:masked']} masked shifts (T13)"
         if run.counts[f"{c}:marks"]:
             line += f", {run.counts[f'{c}:marks']} display bytes marked"
+        if run.counts[f"{c}:pm checked"]:
+            line += f", {run.counts[f'{c}:pm checked']} PM bytes with rt_pm_store first"
         if refused:
             line += "; " + ", ".join(f"{k} {v}" for k, v in sorted(refused.items()))
         if c == "boundary":

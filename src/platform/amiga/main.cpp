@@ -152,6 +152,21 @@ static void report(uint16_t kind)
     out(" late=");
     outHex(g_vbiLate, 6);
     flush();
+    // the collision model: reads, HITCLRs, PM bytes kept as fetched, lines walked with an
+    // object, and the raster lines the last and the longest frame end took (collideFrame)
+    out("AlleyCat: collide: reads=");
+    outHex(g_collideStats.reads, 6);
+    out(" clears=");
+    outHex(g_collideStats.clears, 6);
+    out(" kept=");
+    outHex(g_collideStats.late, 6);
+    out(" walked=");
+    outHex(g_collideStats.lines, 6);
+    out(" lines=");
+    outHex(g_collideStats.frameLines, 4);
+    out(" max=");
+    outHex(g_collideStats.maxFrameLines, 4);
+    flush();
 }
 
 // QUITAFTER=n in the command line, else 0.

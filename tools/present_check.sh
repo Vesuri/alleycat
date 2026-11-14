@@ -97,14 +97,14 @@ plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (u
 plant dli-line 's_dliAt[nextDli] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli] = (uint8_t)(line + h);'
 plant glyph-marks '!(set && set->dirty && ' '!(set && false && '
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
-plant convert-first 'for (uint8_t i = 0; i < n; i++)' 'for (uint8_t i = 1; i < n; i++)'
+plant convert-first 'for (uint8_t i = 0; i < n && !s_abort; i++)' 'for (uint8_t i = 1; i < n && !s_abort; i++)'
 # players and missiles
-plant pm-hstart '(uint16_t)(2 * s_seg[n][seg[n]].value + 32)' '(uint16_t)(2 * s_seg[n][seg[n]].value + 34)'
+plant pm-hstart '(uint16_t)(2 * s_spr.seg[n][seg[n]].value + 32)' '(uint16_t)(2 * s_spr.seg[n][seg[n]].value + 34)'
 plant pm-colour 'uint8_t colour = (uint8_t)(1 + (n & 1));' 'uint8_t colour = (uint8_t)(2 - (n & 1));'
 plant pm-fifth 'bool fifth = regs[kPrior] & 0x10;' 'bool fifth = false;'
 plant pm-missile-bits '((d & 2) ? ones << (16 - px) : 0)' '((d & 1) ? ones << (16 - px) : 0)'
 plant pm-double-half '(uint16_t)(h + 16), s_quad[g[n] & 15]' '(uint16_t)(h + 18), s_quad[g[n] & 15]'
 plant pm-dli-line 's_dliAt[w.dli] + 1 + w.line' 's_dliAt[w.dli] + 2 + w.line'
 plant pm-dli-wsync 's_dliAt[w.dli] + 1 + w.line' 's_dliAt[w.dli] + 1'
-plant pm-main-cycle 'dli == kPresentMain && cycle >= kDrawCycle' 'dli == kPresentMain && cycle >= kDrawCycle + 100'
+plant pm-main-cycle 'if (cycle >= kDrawCycle)' 'if (cycle >= kDrawCycle + 100)'
 exit $fail

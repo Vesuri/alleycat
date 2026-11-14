@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""The collision model's host build against atari800's collision reads (make test-collide,
+docs/runtime.md "Collisions").
+
+A tape's reference run with --trace io,irq,ram gives every chip access, interrupt entry and RTI,
+and every store into PM memory, in order. They are replayed into src/runtime/collide.cpp and the
+presenter it takes its frame from (built for the host with tests/present_shim.cpp and
+tests/collide_shim.cpp), as the A500's delivery makes the calls:
+
+- at the VBI's entry: the frame collected ends (collideFrame) and the next starts
+  (presentSwap), with its DLIs at the scanlines of the next frame's DLI entries (the walk's);
+- the latch, from every chip write; the frame's top at the end of the VBI, or before the first
+  DLI's handler if that comes first, and the latch after each DLI's handler;
+- HPOS and SIZE: the deferred VBI's (presentPmHandler), a DLI handler's after its WSYNCs, main
+  code's at its scanline and its instruction's first cycle (presentPmWrite);
+- a store into $A300-$A7FF by main code, at its scanline, before it lands (collideStore);
+- HITCLR and each collision read by main code, at the scanline and the first cycle of their
+  instruction (the trace gives an access at its instruction's end); a read's value against the
+  value atari800 read.
+
+Any of these in another context (an interrupt handler, or an IRQ's) is a loud failure: none is
+MEASURED on the tapes.
+
+--shift: the control: HPOSP0 one colour clock right in everything the model is given; the run
+must then differ from atari800 somewhere (--expect-fail).
+
+usage: collide_diff.py LIB REFDIR [--shift] [--expect-fail]
+Last line "collide: ok (...)" or "collide: FAIL ...".
+"""
+import ctypes
+import heapq
+import os
+import re
+import struct
+import sys
+
+# the 6502 cycles of the instructions that access the chips: reads, then stores
+CYCLES = {0xAD: 4, 0xAE: 4, 0xAC: 4, 0x2C: 4, 0x0D: 4, 0x2D: 4, 0x4D: 4, 0x6D: 4, 0xCD: 4,
+          0xEC: 4, 0xCC: 4, 0xED: 4, 0xBD: 4, 0xB9: 4,
+          0x8D: 4, 0x8E: 4, 0x8C: 4, 0x9D: 5, 0x99: 5, 0x91: 6}
+LINES, LINE = 262, 114
+IO = re.compile(r"(\w) instructions=(\d+) frame=(\d+) line=(\d+) cycle=(\d+) pc=\$(\w+) "
+                r"addr=\$(\w+) value=\$(\w+)")
+
+
+def latch_index(a):
+    page = a & 0xFF00
+    if page == 0xD000:
+        return a & 0x1F
+    if page == 0xD200:
+        return 0x20 | (a & 0x0F)
+    if page == 0xD300:
+        return 0x30 | (a & 0x03)
+    if page == 0xD400:
+        return 0x40 | (a & 0x0F)
+    return None
+
+
+def program(refdir):
+    """The guest memory of the run's last state: the instructions' opcodes."""
+    states = [d for d in sorted(os.listdir(refdir)) if os.path.isfile(os.path.join(refdir, d, "ram.bin"))]
+    if not states:
+        raise SystemExit(f"collide: FAIL no state dump in {refdir}")
+    best = max(states, key=lambda d: int(dict(l.split(None, 1) for l in open(
+        os.path.join(refdir, d, "info.txt")).read().splitlines())["frame"]))
+    return open(os.path.join(refdir, best, "ram.bin"), "rb").read()
+
+
+def irqs(refdir):
+    for line in open(os.path.join(refdir, "irq.log")):
+        w = line.split()
+        f = dict(kv.split("=") for kv in w[1:])
+        yield int(f["instructions"]), 1 if w[0] == "rti" else 2, w[0], f
+
+
+def accesses(refdir):
+    for line in open(os.path.join(refdir, "io.log")):
+        if line[0] == "w":
+            if " addr=$D" not in line:
+                continue
+        elif " addr=$D0" not in line:
+            continue
+        m = IO.match(line)
+        rw, ins, fr, li, cy, pc, a, v = m.groups()
+        a = int(a, 16)
+        if rw == "r" and not 0x08 <= (a & 0x1F) <= 0x0F:
+            continue
+        yield int(ins), 0, rw, (int(fr), int(li), int(cy), int(pc, 16), a, int(v, 16))
+
+
+def stores(raw):
+    for i in range(0x800, len(raw), 16):
+        ins, fr, li, cy, v, a, pc = struct.unpack("<IIHBBHH", raw[i:i + 16])
+        yield ins, 0, "s", (fr, li, a, v)
+
+
+def events(refdir):
+    """PM memory at the start, and every event in order: (instructions, order, kind, fields);
+    an instruction's accesses come before an RTI, and that before an interrupt's entry, with
+    its count (each file is in order)."""
+    raw = open(os.path.join(refdir, "ram.trace"), "rb").read()
+    return raw[:0x800], heapq.merge(irqs(refdir), accesses(refdir), stores(raw),
+                                    key=lambda e: (e[0], e[1]))
+
+
+def main():
+    argv = sys.argv[1:]
+    shift = "--shift" in argv
+    expect_fail = "--expect-fail" in argv
+    pos = [a for a in argv if not a.startswith("--")]
+    lib = ctypes.CDLL(pos[0])
+    refdir = pos[1]
+    name = os.path.basename(refdir.rstrip("/"))
+    lib.collide_why.restype = ctypes.c_char_p
+    lib.collide_vbi.restype = ctypes.c_char_p
+    ram = program(refdir)
+    mem0, ev = events(refdir)
+    for k, b in enumerate(mem0):
+        lib.collide_poke(0xA000 + k, b)
+    # the DLIs' scanlines per frame
+    dli_lines = {}
+    for _, _, kind, f in irqs(refdir):
+        if kind == "nmi" and int(f["nmist"][1:], 16) & 0x80:
+            dli_lines.setdefault(int(f["frame"]), []).append(int(f["line"]))
+    latch = bytearray(0x50)
+    stack = []                  # [kind, DLI index, WSYNCs]
+    top_taken = False
+    dlis = 0
+    reads = nonzero = clears = stores = writes = 0
+    bad = []
+
+    def ctx():
+        return stack[-1][0] if stack else "main"
+
+    def start(fr_line, cyc, pc):
+        op = ram[pc]
+        if op not in CYCLES:
+            raise SystemExit(f"collide: FAIL {name}: a chip access by opcode ${op:02X} at ${pc:04X}")
+        c = cyc - CYCLES[op]
+        line = fr_line
+        if c < 0:
+            c += LINE
+            line = (line - 1) % LINES
+        return line, c
+
+    def top():
+        nonlocal top_taken
+        if not top_taken:
+            lib.collide_top(bytes(latch))
+            top_taken = True
+
+    for _, _, kind, f in ev:
+        if kind in ("nmi", "irq", "brk"):
+            if kind == "nmi" and int(f["nmist"][1:], 16) & 0x40:
+                lines = dli_lines.get(int(f["frame"]) + 1, [])
+                arr = (ctypes.c_uint8 * max(1, len(lines)))(*lines)
+                why = lib.collide_vbi(arr, len(lines))
+                if why:
+                    raise SystemExit(f"collide: FAIL {name}: frame {f['frame']}: {why.decode()}")
+                top_taken = False
+                dlis = 0
+                stack.append(["vbi", None, 0])
+            elif kind == "nmi":
+                top()
+                stack.append(["dli", dlis, 0])
+            else:
+                stack.append([kind, None, 0])
+            continue
+        if kind == "rti":
+            if stack:
+                k = stack.pop()
+                if k[0] == "vbi":
+                    top()
+                elif k[0] == "dli":
+                    lib.collide_dli(bytes(latch))
+                    dlis += 1
+            continue
+        if kind == "s":
+            fr, li, a, v = f
+            if a >= 0xA300:
+                if ctx() != "main":
+                    raise SystemExit(f"collide: FAIL {name}: a PM store in an {ctx()} handler "
+                                     f"(frame {fr} line {li})")
+                lib.collide_store(a, li)
+                stores += 1
+            lib.collide_poke(a, v)
+            continue
+        fr, li, cy, pc, a, v = f
+        r = a & 0x1F if a & 0xFF00 == 0xD000 else None
+        if kind == "w":
+            i = latch_index(a)
+            if i is None:
+                continue
+            if r == 0x00 and shift:
+                v = (v + 1) & 0xFF
+            if a == 0xD40A and ctx() == "dli":
+                stack[-1][2] += 1
+            latch[i] = v
+            if r is not None and r <= 0x0C:
+                writes += 1
+                if ctx() == "main":
+                    line, c = start(li, cy, pc)
+                    lib.collide_pm(0xFF, line, c, r, v)
+                elif ctx() == "vbi":
+                    lib.collide_pm_vbi(r, v)
+                elif ctx() == "dli":
+                    lib.collide_pm(stack[-1][1], stack[-1][2], 0, r, v)
+                else:
+                    raise SystemExit(f"collide: FAIL {name}: an HPOS or SIZE write in an {ctx()} handler")
+            elif r == 0x1E:
+                if ctx() != "main":
+                    raise SystemExit(f"collide: FAIL {name}: HITCLR in an {ctx()} handler (frame {fr})")
+                line, c = start(li, cy, pc)
+                lib.collide_clear(line, c)
+                clears += 1
+            continue
+        # a collision read
+        if ctx() != "main":
+            raise SystemExit(f"collide: FAIL {name}: a collision read in an {ctx()} handler (frame {fr})")
+        line, c = start(li, cy, pc)
+        got = lib.collide_read(r, line, c)
+        if got < 0:
+            raise SystemExit(f"collide: FAIL {name}: frame {fr}: {lib.collide_why().decode()}")
+        reads += 1
+        nonzero += v != 0
+        if got != v:
+            bad.append(f"frame {fr} line {li} ${pc:04X} ${0xD000 + r:04X}: model ${got:02X}, "
+                       f"atari800 ${v:02X}")
+    st = (ctypes.c_uint32 * 4)()
+    lib.collide_stats(st)
+    summary = (f"{reads} reads ({nonzero} non-zero), {len(bad)} differ; {clears} HITCLRs, "
+               f"{stores} PM stores ({st[2]} bytes kept as fetched), {writes} HPOS and SIZE "
+               f"writes, {st[3]} lines tested with a player on them")
+    for b in bad[:6]:
+        print(f"collide: {name}: {b}")
+    print(f"collide: {name}: {summary}")
+    if expect_fail:
+        print(f"collide: {'ok, the run differs' if bad else 'FAIL nothing differs'} ({len(bad)} reads)")
+        return 0 if bad else 1
+    if bad:
+        print(f"collide: FAIL ({len(bad)} reads differ)")
+        return 1
+    print(f"collide: ok ({reads} reads, {nonzero} non-zero)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
