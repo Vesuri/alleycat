@@ -13,13 +13,13 @@
 //   an instruction that starts at or after cycle 28 comes after its own line's drawing) and to
 //   the frame's end at the VBI; HITCLR clears the registers and skips the lines before it.
 // - A line's HPOS, SIZE, DMACTL, GRACTL and PMBASE come from the presenter's input
-//   (presentPmSegs, presentPmDmas): the frame's top, its DLIs' registers and its HPOS and SIZE
-//   writes.
+//   (presentPmSegs, presentPmDmas): the frame's top, its DLIs' steps placed by the presenter's
+//   timing model at its last walk's lines, and main code's HPOS and SIZE writes.
 // - PM memory as ANTIC fetched it: a store into a PM row ANTIC has fetched already in this frame
 //   (the row's scanline at or before the store's) keeps the byte it replaces, once a frame
 //   (rt_pm_store in entries.s, collideStore here); a walked line reads the kept byte, else
 //   memory.
-// - Loud stops: player or missile DMA on, in the frame's top or a DLI's registers, with double-
+// - Loud stops: player or missile DMA on, in the frame's top or after a DLI's write, with double-
 //   line resolution or a PMBASE other than $A0 (the rows kept are $A300-$A7FF). A line with
 //   player or missile DMA off has no object of that kind (GTIA would hold the last GRAF:
 //   MEASURED on every tape, no line with an object on it has DMA off).
@@ -248,7 +248,8 @@ void objSpan(const Obj& o, int& lo, int& hi)
 
 // Each object's colour clocks over the whole frame at most, [lo, hi) (0-3 players, 4-7
 // missiles), from the frame's input alone: every value an HPOS or SIZE register takes in the
-// frame is the top's or a write's, so the extent of HPOS's values at the widest SIZE holds them.
+// frame is the top's or a write's (main code's or a DLI's), so the extent of HPOS's values at the
+// widest SIZE holds them.
 void frameExtents(const PresentInput& in, int* lo, int* hi)
 {
     uint8_t xmin[8], xmax[8], width[8];
@@ -256,10 +257,21 @@ void frameExtents(const PresentInput& in, int* lo, int* hi)
         xmin[n] = xmax[n] = in.top[n];
         width[n] = 0;
     }
-    for (int k = 0; k <= in.npm; k++) {
-        // the top's SIZE registers first, then each write
-        uint8_t reg = k < in.npm ? in.pm[k].reg : 0xFF, v = k < in.npm ? in.pm[k].value : 0;
-        if (k == in.npm) {
+    int nw = in.npm + in.nsteps;
+    for (int k = 0; k <= nw; k++) {
+        // each write, main code's then the DLIs' steps', then the top's SIZE registers
+        uint8_t reg = 0xFF, v = 0;
+        if (k < in.npm) {
+            reg = in.pm[k].reg;
+            v = in.pm[k].value;
+        } else if (k < nw) {
+            const PresentStep& s = in.step[k - in.npm];
+            if (s.kind != kStepWrite || s.reg > 12)
+                continue;
+            reg = s.reg;
+            v = s.value;
+        }
+        if (k == nw) {
             for (int n = 0; n < 4; n++) {
                 uint8_t sz = in.top[8 + n] & 3;
                 uint8_t w = (uint8_t)(8 << (sz == 3 ? 2 : sz == 1 ? 1 : 0));
@@ -350,8 +362,8 @@ bool pairMeets(int a, int b, const uint32_t* rows)
     return false;
 }
 
-// Whether registers (a frame's top, or a DLI's) turn player or missile DMA on; and a stop if they
-// do with double-line resolution or a PMBASE other than $A0.
+// Whether registers (a frame's top, or as a DLI's write leaves them) turn player or missile DMA
+// on; and a stop if they do with double-line resolution or a PMBASE other than $A0.
 inline bool dmaOn(const uint8_t* regs, const char*& why)
 {
     if (!((regs[kDmactl] & 0x0C) && (regs[kGractl] & 0x03)))
@@ -374,14 +386,23 @@ const char* walk(int to)
     s_walked = to;
     if (first >= last)
         return 0;
-    // the DMA, from the top's and the DLIs' registers
-    const PresentInput& in = g_presentIn[g_presentCollect];
+    // the DMA, from the top's registers and as each DLI's write or jump of them leaves them
+    const PresentInput& in = presentCollecting();
     if (in.pmOver)
         return "the presenter: more HPOS and SIZE writes in a frame than it holds";
     const char* why = 0;
     bool on = dmaOn(in.top, why);
-    for (int k = 0; k < in.dlis && k < kPresentMaxDli; k++)
-        on = dmaOn(in.dli[k], why) || on;
+    uint8_t regs[0x50];
+    for (int i = 0; i < 0x50; i++)
+        regs[i] = in.top[i];
+    for (uint16_t k = 0; k < in.nsteps; k++) {
+        const PresentStep& s = in.step[k];
+        if ((s.kind != kStepWrite && s.kind != kStepJump) ||
+            (s.reg != kDmactl && s.reg != kGractl && s.reg != kPmbase))
+            continue;
+        regs[s.reg] = s.value;
+        on = dmaOn(regs, why) || on;
+    }
     if (why || !on)
         return why;
     // each object's colour clocks over the frame, from the input; the pairs whose bit is not

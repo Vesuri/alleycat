@@ -191,11 +191,12 @@ extern "C" uint8_t g_inVbi;
 extern "C" uint8_t g_inDli;
 
 // ---- the presenter (present.cpp, docs/runtime.md "The presenter") --------------------------
-// Atari scanlines 8-247 as Amiga lines 44-283, one slot of three 40-byte bitplanes each.
+// Atari scanlines 8-247 as Amiga lines 44-283, one slot of three 42-byte bitplanes each: Atari
+// pixels 24-359 (frame x), the normal playfield's 32-351 in bytes 1-40.
 const int kPresentFirst = 8;
 const int kPresentLines = 240;
 const int kPresentTop = 44;
-const int kPresentBytes = 40;
+const int kPresentBytes = 42;
 const int kPresentPlane = kPresentLines * kPresentBytes;
 // The colours the copper sets: 0 COLBK, 1-4 COLPF0-3, 5 mode 2's foreground (the playfield's
 // COLOR00-05), then the sprites' (present.cpp's kColourReg): 6 COLPM0 and 7 COLPM1 (sprites 0
@@ -213,7 +214,7 @@ const int kPresentMaxChanges = 256;
 // SPRxCTL, two data words for each of the 240 scanlines, and the two end words.
 const int kPresentSprites = 8;
 const int kPresentSpriteWords = 2 + 2 * kPresentLines + 2;
-// HPOS and SIZE writes outside the VBI a frame holds (MEASURED: at most 104, random-121).
+// Main code's HPOS and SIZE writes a frame holds (MEASURED: at most 104, random-121).
 const int kPresentPmWrites = 255;
 // Where the presenter writes: the planes (three of kPresentPlane bytes, contiguous) and the
 // copper lists, with their chip addresses (the platform's).
@@ -226,28 +227,55 @@ struct PresentTarget {
     uint32_t spritesChip[kPresentLists];
 };
 extern PresentTarget g_present;
-// An HPOS or SIZE write outside the VBI: in DLI `dli`'s handler, after `line` WSYNCs of the
-// handler's, or (dli kPresentMain) in main code, taking effect from scanline `line`.
-const uint8_t kPresentMain = 0xFF;
+// An HPOS or SIZE write by main code, taking effect from scanline `line`.
 struct PresentPmWrite {
-    uint8_t dli, line, reg, value;      // reg: the latch's index, $00-$0C
+    uint8_t line, reg, value;           // reg: the latch's index, $00-$0C
 };
+// A DLI handler as the timing model runs it (present.cpp, docs/runtime.md "The DLIs"), in
+// steps: a run of cycles that may span a line's drawing point and its end (the A500's cycles
+// between two writes), an instruction, a write to the latch's register `reg`, a WSYNC write,
+// each of `cycles` cycles; and a jump, a register code outside the DLIs changed since the last
+// DLI (the latch against the registers the frame's steps leave), which takes effect from the
+// line after the DLI's.
+const uint8_t kStepRun = 0, kStepInsn = 1, kStepWrite = 2, kStepWsync = 3, kStepJump = 4;
+struct PresentStep {
+    uint8_t kind, reg, value, cycles;
+};
+// A DLI's steps, and the machine cycle of its scanline its first step starts at.
+struct PresentDli {
+    uint16_t first, n;
+    uint8_t x0;
+};
+// The A500's DLIs start at a nominal cycle: the NMI at cycle 14 of the DLI's scanline, its 7
+// cycles and the OS's dispatch (BIT NMIST, BPL, JMP (VDSLST)), 11 (docs/runtime.md, "The DLIs").
+const uint8_t kPresentDliX0 = 14 + 7 + 11;
+const int kPresentDliSteps = 1536;
 // A frame's registers: the chip latch as the VBI's delivery left it, or before the frame's first
-// DLI when that comes first (a DLI preempts the deferred VBI and the presenter), and after each
-// DLI; and the HPOS and SIZE writes outside the VBI, in order. Two: the frame being collected
+// DLI when that comes first (a DLI preempts the deferred VBI and the presenter); the DLIs'
+// steps; and main code's HPOS and SIZE writes, in order. Two: the frame being collected
 // (g_presentCollect) and the one presented.
 struct PresentInput {
     uint8_t top[0x50];
-    uint8_t dli[kPresentMaxDli][0x50];
+    uint8_t regs[0x50];         // the latch as the top and the steps so far leave it (the jumps')
+    PresentDli dli[kPresentMaxDli];
+    PresentStep step[kPresentDliSteps];
+    uint16_t nsteps;
+    uint16_t at;                // the running DLI's cycles: its last step's end
     uint8_t dlis;
     uint8_t topTaken;           // top holds the frame's registers
     uint8_t npm;
     uint8_t pmOver;             // more than kPresentPmWrites: the presenter stops
+    uint8_t stepOver;           // more than kPresentDliSteps: the presenter stops
     uint8_t shown;              // the display has begun: a DLI ran or main code wrote at its lines
     PresentPmWrite pm[kPresentPmWrites];
 };
 extern PresentInput g_presentIn[2];
 extern uint8_t g_presentCollect;
+// The frame being collected's input (a select, not an index: the 68000 has no 32-bit multiply)
+inline PresentInput& presentCollecting()
+{
+    return g_presentCollect ? g_presentIn[1] : g_presentIn[0];
+}
 struct PresentStats {
     uint32_t frames;            // frames presented
     uint32_t converted;         // slots converted
@@ -262,6 +290,7 @@ struct PresentStats {
     uint16_t spriteLines;       // the last frame's sprite lines with data, over all sprites
     uint16_t positions;         // its SPRxPOS moves in the display
     uint16_t lineMoves;         // the most MOVEs after one WAIT in the display, in its copper list
+    uint16_t steps, bands;      // its DLI steps, and the register changes they placed
 };
 extern PresentStats g_presentStats;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
@@ -290,26 +319,44 @@ void presentRestart();
 // The frame's registers: at the end of the VBI's delivery and before a DLI's handler, the first
 // of them takes the latch (entries.s).
 extern "C" void rt_present_top();
-// The registers after a DLI's handler.
+// A DLI's handler begins, at cycle x0 of its scanline: the registers changed since the last
+// DLI become its jumps. rt_present_dli_begin is the A500's, at kPresentDliX0 (entries.s).
+void presentDliBegin(uint8_t x0);
+extern "C" void rt_present_dli_begin();
+// A step of the running DLI's handler, `at` cycles after its start (a gap since the last step
+// becomes a run).
+void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles);
+// A timed write in a DLI's handler (entries.s): `end` the handler's cycles at the instruction's
+// end; `w` its cycles << 16 | the latch's index << 8 | the value, index $4A for WSYNC.
+extern "C" void rt_present_dli_w(uint32_t end, uint32_t w);
+// A DLI's indexed chip store (rt_chip_wx_t): `end` as rt_present_dli_w's, `addr` the guest's.
+extern "C" void rt_present_dli_wx(uint32_t end, uint32_t addr);
+// The DLI's handler has returned.
 extern "C" void rt_present_dli();
-// An HPOS or SIZE write (reg $00-$0C) outside the VBI, into the frame being collected: in DLI
-// `dli`'s handler after `line` WSYNCs of its own (cycle unused), or (kPresentMain) in main code
-// by an instruction that starts at machine cycle `cycle` of scanline `line`.
-void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value);
-// An HPOS or SIZE write by the handler running now: the deferred VBI's (the frame's top, if a
-// DLI has taken it already; else the latch is taken at the delivery's end) or a DLI's.
-void presentPmHandler(bool dli, uint8_t reg, uint8_t value);
+// A main-code HPOS or SIZE write (reg $00-$0C) into the frame being collected, by an
+// instruction that starts at machine cycle `cycle` of scanline `line`.
+void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value);
+// An HPOS or SIZE write by the deferred VBI: the frame's top, if a DLI has taken it already
+// (else the latch is taken at the delivery's end).
+void presentPmVbi(uint8_t reg, uint8_t value);
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
-// The sprites alone, with the DLIs at the scanlines given, into copper list `list` and its sprite
-// blocks (for the host check of frames whose playfield the presenter cannot show yet).
-const char* presentSpritesFor(int list, const uint8_t* dliLines, int n);
-// A scanline's player and missile registers, for the collision model: HPOS and SIZE (the
-// latch's $00-$0C) as the frame's top and its HPOS and SIZE writes set them, and DMACTL, GRACTL
-// and PMBASE from its top and its DLIs' registers, at the DLI lines of the presenter's last walk.
+// The sprites alone into copper list `list` and its sprite blocks, with the walk's lines as
+// presentWalkLines set them (for the host check of frames whose playfield the presenter cannot
+// show yet).
+const char* presentSpritesFor(int list);
+// The timing model: DLI steps s[0..n) from scanline `line` at cycle x0, with DMACTL and HSCROL
+// as given (the steps' writes change them): each step's scanline and first cycle (a run's
+// first part's) into lines[] and cycles[]. Returns a loud stop's text, or 0.
+const char* presentTimeDli(int line, int x0, const PresentStep* s, int n, uint8_t& dmactl,
+                           uint8_t& hscrol, uint16_t* lines, uint8_t* cycles);
+// The walk's lines, as the presenter's walk would find them (for the host checks): each
+// scanline's display-list instruction (0-261), whether the line fetched it, and the DLIs'
+// scanlines.
+void presentWalkLines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* dliLines, int n);
 // HPOS and SIZE by scanline, for the collision model: a register's values from the line each
-// takes effect; and the frame's DMACTL, GRACTL and PMBASE from the line each takes effect (the
-// top's, then each DLI's from the line after it).
+// takes effect; and the frame's DMACTL, GRACTL and PMBASE from the line each takes effect, from
+// its top and its DLIs' steps at the presenter's last walk's lines.
 struct PmSeg {
     uint8_t from, value;
 };
@@ -322,8 +369,6 @@ const char* presentPmBegin(const PresentInput& in);
 // first from line 8; and the DMA list, at least one entry, the first from line 8.
 const PmSeg* presentPmSegs(int reg, int& n);
 const PmDma* presentPmDmas(int& n);
-// The DLIs' scanlines, as the walk would find them (for the host checks).
-void presentDliLines(const uint8_t* lines, int n);
 
 // ---- the collision model (collide.cpp, docs/runtime.md "Collisions") ------------------------
 // The player-player and missile-player registers (P0PL-P3PL, M0PL-M3PL) as GTIA accumulates

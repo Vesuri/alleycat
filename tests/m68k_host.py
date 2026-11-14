@@ -512,7 +512,8 @@ class Host:
                 self.counts["rt_pm_store calls"] += 1
                 return False
             return pm_store
-        if name in (chips.INDEXED_R, chips.POINTER_R, chips.INDEXED_W, chips.POINTER_W):
+        if name in (chips.INDEXED_R, chips.POINTER_R, chips.INDEXED_W, chips.POINTER_W,
+                    chips.INDEXED_WT):
             rw = "r" if name in (chips.INDEXED_R, chips.POINTER_R) else "w"
 
             def computed(core):
@@ -534,7 +535,7 @@ class Host:
                 n, a = self.pg.owner(ret)
                 i = self.pg.prog.cfgs[n].insns[a]
                 try:
-                    ok = chips.entry(i.operand, rw) == name
+                    ok = chips.entry(i.operand, rw) == chips.untimed(name)
                 except chips.ChipError:
                     ok = False
                 if not ok:

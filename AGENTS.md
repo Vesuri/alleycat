@@ -151,8 +151,9 @@ the host 6502 core (`tests/os_diff.py`), with its plants. `make test-pace` check
 (`translator/hle.py`) on the host 68000 core against the translated loops they replace, and the
 guest clock (`src/runtime/clock.cpp`) against its definitions (`tests/pace_diff.py`), with
 plants. `make test-present` checks the presenter's host model (`src/runtime/present.cpp`)
-against atari800's frames of the loading screen and the title, and its players and missiles on
-sprites against atari800's on the tapes (`tests/present_diff.py`), with plants.
+against atari800's frames of the loading screen, the title, the alley and the rooms, with their
+DLIs, players and missiles (`tests/present_diff.py`), and its DLI timing model against every
+DLI instruction atari800 runs on the tapes (`tests/dli_timing.py`), with plants.
 `make test-collide` checks the collision model (`src/runtime/collide.cpp`) against every
 collision read atari800 makes on the tapes (`tests/collide_diff.py`), with a shifted-player
 control, plants, and `rt_pm_store` on the host 68000 core (`tests/pm_store_diff.py`).

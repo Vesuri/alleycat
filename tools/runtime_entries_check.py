@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The runtime's chip tables against the translator's register map (make test-amiga).
 
-Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant | --plant-latch]
+Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant | --plant-latch | --plant-timed]
 
 src/runtime/entries.s dispatches indexed and pointer chip accesses (rt_chip_rx, rt_chip_wx)
 through a table per chip and direction, by register index. Each table must name, at every
@@ -10,8 +10,10 @@ the register has no such direction; the page descriptors must carry chips.py's m
 already proves every entry the program references exists; this proves the indexed path reaches
 the same entry as the constant path. Each LATCH and PMLATCH entry must latch at its register's index
 (GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, from the address chips.py gives the
-entry). --plant swaps two GTIA write entries in a copy, --plant-latch moves COLBK's latch to
-COLPF3's, so the check's controls fail.
+entry). A DLI's timed entries (TLATCH, translator/chips.py DLI_TIMED) are the same, one for
+every register of DLI_TIMED but WSYNC, whose antic_w_wsync_t records index $4A. --plant swaps
+two GTIA write entries in a copy, --plant-latch moves COLBK's latch to COLPF3's, --plant-timed
+COLBK's timed latch, so the check's controls fail.
 """
 import re
 import sys
@@ -22,7 +24,9 @@ sys.path.insert(0, str(ROOT))
 from translator import chips  # noqa: E402
 
 TABLE = re.compile(r"^chip_([wr])_(gtia|pokey|pia|antic):$")
-LATCH = re.compile(r"^\s+(?:PM)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
+LATCH = re.compile(r"^\s+(PM|T)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
+WSYNC_T = re.compile(r"^antic_w_wsync_t:\n\s+movem\.l\s+d0-d1,-\(a7\)\n\s+move\.l\s+#4<<16\|\$4a<<8,d0$",
+                     re.M)
 
 
 def latch_index(a):
@@ -38,12 +42,15 @@ def check_latches(text):
             except chips.ChipError:
                 pass
     bad, n = 0, 0
+    timed = set()
     for ln in text.splitlines():
         m = LATCH.match(ln.split(";", 1)[0])
         if not m:
             continue
         n += 1
-        name, got = m.group(1), int(m.group(2), 16)
+        name, got = m.group(2), int(m.group(3), 16)
+        if m.group(1) == "T":
+            timed.add(name)
         if name not in where:
             print(f"entries: FAIL LATCH {name} is no write entry of chips.py")
             bad += 1
@@ -51,6 +58,15 @@ def check_latches(text):
             print(f"entries: FAIL LATCH {name} at ${got:02X}, its register ${where[name]:04X} "
                   f"latches at ${latch_index(where[name]):02X}")
             bad += 1
+    want = set(chips.DLI_TIMED) - {"antic_w_wsync"}
+    if timed != want:
+        print(f"entries: FAIL the TLATCH entries differ from chips.py's DLI_TIMED: "
+              f"{sorted(timed ^ want)}")
+        bad += 1
+    n += 1
+    if not WSYNC_T.search(text):
+        print("entries: FAIL antic_w_wsync_t does not record WSYNC's index $4A")
+        bad += 1
     return bad, n
 PAGES = re.compile(r"^chip_([wr])_pages:$")
 
@@ -123,13 +139,15 @@ def check(text):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if a not in ("--plant", "--plant-latch")]
+    args = [a for a in argv[1:] if a not in ("--plant", "--plant-latch", "--plant-timed")]
     path = Path(args[0]) if args else ROOT / "src/runtime/entries.s"
     text = path.read_text()
     if "--plant" in argv:
         text = text.replace("gtia_w_hposp0,gtia_w_hposp1", "gtia_w_hposp1,gtia_w_hposp0", 1)
     if "--plant-latch" in argv:
-        text = text.replace("LATCH\tgtia_w_colbk,$1a", "LATCH\tgtia_w_colbk,$19", 1)
+        text = text.replace("\tLATCH\tgtia_w_colbk,$1a", "\tLATCH\tgtia_w_colbk,$19", 1)
+    if "--plant-timed" in argv:
+        text = text.replace("TLATCH\tgtia_w_colbk,$1a", "TLATCH\tgtia_w_colbk,$19", 1)
     bad, n = check(text)
     if n == 0 or bad:
         print(f"entries: FAIL {bad} of {n} table entries differ from translator/chips.py")

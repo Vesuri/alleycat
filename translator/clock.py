@@ -4,15 +4,23 @@ cycles in `a5`, and how many.
 - **The count** is the NMOS 6502's base timing of each instruction: no page crossing, a branch
   not taken (`base`). MEASURED by `make feasibility`: it runs 2.4-3.3% under the busy cycles
   atari800 charges, mostly the taken branches; the per-screen factor K of T16 absorbs it.
-- **Where:** a `lea n(a5),a5` at every leader of main code (translator/emit.py's leaders, which
-  end a block at every branch, so a block runs whole once entered or leaves through a runtime
-  stop), for the 6502 cycles of its block. Handler code (T13) does not count.
+- **Where:** a `lea n(a5),a5` at every leader of main code and of the DLIs' handler code
+  (translator/emit.py's leaders, which end a block at every branch, so a block runs whole once
+  entered or leaves through a runtime stop), for the 6502 cycles of its block. The VBI's handler
+  code (T13) does not count. A DLI's count is the presenter's: its timed writes give the
+  handler's cycles at each write, a5 against a5 at its start (chips.DLI_TIMED).
 - **The fold:** a leader whose every predecessor is the JSR just before it (a JSR's return
   point) has no lea; the JSR's block counts it, since the callee returns there or stops (T10).
   Chains fold: the return point's own block may end in such a JSR.
 - **The offset of a read:** a runtime entry that reads the clock (TIMED) takes in d6.w the
   cycles its block, folded chain included, still counts after the instruction, so that the
   entry's guest time is `a5 - d6`, the end of the instruction's own cycles.
+- **A DLI's writes:** in DLI handler code, a store to a register the presenter reads goes to its
+  timed entry (`<entry>_t`, translator/chips.py DLI_TIMED), with d6.w the cycles after the
+  instruction as above; an indexed store to the chips goes to rt_chip_wx_t with them in d6's
+  upper word (its lower word is the address). A store to a register outside DLI_TIMED and
+  DLI_UNTIMED, or a pointer store that may reach the chips, fails generation
+  (translator/emit.py, dli_writes).
 """
 
 from __future__ import annotations
@@ -57,7 +65,7 @@ class Clock:
         g, fl = prog.cfgs[n], prog.fl[n]
         ins = g.insns
         self.lead = prog.leaders(n)
-        hc = prog.handler_code[n]
+        hc = prog.handler_code[n] - prog.dli_code[n]
         preds: dict[int, list[int]] = {}
         for a, i in ins.items():
             if i.mnem not in ENDS and a + i.size in ins:

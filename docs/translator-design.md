@@ -431,7 +431,8 @@ writes are MEASURED and classified ([static map](static-map.md),
   - The deferred VBI starts as the ROM leaves it at `JMP (VVBLKD)`. `a4` is 3 bytes lower
     again, for the dispatch's A, X and Y. I is clear, from stage 2's CLI. MEASURED against the
     ROM by `make test-os` ([runtime](runtime.md), "The VBI").
-- RTI and XITVBV return to the delivery, which restores what it saved.
+- RTI and XITVBV return to the delivery, which restores what it saved. A DLI's handler counts
+  its cycles in `a5` from the interrupted value, for the presenter (T16 point 8).
 - **Nesting, as the Atari's NMIs nest.** On the Atari a DLI's NMI preempts the deferred VBI,
   and the next VBI comes whatever the last one still does. On the Amiga, VERTB and the copper
   interrupt are both level 3, so the delivery lowers the mask:
@@ -522,8 +523,7 @@ the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The owner ch
 three HLE rows and the dropped lag (O10, [design](design.md)). Built: the guest clock
 (`translator/clock.py`), the rows (`translator/hle.py`) and the runtime's timing
 (`src/runtime/clock.cpp`, [runtime](runtime.md), "Pacing"), held by `make test-blocks` and
-`make test-pace`. Not yet run on the target: a paced screen, since the game stops at its first
-DLI before the title (item 20).
+`make test-pace`. Not yet measured on the target: a paced screen's rate (item 22).
 
 **What it rests on.** MEASURED by `make budget` and DERIVED from the code ([source
 inventory](source-inventory.md), "CPU budget"; [external surface](external-surface.md),
@@ -555,16 +555,18 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      leaves the CCR alone, so the flags in flight are safe. It takes 8 cycles.
    - A JSR's return point, when the JSR is its only predecessor, has no lea: the JSR's block
      counts it, since the callee returns there or stops (T10). Such points chain.
-   - Handler code (T13) does not count: it runs per Amiga frame, and K below already accounts
-     for the NTSC interrupts' share.
+   - The VBI's handler code (T13) does not count: it runs per Amiga frame, and K below already
+     accounts for the NTSC interrupts' share. A DLI's handler code counts, for its own writes
+     only (point 8): the delivery restores the interrupted `a5`.
    - **A read's offset.** A runtime entry that reads the clock (VCOUNT, WSYNC, RANDOM, and the
      collision reads and HITCLR, which the collision model places among the scanlines) takes in
      `d6.w` the cycles its block (with the folded points after it) counts after the access's
-     instruction: the access's guest time is `a5 − d6`. Handler code passes 0. The indexed and
-     pointer paths pass 0 too (the end of the block).
+     instruction: the access's guest time is `a5 − d6`. The VBI's handler code passes 0. The
+     indexed and pointer paths pass 0 too (the end of the block).
    - **The oracle:** `make test-blocks` holds every block's change of `a5`, and `a5 − d6` at
-     every clock read, against the base cycles of what the host 6502 core ran, the folds the
-     test finds by its own rule, with the plants `clock-fold` and `clock-read`.
+     every clock read and every DLI's timed write, against the base cycles of what the host 6502
+     core ran, the folds the test finds by its own rule, with the plants `clock-fold` and
+     `clock-read`.
 2. **Guest time.** NTSC machine cycles = the clock × K. K is a per-screen constant: the
    screen's machine cycles over its main code's charged cycles (`make budget`). K includes DMA
    and the NTSC interrupts' share. It also corrects the static count's bias: base timing
@@ -614,14 +616,15 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
 4. **VCOUNT** in main code: the guest time's line. Line = (time mod 29,868) / 114, and VCOUNT
    is the line / 2. Guest NTSC frames run free of the Amiga's 50 Hz VBI, so VCOUNT's phase
    against RTCLOK is not the Atari's. The delay loop's `$66BA` calls keep their NTSC rate.
-5. **WSYNC** in main code moves guest time to the next line's start. In a DLI it belongs to
-   the DLI delivery (item 20).
+5. **WSYNC** in main code moves guest time to the next line's start. In a DLI it is a step of
+   the handler that the presenter's timing model halts to cycle 106 (point 8).
 6. **RANDOM**: POKEY's 17-bit polynomial at the guest machine time, as atari800 reads it: its
    16,385-byte table of the sequence, 8 steps per byte, indexed by the time modulo 131,071.
    SKCTL's low bits clear (POKEY in reset) read `$FF`; AUDCTL's poly9, which the game never
    selects, is a loud stop.
-   - In the deferred VBI, the time is the interrupted guest time plus the Amiga time since the
-     delivery. VCOUNT and WSYNC there are loud stops: the game's VBI makes neither.
+   - In the deferred VBI and in a DLI (where it only feeds AUDF2's sound), the time is the
+     interrupted guest time plus the Amiga time since the delivery. VCOUNT there is a loud stop,
+     and so is WSYNC in the deferred VBI: the game's handlers make neither.
    - Rescue on Fractalus's `rof_pokey_random` steps one place per read instead. That is
      cheaper, but blind to time.
 7. **The oracles:**
@@ -629,9 +632,31 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      replaces, with the same guest clock and VCOUNT: the same `$66BA` calls, exit state and
      clock; the hooks and the wait entries; the clock's functions against their definitions;
      with plants;
-   - on the A500 (not yet run, item 20): passes a second per screen against `make budget`'s
+   - on the A500 (not yet run, item 22): passes a second per screen against `make budget`'s
      NTSC rate, and the `$66BA` calls a frame against 0.83, where the load is under 100%. The
      runtime's report prints both counts.
+
+8. **A DLI's writes** (built; the owner's timing model, O11 in [design](design.md)). The
+   presenter places a DLI's writes by atari800's line timing ([runtime](runtime.md), "The
+   DLIs"), from the cycles the handler has run at each write:
+   - The delivery keeps `a5` as interrupted and saves it (`rt_dli_a5`); the handler's leas count
+     on it. The handler's code is the closure of the DLI handlers (`emit.Program.dli_code`),
+     disjoint from the VBI's (else generation fails).
+   - A store the presenter reads (`translator/chips.py` DLI_TIMED: HPOS, SIZE, the colours,
+     PRIOR, GRACTL, ANTIC's DMACTL, CHACTL, HSCROL, VSCROL, PMBASE, CHBASE and WSYNC) calls its
+     timed entry `<entry>_t` with `d6.w` the cycles after it, as a clock read; it must be a
+     4-cycle absolute store. An indexed chip store (5 cycles, STA abs,X or abs,Y) calls
+     `rt_chip_wx_t` with the count in `d6`'s upper word, the address in its lower. The entry
+     latches and records the write, its end at `a5 − d6 − rt_dli_a5`.
+   - POKEY's sound registers stay untimed. A store to any other chip register, or one through
+     a pointer that may reach the chips, fails generation; an indexed store the presenter does
+     not read, and a pointer store that reaches the chips, stop at run time.
+   - The A500's handler starts at a nominal cycle of its line (`kPresentDliX0`, 32: the NMI's 7
+     cycles and the OS dispatch's 11 after cycle 14), with base cycles: a write's line can
+     differ from atari800's where page crossings, taken branches or the NMI's own cycle move
+     it across cycle 28. `make test-present` reports that share per handler (96.4–99.9% of the
+     writes on the tapes) and holds the exact model, fed atari800's cycles, to every traced
+     instruction.
 
 **Its cost, MEASURED by `make feasibility --clock`** from the emitted leas (`cycles.csv`'s
 `clock` column, in the load). K is the screen's NTSC machine cycles per counted cycle, main

@@ -44,6 +44,7 @@ real_unmask = L.UNMASK
 real_emit_mover = E.Mover
 real_atomic = Q.atomic
 real_timed = E.Program.timed
+real_dli_writes = E.Program.dli_writes
 
 
 def any_return_folds(x, preds, ins):
@@ -56,6 +57,13 @@ def late_read(self, n, a, lines, lab):
     out, cold = real_timed(self, n, a, lines, lab)
     return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
                    lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln) for ln in out], cold
+
+
+def late_dli_write(self, n, a, lines):
+    """A DLI's timed write's count one cycle off."""
+    return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
+                   lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln)
+            for ln in real_dli_writes(self, n, a, lines)]
 
 
 def text_plant(fn):
@@ -214,6 +222,8 @@ PLANTS = [
      lambda: patched(CK.Clock, "folds", any_return_folds)),
     ("clock-read", "program", "a clock read's d6 one cycle off (T16)",
      lambda: patched(E.Program, "timed", late_read)),
+    ("dli-write", "program", "a DLI's timed write's count one cycle off (T16)",
+     lambda: patched(E.Program, "dli_writes", late_dli_write)),
     ("no-mask", "gen", "the RTCLOK shifts lowered without the mask (T13)",
      lambda: patched(Q, "atomic", lambda prog, n="game": set())),
     ("one-flag", "host", "one executed game CLC before an ADC lowered as SEC",

@@ -8,10 +8,13 @@ DMA fetches them (SPRxPOS and SPRxCTL, then a DATA and DATB word a line from VST
 the next control words), with SPRxPOS moves in the display taking effect from their line; a pixel
 of sprite n with colour v shows COLOR16 + 4 * (n / 2) + v, in front of the playfield (BPLCON2
 $0024), sprite 0 in front of the others, and only inside the display window (OCS). HSTART is
-$80 + x for the window's playfield pixel x (AmigaXDev's hardware reference, MEASURED there).
+$80 + x for the window's pixel x (AmigaXDev's hardware reference, MEASURED there). BPLCON1
+delays the odd planes' data by its bits 0-3 and the even planes' by bits 4-7, from the line its
+MOVE takes effect; the delayed pixels before a line's data are 0 (INFERRED: the shifter has
+emptied since the last line's last word, which the presenter keeps 0).
 The result is the 384 x 240 frame atari800 writes, as 12-bit OCS colours and as colour indexes:
-Atari scanline s (8-247) is Amiga line 44 + s - 8, and the 320-pixel display window is frame x
-32-351; outside it, the border shows COLOR00.
+Atari scanline s (8-247) is Amiga line 44 + s - 8, and the 336-pixel display window is frame x
+24-359, 42 bytes a plane a line; outside it, the border shows COLOR00.
 
 Used by tests/present_diff.py on the host model and by tools/amiga_present_check.py on the A500's
 chip memory, through a `read(address, length)` of chip memory.
@@ -19,7 +22,9 @@ chip memory, through a `read(address, length)` of chip memory.
 
 W, H = 384, 240
 TOP = 44                    # the Amiga line of frame row 0
-X0 = 32                     # the frame x of the display window's first pixel
+X0 = 24                     # the frame x of the display window's first pixel
+WIDTH = 336                 # the window's pixels
+ROW = WIDTH // 8            # a plane's bytes a line
 
 # the registers the presenter writes (custom chip offsets)
 DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP = 0x08E, 0x090, 0x092, 0x094
@@ -120,8 +125,8 @@ def frame(read, start):
     for line in sorted(k for k in by_line if k < TOP):
         for reg, v in by_line[line]:
             regs[reg] = v
-    want = {DIWSTRT: (TOP << 8) | 0x81, DIWSTOP: ((TOP + H) & 0xFF) << 8 | 0xC1,
-            DDFSTRT: 0x38, DDFSTOP: 0xD0, BPLCON1: 0, BPL1MOD: 0, BPL2MOD: 0}
+    want = {DIWSTRT: (TOP << 8) | 0x81, DIWSTOP: ((TOP + H) & 0xFF) << 8 | 0xD1,
+            DDFSTRT: 0x38, DDFSTOP: 0xD8, BPLCON1: 0, BPL1MOD: 0, BPL2MOD: 0}
     for reg, v in want.items():
         if regs.get(reg) != v:
             raise DecodeError(f"register ${reg:03X} is {regs.get(reg)}, the geometry needs ${v:04X}")
@@ -151,22 +156,25 @@ def frame(read, start):
                     ptr[p] = (v << 16) | (ptr[p] & 0xFFFF)
                 else:
                     ptr[p] = (ptr[p] & 0xFFFF0000) | v
-            if reg in (DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP, BPLCON1, BPL1MOD, BPL2MOD):
+            if reg in (DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP, BPL1MOD, BPL2MOD):
                 raise DecodeError(f"register ${reg:03X} changes in the display, at line {line}")
         con0 = regs.get(BPLCON0, 0)
         if con0 & 0x8C00:
             raise DecodeError(f"BPLCON0 ${con0:04X}: not lowres single playfield")
         n = (con0 >> 12) & 7
-        data = [read(ptr[p], 40) for p in range(n)]
+        data = [read(ptr[p], ROW) for p in range(n)]
         for p in range(n):
-            ptr[p] += 40
+            ptr[p] += ROW
+        con1 = regs.get(BPLCON1, 0)
+        delay = [(con1 >> (4 if p & 1 else 0)) & 15 for p in range(n)]
         colours = [regs.get(COLOR00 + 2 * i, 0) & 0xFFF for i in range(32)]
         rrow, irow, srow = [colours[0]] * W, [-1] * W, [0] * W
-        for x in range(320):
-            byte, bit = x >> 3, 7 - (x & 7)
+        for x in range(WIDTH):
             c = 0
             for p in range(n):
-                c |= ((data[p][byte] >> bit) & 1) << p
+                d = x - delay[p]
+                if d >= 0:
+                    c |= ((data[p][d >> 3] >> (7 - (d & 7))) & 1) << p
             rrow[X0 + x] = colours[c]
             irow[X0 + x] = c
         for sn in range(7, -1, -1):         # sprite 0 last: in front
@@ -178,8 +186,8 @@ def frame(read, start):
                 v = ((db >> (15 - k)) & 1) << 1 | ((da >> (15 - k)) & 1)
                 if not v:
                     continue
-                x = hstart + k - 0x80       # the window's playfield pixel
-                if not 0 <= x < 320:
+                x = hstart + k - 0x80       # the window's pixel
+                if not 0 <= x < WIDTH:
                     continue
                 reg = 16 + 4 * (sn >> 1) + v
                 rrow[X0 + x] = colours[reg]

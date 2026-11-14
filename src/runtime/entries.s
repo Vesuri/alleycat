@@ -13,6 +13,38 @@
 	xdef	os_siov,os_setvbv,os_xitvbv
 	xdef	rt_chip_rx,rt_chip_wx,rt_ind_r8,rt_ind_w8
 	xdef	rt_chip_latch,rt_level3,rt_level1,rt_level2,rt_os_level1,rt_os_level2,rt_irq_owed,rt_os_regs
+	xdef	antic_w_chactl_t
+	xdef	antic_w_chbase_t
+	xdef	antic_w_dmactl_t
+	xdef	antic_w_hscrol_t
+	xdef	antic_w_pmbase_t
+	xdef	antic_w_vscrol_t
+	xdef	antic_w_wsync_t
+	xdef	gtia_w_colbk_t
+	xdef	gtia_w_colpf0_t
+	xdef	gtia_w_colpf1_t
+	xdef	gtia_w_colpf2_t
+	xdef	gtia_w_colpf3_t
+	xdef	gtia_w_colpm0_t
+	xdef	gtia_w_colpm1_t
+	xdef	gtia_w_colpm2_t
+	xdef	gtia_w_colpm3_t
+	xdef	gtia_w_gractl_t
+	xdef	gtia_w_hposm0_t
+	xdef	gtia_w_hposm1_t
+	xdef	gtia_w_hposm2_t
+	xdef	gtia_w_hposm3_t
+	xdef	gtia_w_hposp0_t
+	xdef	gtia_w_hposp1_t
+	xdef	gtia_w_hposp2_t
+	xdef	gtia_w_hposp3_t
+	xdef	gtia_w_prior_t
+	xdef	gtia_w_sizem_t
+	xdef	gtia_w_sizep0_t
+	xdef	gtia_w_sizep1_t
+	xdef	gtia_w_sizep2_t
+	xdef	gtia_w_sizep3_t
+	xdef	rt_chip_wx_t
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -128,6 +160,7 @@
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
+	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx
 	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
 	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
 	xref	rt_coll_dirty
@@ -555,6 +588,7 @@ rt_level3:
 	bmi.w	.back
 	bne.w	.stop
 	jsr	rt_present_top		; the frame's registers, if the VBI's delivery has not yet
+	jsr	rt_present_dli_begin	; the DLI's steps: its jumps first (present.cpp)
 	movea.l	a7,a0			; the guest's registers: as interrupted, or in the presenter the
 	tst.b	rt_vbi_native		; ones the VBI interrupted, with their D
 	beq.s	.guest
@@ -580,6 +614,7 @@ rt_level3:
 	move.b	VB_SAVED+1(a0),d7	; the interrupted SR's X: C
 	andi.b	#$10,d7
 	move.w	d7,ccr
+	move.l	a5,rt_dli_a5		; the handler's count starts here (its timed writes)
 	jsr	(a1)
 	sf	g_inDli
 	move.b	rt_dli_irq,rt_in_irq	; back in the deferred VBI, or out of the handlers
@@ -699,16 +734,23 @@ stop_text5:	dc.b	"rt_ind_r8: a ROM read",0
 	section	.text,code
 
 ; A store at $C000 and above: the chip page goes to its register; a store into ROM stops.
+; In a DLI, a chip store through a pointer stops: the presenter does not place it.
 rt_ind_w8:
 	cmpi.w	#$d000,d6
 	bcs.s	.rom
 	cmpi.w	#$d800,d6
-	bcs.w	rt_chip_wx
+	bcc.s	.rom
+	tst.b	g_inDli
+	beq.w	rt_chip_wx
+	move.w	d6,a0
+	lea	stop_text7,a1
+	bra.w	stop_access
 .rom:	move.w	d6,a0
 	lea	stop_text6,a1
 	bra.w	stop_access
 	section	.data,data
 stop_text6:	dc.b	"rt_ind_w8: a store into ROM",0
+stop_text7:	dc.b	"rt_ind_w8: a chip store through a pointer in a DLI",0
 	even
 	section	.text,code
 
@@ -790,6 +832,85 @@ PMLATCH	macro
 	LATCH	antic_w_pmbase,$47
 	LATCH	antic_w_chbase,$49
 	LATCH	antic_w_nmires,$4f
+
+; A DLI's writes the presenter places (translator/chips.py DLI_TIMED, T16): the timed entry
+; latches as the untimed one (HPOS and SIZE without rt_present_pm: the step carries them) and
+; records the write at the handler's count, a5 - d6.w against a5 at its start (rt_dli_a5), the
+; end of its 4 cycles (present.cpp, rt_present_dli_w). WSYNC's only records: the presenter
+; halts the handler to cycle 106 (presentTimeDli).
+TLATCH	macro		; \1 the untimed entry, \2 the latch index
+\1_t:	move.b	d7,rt_chip_latch+\2
+	movem.l	d0-d1,-(a7)
+	move.l	#4<<16|\2<<8,d0
+	bra.w	dli_record
+	endm
+	TLATCH	gtia_w_hposp0,$00
+	TLATCH	gtia_w_hposp1,$01
+	TLATCH	gtia_w_hposp2,$02
+	TLATCH	gtia_w_hposp3,$03
+	TLATCH	gtia_w_hposm0,$04
+	TLATCH	gtia_w_hposm1,$05
+	TLATCH	gtia_w_hposm2,$06
+	TLATCH	gtia_w_hposm3,$07
+	TLATCH	gtia_w_sizep0,$08
+	TLATCH	gtia_w_sizep1,$09
+	TLATCH	gtia_w_sizep2,$0a
+	TLATCH	gtia_w_sizep3,$0b
+	TLATCH	gtia_w_sizem,$0c
+	TLATCH	gtia_w_colpm0,$12
+	TLATCH	gtia_w_colpm1,$13
+	TLATCH	gtia_w_colpm2,$14
+	TLATCH	gtia_w_colpm3,$15
+	TLATCH	gtia_w_colpf0,$16
+	TLATCH	gtia_w_colpf1,$17
+	TLATCH	gtia_w_colpf2,$18
+	TLATCH	gtia_w_colpf3,$19
+	TLATCH	gtia_w_colbk,$1a
+	TLATCH	gtia_w_prior,$1b
+	TLATCH	gtia_w_gractl,$1d
+	TLATCH	antic_w_dmactl,$40
+	TLATCH	antic_w_chactl,$41
+	TLATCH	antic_w_hscrol,$44
+	TLATCH	antic_w_vscrol,$45
+	TLATCH	antic_w_pmbase,$47
+	TLATCH	antic_w_chbase,$49
+antic_w_wsync_t:
+	movem.l	d0-d1,-(a7)
+	move.l	#4<<16|$4a<<8,d0
+dli_record:				; d0 the cycles and the index, d7.b the value; d0-d1 saved
+	move.b	d7,d0
+	move.l	d0,-(a7)
+	move.l	a5,d0
+	sub.l	rt_dli_a5,d0
+	moveq	#0,d1
+	move.w	d6,d1
+	sub.l	d1,d0
+	move.l	d0,-(a7)
+	jsr	rt_present_dli_w
+	addq.l	#8,a7
+	movem.l	(a7)+,d0-d1
+	rts
+; A DLI's indexed chip store (STA abs,X or abs,Y: 5 cycles): d6.w the address, d6's upper word
+; the count after it. The register's entry, then rt_present_dli_wx places or refuses it.
+rt_chip_wx_t:
+	move.l	d6,-(a7)
+	bsr.w	rt_chip_wx
+	move.l	(a7)+,d6
+	movem.l	d0-d1,-(a7)
+	moveq	#0,d0
+	move.w	d6,d0
+	move.l	d0,-(a7)
+	swap	d6
+	move.l	a5,d0
+	sub.l	rt_dli_a5,d0
+	moveq	#0,d1
+	move.w	d6,d1
+	sub.l	d1,d0
+	move.l	d0,-(a7)
+	jsr	rt_present_dli_wx
+	addq.l	#8,a7
+	movem.l	(a7)+,d0-d1
+	rts
 
 ; NMIEN: the VBI's and the DLIs' gates read the latch (VbiDelivery.cpp).
 antic_w_nmien:
@@ -1169,6 +1290,8 @@ rt_in_irq:	ds.b	1		; a handler runs inside the level-3 interrupt: a stop unwinds
 rt_vbi_busy:	ds.b	1		; the deferred VBI or the presenter runs, at IPL 2
 rt_vbi_native:	ds.b	1		; the presenter runs: no guest register is live
 rt_vbi_nested:	ds.b	1		; a VBI in the presenter's conversions runs
+	even
+rt_dli_a5:	ds.l	1		; a5 at the DLI handler's start
 rt_dli_irq:	ds.b	1		; rt_in_irq and g_inVbi as the DLI found them
 rt_dli_vbi:	ds.b	1
 	even

@@ -3,8 +3,8 @@
 # tape (tests/collide_diff.py, docs/runtime.md "Collisions").
 #  1. src/runtime/collide.cpp and present.cpp built for the host with tests/present_shim.cpp and
 #     tests/collide_shim.cpp: build/collide/libcollide.dylib.
-#  2. The reference: every tape of reference/tapes.txt to its last state with the io, irq and ram
-#     traces (OUTDIR/ref/TAPE).
+#  2. The reference: every tape of reference/tapes.txt to its last state with the io, irq, ram
+#     and dli traces (OUTDIR/ref/TAPE).
 #  3. tests/collide_diff.py on each tape: every collision read must match.
 #  4. The control: HPOSP0 one colour clock right must make some read differ.
 #  5. The plants: collide.cpp and present.cpp with one deliberate error each; each must fail on
@@ -35,11 +35,12 @@ while read -r name input stops frames; do
 	tapes="$tapes $name"
 	dir="$out/ref/$name"
 	last="${stops##*,}"
-	if [ -f "$dir/$last/ram.bin" ] && [ -f "$dir/ram.trace" ] && [ -f "$dir/io.log" ]; then continue; fi
+	if [ -f "$dir/$last/ram.bin" ] && [ -f "$dir/ram.trace" ] && [ -f "$dir/io.log" ] &&
+		[ -f "$dir/trace-dli.bin" ]; then continue; fi
 	in="-"
 	[ "$input" = "-" ] || in="$root/reference/input/$input"
 	REF_VIDEO=ntsc "$root/tools/atari800/ref_run.sh" "$dir" "$stops" "$in" --max-frames "$frames" \
-		--trace io,irq,ram > "$dir.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir.log)"; exit 1; }
+		--trace io,irq,ram,dli > "$dir.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir.log)"; exit 1; }
 done < reference/tapes.txt
 
 # diff_run NAME LIB [options]: every tape into OUTDIR/NAME.log; 0 when every tape ends ok (with
@@ -106,6 +107,7 @@ plant extent-narrow collide.cpp 'hi[n] = xmax[n] + width[n] < kClockHi ? xmax[n]
 plant span-narrow collide.cpp 'width = 8 << (' 'width = 4 << ('
 plant run-pos collide.cpp 'int next = o.pos + 1 < o.posEnd ? o.pos[1].from : kLast;' 'int next = kLast;'
 plant pm-before-vbi present.cpp 'line = c.shown ? 255 : kPresentFirst;' 'line = kPresentFirst;'
+plant dli-placed present.cpp 's_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0)' 's_tLine[i] + 2'
 
 # rt_pm_store on the host 68000 core, and its plants
 if python3 tests/pm_store_diff.py --tmp "$out" > "$out/pm-store.log" 2>&1; then

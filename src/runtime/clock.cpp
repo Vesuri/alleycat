@@ -140,9 +140,9 @@ extern "C" uint8_t rt_clock_random(uint32_t a5, uint32_t d6)
     g_pace.randoms++;
     if (rt_chip_latch[0x28] & 0x80)         // AUDCTL: poly9, never selected (external-surface.md)
         rt_stop_service("RANDOM read with AUDCTL's poly9 selected");
-    if (g_inDli)
-        rt_stop_service("RANDOM read in a DLI");
-    if (g_inVbi)
+    // in the deferred VBI and in a DLI (where it only feeds AUDF2's sound), at the delivery's
+    // guest time and the real time since: main code's a5 is not theirs
+    if (g_inVbi || g_inDli)
         return clockRandom(timeAdd(g_guest, timeScale(timeDiff(realNow(), g_realAtDelivery),
                                                        0x10000)));
     return clockRandom(guestTime(a5, (uint16_t)d6));
@@ -154,7 +154,7 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
     if (g_inVbi)
         rt_stop_service("WSYNC written in the deferred VBI");
     if (g_inDli)
-        rt_stop_service("WSYNC written in a DLI");
+        rt_stop_service("WSYNC written in a DLI, not by its timed entry (antic_w_wsync_t)");
     GuestTime t = guestTime(a5, (uint16_t)d6);
     GuestTime next = {t.cyc - mod16(t.cyc, kLine) + kLine, 0};
     // g_guest moves by next - t, so that the same a5 - d6 gives next
@@ -165,17 +165,20 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
 
 // An HPOS or SIZE write: main code's at the guest time's scanline and cycle in its NTSC frame,
 // that of a5 (its block's end: at most 40 counted cycles after the write, under one scanline at
-// the largest K; tools/pm_write_lag.py), with the VBI masked; a handler's by presentPmHandler.
+// the largest K; tools/pm_write_lag.py), with the VBI masked; the deferred VBI's into the frame's
+// top (presentPmVbi). A DLI's are its steps (its timed entries, or rt_chip_wx_t after this).
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
 {
     uint8_t reg = (uint8_t)(regval >> 8), value = (uint8_t)regval;
-    if (g_inVbi || g_inDli) {
-        presentPmHandler(g_inDli, reg, value);
+    if (g_inDli)
+        return;
+    if (g_inVbi) {
+        presentPmVbi(reg, value);
         return;
     }
     uint16_t f = mod16(guestTime(a5, 0).cyc, kFrame);
     uint16_t line = div16(f, kLine);
-    presentPmWrite(kPresentMain, line, f - line * kLine, reg, value);
+    presentPmWrite(line, f - line * kLine, reg, value);
 }
 
 // ---- the collision model's entries (collide.cpp; entries.s, with the VBI masked) -----------

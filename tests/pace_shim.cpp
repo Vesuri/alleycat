@@ -26,14 +26,14 @@ GuestTime realNow() { return s_real; }
 
 // the presenter's side of rt_present_pm: the last write it was given
 static int s_pm[6];
-void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value)
+void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value)
 {
-    int w[6] = {1, dli, line, cycle, reg, value};
+    int w[6] = {1, 0, line, cycle, reg, value};
     memcpy(s_pm, w, sizeof w);
 }
-void presentPmHandler(bool dli, uint8_t reg, uint8_t value)
+void presentPmVbi(uint8_t reg, uint8_t value)
 {
-    int w[6] = {2, dli, 0, 0, reg, value};
+    int w[6] = {2, 0, 0, 0, reg, value};
     memcpy(s_pm, w, sizeof w);
 }
 
@@ -79,7 +79,9 @@ void pace_set(uint32_t gcyc, uint16_t gfrac, uint32_t k16, uint32_t rcyc, uint16
     s_real.frac = rfrac;
     rt_chip_latch[0x2F] = skctl;
     g_inVbi = in_vbi;
+    g_inDli = 0;
 }
+void pace_set_dli(uint8_t in_dli) { g_inDli = in_dli; }
 // guest cyc, frac, k16, real cyc, frac, the last wait's target cyc and frac, the waits
 void pace_get(uint32_t* out)
 {
@@ -106,7 +108,7 @@ void pace_scale(int32_t c, uint32_t k16, uint32_t* out)
     out[1] = t.frac;
 }
 // rt_present_pm (an HPOS or SIZE write) in main code, the deferred VBI or a DLI: what it gave
-// the presenter: 1 presentPmWrite or 2 presentPmHandler, then its arguments
+// the presenter: 1 presentPmWrite or 2 presentPmVbi, then its arguments (0: none, a DLI's)
 void pace_pm(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, int* out)
 {
     g_inVbi = in_vbi;

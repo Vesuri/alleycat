@@ -162,6 +162,7 @@ test-amiga: $(REFRUN) $(ATR)
 	python3 tools/runtime_entries_check.py
 	! python3 tools/runtime_entries_check.py --plant > /dev/null
 	! python3 tools/runtime_entries_check.py --plant-latch > /dev/null
+	! python3 tools/runtime_entries_check.py --plant-timed > /dev/null
 	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)
 	bash tools/amiga_quit.sh

@@ -1,38 +1,41 @@
 #!/usr/bin/env python3
 """The presenter's host model against atari800's frames (make test-present, docs/runtime.md
-"The presenter").
+"The presenter" and "The DLIs").
 
 For each reference frame state (a `frame` state: its RAM and chip latch at the frame's line 0,
 frame.bin, the colour bytes atari800 drew for that frame, and pm.bin, each scanline's players
 and missiles as GTIA drew them, with the objects on each colour clock):
 
 1. The presenter's input, as the A500's delivery gives it, rebuilt from the reference's traces of
-   that frame (io.log, irq.log): the latch after the writes before the frame's first DLI, as the
-   VBI leaves it, and the latch after the writes up to each next NMI, for each DLI; and the HPOS
-   and SIZE writes, the VBI's into the top, a DLI handler's as that DLI's, main code's at their
-   line and cycle (presentPmWrite), told apart by the interrupts' entries and RTIs. PM memory is
-   given as ANTIC fetched it on each line (pm.bin's GRAFP0-3 and GRAFM): the game rewrites it
-   while the frame is drawn, and the A500 reads it at the next VBI.
+   that frame (io.log, irq.log, trace-dli.bin): the latch after the writes before the frame's
+   first DLI, as the VBI leaves it; each DLI from the latch as the code before it left it, its
+   steps exact from its NMI (tests/dli_trace.py: every instruction at atari800's cycles, from the
+   NMI's first cycle); and main code's HPOS and SIZE writes at their line and cycle
+   (presentPmWrite), told apart by the interrupts' entries and RTIs. PM memory is given as ANTIC
+   fetched it on each line (pm.bin's GRAFP0-3 and GRAFM): the game rewrites it while the frame
+   is drawn, and the A500 reads it at the next VBI.
 2. src/runtime/present.cpp, built for the host (tests/present_shim.cpp), presents it.
 3. tools/copper_decode.py decodes the copper list, the planes and the sprites into the frame, as
    12-bit colours, colour indexes and the sprites on each pixel.
-4. Compared with frame.bin, pixel by pixel:
+4. Compared with frame.bin, pixel by pixel over atari800's visible columns, frame x 24-359 (it
+   writes 0 outside them, MEASURED), which the A500's display window shows:
    - the colour bytes: each pixel's index through the presenter's colour changes, against
      atari800's byte (GTIA ignores bit 0);
    - the 12-bit colours: the copper's, against kAtariPalette of atari800's byte;
-   and the objects on each pixel of the display window (frame x 32-351), the sprites' as the
+   and the objects on each pixel of the window, the sprites' as the
    presenter maps them, against pm.bin's: the sprite words and positions. A copper line may
    hold no more than MOVE_BUDGET MOVEs after its WAIT in the display.
 5. The marks (T9): a second frame with no marks converts nothing and builds nothing; a marked
    screen byte or glyph converts again the slots that show it, and the frame equals one
    presented from scratch.
-6. The colours alone: the frame again, unmarked, with every colour register of the top and of
-   each DLI changed, builds the copper list alone (recoloured, nothing converted), and equals
-   the frame presented from scratch with those colours.
+6. The colours alone: the frame again, unmarked, with every colour register of the top, of each
+   DLI's latch and of the DLIs' colour writes changed, builds the copper list alone
+   (recoloured, nothing converted), and equals the frame presented from scratch with those
+   colours.
 
---sprites STATE,...: frames whose playfield the presenter cannot show yet (the rooms' HSCROL):
-the sprites alone (presentSpritesFor, with the reference's DLI lines), steps 1-4 on the pixels a
-player or missile covers.
+--sprites STATE,...: frames whose playfield the presenter cannot show yet (the love screen's
+VSCROL): the sprites alone (presentSpritesFor, at the walk's lines from the trace's display-list
+fetches), steps 1-4 on the pixels a player or missile covers.
 
 usage: present_diff.py LIB REFDIR [STATE...] [--sprites STATE,...] [--expect-fail]
 Last line "present: ok (...)" or "present: FAIL ...".
@@ -44,11 +47,13 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import copper_decode  # noqa: E402
+import dli_trace  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W, H = copper_decode.W, copper_decode.H
-PLANE = 240 * 40
+PLANE = 240 * 42
 COLOURS = 16                # the presenter's colour indexes (runtime.h, kPresentColours)
 SPRITE_WORDS = 2 + 2 * 240 + 2
 # The colour index of each sprite colour register (present.cpp's kColourReg)
@@ -56,7 +61,7 @@ REG_ENTRY = {17: 6, 18: 7, 21: 8, 22: 9, 25: 10, 26: 11, 27: 12, 29: 13, 30: 14,
 # pm.bin: per scanline 8-247, 32 bytes of registers, then the objects on each colour clock from
 # colour clock 32 (tools/atari800/refrun.c)
 PM_REGS, PM_REC = 32, 32 + 192
-X_WINDOW = (32, 352)        # the A500's display window, in frame x
+X_WINDOW = (24, 360)        # the A500's display window, in frame x
 # The MOVEs a copper line holds after its WAIT (h $07) before the window's first pixel, colour
 # clock 64: a MOVE takes 4 colour clocks (INFERRED from the Hardware Reference Manual's copper
 # timing, two memory cycles a word on alternate cycles), so 14, less one for the WAIT's wake-up.
@@ -112,21 +117,19 @@ def frame_events(refdir, frame):
 
 
 def inputs(refdir, state):
-    """The latch as the VBI leaves it, and after each DLI; the DLIs' scanlines."""
+    """The latch as the VBI leaves it (before the frame's first DLI), the latch as each DLI's
+    NMI finds it, and the DLIs' scanlines."""
     d = os.path.join(refdir, state)
     info = dict(l.split(None, 1) for l in open(os.path.join(d, "info.txt")).read().splitlines())
     if info["reason"] != "frame":
         raise SystemExit(f"present: {state} is not a frame state")
     frame = int(info["frame"])
     latch = read_latch(os.path.join(d, "chips.txt"))
-    top, dlis, lines = None, [], []
+    starts, lines = [], []
     for _, kind, a, v in frame_events(refdir, frame):
         if kind == 0:
             if v & 0x80:                        # NMIST: a DLI
-                if top is None:
-                    top = bytes(latch)
-                else:
-                    dlis.append(bytes(latch))
+                starts.append(bytes(latch))
                 lines.append(a)
             else:                               # the VBI: the frame's display is over
                 break
@@ -134,11 +137,8 @@ def inputs(refdir, state):
         i = latch_index(a)
         if i is not None:
             latch[i] = v
-    if top is None:
-        top = bytes(latch)
-    else:
-        dlis.append(bytes(latch))
-    return frame, top, dlis, lines
+    top = starts[0] if starts else bytes(latch)
+    return frame, top, starts, lines
 
 
 def frame_trace(refdir, frames):
@@ -168,54 +168,40 @@ STORE_CYCLES = {0x8C: 4, 0x8D: 4, 0x8E: 4, 0x99: 5, 0x9D: 5, 0x81: 6, 0x91: 6}
 
 
 def pm_inputs(refdir, state, frame, ram):
-    """The HPOS and SIZE registers the VBI leaves (latch index: value); the frame's writes outside
-    the VBI as presentPmWrite takes them: (dli or 0xFF, WSYNCs or line, cycle, register, value);
-    and the DLIs that write a colour register after a WSYNC, whose colours show a line later than
-    the presenter's DLI model (item 20)."""
-    top, writes, late = {}, [], set()
-    stack, dlis = [], 0
+    """The HPOS and SIZE registers the VBI leaves (latch index: value), and main code's writes
+    as presentPmWrite takes them: (line, cycle, register, value). A DLI's come with its steps."""
+    top, writes = {}, []
+    stack = []
     for _, _, kind, f in frame_trace(refdir, (frame - 1, frame)):
         fr = int(f["frame"])
         if kind == "nmi":
             nmist = int(f["nmist"][1:], 16)
             if fr == frame and nmist & 0x40:       # the frame's VBI: its display is over
                 break
-            if nmist & 0x80:
-                stack.append(["dli", dlis if fr == frame else None, 0])
-                if fr == frame:
-                    dlis += 1
-            else:
-                stack.append(["vbi", None, 0])
+            stack.append("dli" if nmist & 0x80 else "vbi")
         elif kind in ("irq", "brk"):
-            stack.append([kind, None, 0])
+            stack.append(kind)
         elif kind == "rti":
             if stack:
                 stack.pop()
         elif kind == "w" and fr == frame:
             a = int(f["addr"][1:], 16)
-            ctx, k, wsyncs = stack[-1] if stack else ("main", None, 0)
-            if a == 0xD40A and ctx == "dli":
-                stack[-1][2] += 1
-                continue
-            if a & 0xFF00 == 0xD000 and 0x12 <= (a & 0x1F) <= 0x1B and ctx == "dli" and wsyncs:
-                late.add(k)
+            ctx = stack[-1] if stack else "main"
             if a & 0xFF00 != 0xD000 or (a & 0x1F) > 0x0C:
                 continue
             reg, v = a & 0x1F, int(f["value"][1:], 16)
             if ctx == "vbi":
                 top[reg] = v
-            elif ctx == "dli":
-                writes.append((k, wsyncs, 0, reg, v))
             elif ctx == "main":
                 pc = int(f["pc"][1:], 16)
                 if ram[pc] not in STORE_CYCLES:
                     raise SystemExit(f"present: {state}: an HPOS or SIZE write by opcode "
                                      f"${ram[pc]:02X} at ${pc:04X}")
                 start = int(f["cycle"]) - STORE_CYCLES[ram[pc]]
-                writes.append((0xFF, int(f["line"]), start, reg, v))
-            else:
+                writes.append((int(f["line"]), start, reg, v))
+            elif ctx != "dli":
                 raise SystemExit(f"present: {state}: an HPOS or SIZE write in an {ctx} handler")
-    return top, writes, late
+    return top, writes
 
 
 def pm_records(refdir, state):
@@ -271,6 +257,30 @@ def pm_compare(cover, recs):
     return bad, n, outside, rows
 
 
+class Input:
+    """A frame's presenter input: the top, each DLI (the latch as its NMI finds it, its start
+    cycle, its steps (kind, latch index, value, cycles)), and main code's HPOS and SIZE writes."""
+
+    def __init__(self, top, dlis, pm):
+        self.top, self.dlis, self.pm = top, dlis, pm
+
+    def recoloured(self):
+        """Every colour register changed: COLPF0-3 and COLBK in the top, in each DLI's latch, and
+        in the DLIs' writes."""
+        def latch(lt):
+            b = bytearray(lt)
+            for i in COLOUR_REGS:
+                b[i] ^= 0x24
+            return bytes(b)
+        dlis = [(latch(lt), x0, [(k, r, v ^ 0x24 if k == dli_trace.KIND_WRITE and r in COLOUR_REGS
+                                  else v, c) for k, r, v, c in st])
+                for lt, x0, st in self.dlis]
+        return Input(latch(self.top), dlis, self.pm)
+
+
+COLOUR_REGS = (0x16, 0x17, 0x18, 0x19, 0x1A)
+
+
 class Lib:
     def __init__(self, path):
         L = ctypes.CDLL(path)
@@ -279,7 +289,6 @@ class Lib:
         L.present_planes.restype = ctypes.POINTER(ctypes.c_uint8)
         L.present_copper.restype = ctypes.POINTER(ctypes.c_uint16)
         L.present_marked.restype = ctypes.c_uint8
-        self.L = L
         L.present_sprites.restype = ctypes.POINTER(ctypes.c_uint16)
         L.present_sprites_for.restype = ctypes.c_char_p
         self.L = L
@@ -287,33 +296,41 @@ class Lib:
         self.copper_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_copper_chip"))
         self.sprites_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_sprites_chip"))
 
-    def present(self, ram, top, dlis, mark_all, list_=0, pm=()):
+    def present(self, ram, inp, mark_all, list_=0):
         buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(ram)
         self.L.present_memory(buf, 1 if mark_all else 0)
-        return self.run(top, dlis, list_, pm)
+        return self.run(inp, list_)
 
-    def collect(self, top, dlis, pm):
-        self.L.present_top((ctypes.c_uint8 * 0x50).from_buffer_copy(top))
-        for s in dlis:
-            self.L.present_dli((ctypes.c_uint8 * 0x50).from_buffer_copy(s))
-        for w in pm:
+    def collect(self, inp):
+        self.L.present_top((ctypes.c_uint8 * 0x50).from_buffer_copy(inp.top))
+        for latch, x0, steps in inp.dlis:
+            self.L.present_dli_begin((ctypes.c_uint8 * 0x50).from_buffer_copy(latch), x0)
+            at = 0
+            for kind, reg, value, cycles in steps:
+                self.L.present_dli_step(at, kind, reg, value, cycles)
+                at += cycles
+            self.L.present_dli_end()
+        for w in inp.pm:
             self.L.present_pm_write(*w)
 
-    def run(self, top, dlis, list_=0, pm=()):
-        self.collect(top, dlis, pm)
+    def run(self, inp, list_=0):
+        self.collect(inp)
         why = self.L.present_frame(list_)
         return why.decode() if why else None
 
-    def sprites_for(self, ram, top, dlis, pm, lines, list_=0):
+    def sprites_for(self, ram, inp, walk, lines, list_=0):
         buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(ram)
         self.L.present_memory(buf, 1)
-        self.collect(top, dlis, pm)
+        ir, fetched = walk
         ls = (ctypes.c_uint8 * max(1, len(lines)))(*lines)
-        why = self.L.present_sprites_for(list_, ls, len(lines))
+        self.L.present_walk_lines((ctypes.c_uint8 * 262)(*ir), (ctypes.c_uint8 * 262)(*fetched),
+                                  ls, len(lines))
+        self.collect(inp)
+        why = self.L.present_sprites_for(list_)
         return why.decode() if why else None
 
     def stats(self):
-        out = (ctypes.c_uint32 * 11)()
+        out = (ctypes.c_uint32 * 13)()
         self.L.present_stats(out)
         return list(out)
 
@@ -352,52 +369,6 @@ def words_bytes(words, n):
     return bytes(out)
 
 
-def regs_by_line(top, dlis, lines):
-    """The latch in effect on each Atari scanline: the top's, then each DLI's from the line after."""
-    out = []
-    cur, k = top, 0
-    for s in range(8, 248):
-        while k < len(dlis) and k < len(lines) and lines[k] + 1 <= s:
-            cur = dlis[k]
-            k += 1
-        out.append(cur)
-    return out
-
-
-def pm_mask(ram, regs_lines):
-    """The frame pixels a player or missile covers (single-line resolution, by DMA)."""
-    mask = [[False] * W for _ in range(H)]
-    for y in range(H):
-        s = y + 8
-        r = regs_lines[y]
-        dmactl, gractl, pmbase = r[0x40], r[0x1D], r[0x47]
-        single = dmactl & 0x10
-        if single:
-            base = (pmbase & 0xF8) << 8
-            mis, pl = base + 0x300 + s, [base + 0x400 + n * 0x100 + s for n in range(4)]
-        else:
-            base = (pmbase & 0xFC) << 8
-            mis, pl = base + 0x180 + s // 2, [base + 0x200 + n * 0x80 + s // 2 for n in range(4)]
-        objs = []
-        if (dmactl & 0x08) and (gractl & 0x02):
-            for n in range(4):
-                w = (1, 2, 1, 4)[r[0x08 + n] & 3]
-                objs.append((r[0x00 + n], ram[pl[n]], 8, w))
-        if (dmactl & 0x04) and (gractl & 0x01):
-            m = ram[mis]
-            for n in range(4):
-                w = (1, 2, 1, 4)[(r[0x0C] >> (2 * n)) & 3]
-                objs.append((r[0x04 + n], (m >> (2 * n)) & 3, 2, w))
-        for hpos, data, bits, w in objs:
-            for k in range(bits):
-                if data & (1 << (bits - 1 - k)):
-                    for c in range(hpos + k * w, hpos + (k + 1) * w):
-                        for x in (2 * (c - 32), 2 * (c - 32) + 1):
-                            if 0 <= x < W:
-                                mask[y][x] = True
-    return mask
-
-
 def compare(lib, ref_frame, mask, pal, what, only=None):
     """Mismatches of the presented frame against the reference: (bytes, rgb, compared, rows).
     mask: pixels left out; only: the pixels compared, when given."""
@@ -415,7 +386,7 @@ def compare(lib, ref_frame, mask, pal, what, only=None):
     bad_b = bad_c = n = 0
     rows = {}
     for y in range(H):
-        for x in range(W):
+        for x in range(*X_WINDOW):
             if mask and mask[y][x] or only and not only[y][x]:
                 continue
             n += 1
@@ -432,24 +403,36 @@ def compare(lib, ref_frame, mask, pal, what, only=None):
     return bad_b, bad_c, n, rows
 
 
-def state_inputs(refdir, state):
-    """A state's presenter input: the frame, the top (its HPOS and SIZE as the VBI leaves them),
-    the DLIs' latches and lines, the HPOS and SIZE writes, the guest memory with PM memory as
-    fetched, pm.bin's records, frame.bin, and the scanlines whose colours a DLI writes after a
-    WSYNC (item 20: left out of the colour comparison)."""
-    frame, top, dlis, lines = inputs(refdir, state)
+def state_inputs(refdir, state, trace):
+    """A state's presenter input (Input), its DLIs' lines, the walk's lines from the trace's
+    display-list fetches, the guest memory with PM memory as fetched, pm.bin's records and
+    frame.bin."""
+    frame, top, starts, lines = inputs(refdir, state)
     d = os.path.join(refdir, state)
     latch = read_latch(os.path.join(d, "chips.txt"))
     ram = open(os.path.join(d, "ram.bin"), "rb").read()
-    vbi, pm, late = pm_inputs(refdir, state, frame, ram)
+    vbi, pm = pm_inputs(refdir, state, frame, ram)
     top = bytearray(top)
     for r in range(0x0D):
         top[r] = vbi.get(r, latch[r])
+    frames, wv = trace
+    F = frames.get(frame)
+    if F is None or len(F.dlis) != len(starts):
+        raise SystemExit(f"present: {state}: the trace has {len(F.dlis) if F else 0} DLIs in frame "
+                         f"{frame}, irq.log {len(starts)}")
+    dlis, a500 = [], []
+    for latch_k, ins, line in zip(starts, F.dlis, lines):
+        if ins[0][2] != line:
+            raise SystemExit(f"present: {state}: a DLI's first instruction at line {ins[0][2]}, "
+                             f"its NMI at {line}")
+        exact, steps500, _ = dli_trace.steps(ram, ins, wv, frame)
+        dlis.append((latch_k, ins[0][3], exact))
+        a500.append((latch_k, dli_trace.X0_A500, steps500))
     recs = pm_records(refdir, state)
-    ram = pm_memory(ram, recs)
+    mem = pm_memory(ram, recs)
     ref = open(os.path.join(d, "frame.bin"), "rb").read()
-    late_lines = sorted(lines[k] + 1 for k in late if k < len(lines))
-    return frame, bytes(top), dlis, lines, pm, ram, recs, ref, late_lines
+    state_inputs.a500 = Input(bytes(top), a500, pm)
+    return frame, Input(bytes(top), dlis, pm), lines, F.lines(), mem, recs, ref
 
 
 def check_sprites(lib, state, frame, pm, recs, failures):
@@ -464,10 +447,9 @@ def check_sprites(lib, state, frame, pm, recs, failures):
     if st[10] > MOVE_BUDGET:
         failures.append(f"{state}: a copper line holds {st[10]} MOVEs after its WAIT, more than "
                         f"{MOVE_BUDGET}")
-    mains = sum(1 for w in pm if w[0] == 0xFF)
     return (f"{n} pixels with players or missiles in the window, {outside} outside it; "
-            f"{st[8]} sprite lines, {st[9]} sprite moves, {len(pm)} HPOS and SIZE writes "
-            f"({mains} in main code), at most {st[10]} MOVEs a line")
+            f"{st[8]} sprite lines, {st[9]} sprite moves, {len(pm)} HPOS and SIZE writes in main "
+            f"code, at most {st[10]} MOVEs a line")
 
 
 def main():
@@ -486,12 +468,18 @@ def main():
     pal = palette()
     failures = []
     total = 0
+    trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0])
     for state in args[2:]:
-        frame, top, dlis, lines, pm, ram, recs, ref, late = state_inputs(refdir, state)
-        if late:
-            failures.append(f"{state}: a DLI writes a colour after a WSYNC (lines {late}), which "
-                            f"the full comparison does not leave out")
-        why = lib.present(ram, top, dlis, True, pm=pm)
+        frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
+        a500 = state_inputs.a500
+        # the A500's steps (docs/runtime.md, "The DLIs"): must not stop; their differences reported
+        why = lib.present(ram, a500, True)
+        if why:
+            failures.append(f"{state}: the presenter stopped on the A500's steps: {why}")
+            continue
+        a_b, _, _, a_rows = compare(lib, ref, None, pal, state)
+        a_pm = pm_compare(lib.decode()[3], recs)
+        why = lib.present(ram, inp, True)
         if why:
             failures.append(f"{state}: the presenter stopped: {why}")
             continue
@@ -499,10 +487,13 @@ def main():
         _, _, coper, _ = lib.decode()
         bad_b, bad_c, n, rows = compare(lib, ref, None, pal, state)
         total += n
-        print(f"present: {state} (frame {frame}): {n} pixels compared; {len(dlis)} DLIs at lines "
-              f"{lines}, the copper's at {[c + 8 for c in coper]}; {st[1]} slots converted, "
-              f"{st[2]} colour changes, {st[4]} copper words")
-        print(f"present: {state}: {check_sprites(lib, state, frame, pm, recs, failures)}")
+        print(f"present: {state} (frame {frame}): {n} pixels compared; {len(inp.dlis)} DLIs at "
+              f"lines {lines}, the copper's at {[c + 8 for c in coper]}; {st[11]} DLI steps, "
+              f"{st[12]} bands; {st[1]} slots converted, {st[2]} colour changes, {st[4]} copper "
+              f"words")
+        print(f"present: {state}: {check_sprites(lib, state, frame, inp.pm, recs, failures)}")
+        print(f"present: {state}: the A500's steps: {a_b} colour bytes on {len(a_rows)} rows "
+              f"{sorted(a_rows)[:8]}, {a_pm[0]} pixels' objects differ from atari800's")
         if bad_b or bad_c:
             rs = sorted(rows)
             failures.append(f"{state}: {bad_b} colour bytes and {bad_c} 12-bit colours differ, "
@@ -515,23 +506,18 @@ def main():
         before = lib.decode()[0]
         conv0 = lib.stats()[1]
         same0 = lib.stats()[7]
-        why = lib.run(top, dlis, pm=pm)
+        why = lib.run(inp)
         conv1 = lib.stats()[1]
         if why or conv1 != conv0 or lib.decode()[0] != before or lib.stats()[7] != same0 + 1:
             failures.append(f"{state}: a frame without marks converted {conv1 - conv0} slots "
                             f"or built a list")
-        # the colours alone: COLBK and COLPF0-3 changed in the top and in every DLI
-        def recolour(latch):
-            b = bytearray(latch)
-            for i in (0x16, 0x17, 0x18, 0x19, 0x1A):
-                b[i] ^= 0x24
-            return bytes(b)
-        rtop, rdlis = recolour(top), [recolour(d) for d in dlis]
+        # the colours alone: COLBK and COLPF0-3 changed in the top, the DLIs' latches and writes
+        rinp = inp.recoloured()
         st0 = lib.stats()
-        why = lib.run(rtop, rdlis, pm=pm)
+        why = lib.run(rinp)
         st1 = lib.stats()
         got = lib.decode()
-        why2 = lib.present(ram, rtop, rdlis, True, pm=pm)
+        why2 = lib.present(ram, rinp, True)
         fresh = lib.decode()
         if why or why2:
             failures.append(f"{state}: the recoloured frame stopped: {why or why2}")
@@ -542,16 +528,16 @@ def main():
             failures.append(f"{state}: the recoloured frame differs from one presented from scratch")
         elif got[0] == before:
             failures.append(f"{state}: the recoloured frame shows the old colours")
-        lib.present(ram, top, dlis, True, pm=pm)
+        lib.present(ram, inp, True)
         # a marked byte of each mode line's screen memory, then its first glyph, changed
         mram = bytearray(ram)
-        for probe, (a, v) in enumerate(mark_targets(ram, top)):
+        for probe, (a, v) in enumerate(mark_targets(ram, inp.top)):
             mram[a] = v
             buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mram))
             lib.L.present_memory(buf, 0)
             lib.L.present_mark(a)
             c0 = lib.stats()[1]
-            why = lib.run(top, dlis, pm=pm)
+            why = lib.run(inp)
             inc = lib.decode()[0]
             c1 = lib.stats()[1]
             if why:
@@ -559,7 +545,7 @@ def main():
                 break
             if lib.L.present_marked(a):
                 failures.append(f"{state}: mark ${a:04X} not cleared")
-            why = lib.present(bytes(mram), top, dlis, True, pm=pm)
+            why = lib.present(bytes(mram), inp, True)
             fresh = lib.decode()[0]
             if inc != fresh:
                 failures.append(f"{state}: mark ${a:04X}: the frame differs from one presented "
@@ -567,23 +553,20 @@ def main():
             if c1 - c0 == 0:
                 failures.append(f"{state}: mark ${a:04X} converted nothing")
             # back to the frame's own memory
-            lib.present(bytes(mram), top, dlis, True, pm=pm)
+            lib.present(bytes(mram), inp, True)
 
     for state in sprite_states:
-        frame, top, dlis, lines, pm, ram, recs, ref, late = state_inputs(refdir, state)
-        why = lib.sprites_for(ram, top, dlis, pm, lines)
+        frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
+        why = lib.sprites_for(ram, inp, walk, lines)
         if why:
             failures.append(f"{state}: the presenter stopped: {why}")
             continue
-        summary = check_sprites(lib, state, frame, pm, recs, failures)
+        summary = check_sprites(lib, state, frame, inp.pm, recs, failures)
         only = [[X_WINDOW[0] <= x < X_WINDOW[1] and recs[y][PM_REGS + x // 2] != 0
-                 and y + 8 not in late for x in range(W)] for y in range(H)]
-        left = sum(1 for y in range(H) if y + 8 in late
-                   for x in range(*X_WINDOW) if recs[y][PM_REGS + x // 2])
+                 for x in range(W)] for y in range(H)]
         bad_b, bad_c, n, rows = compare(lib, ref, None, pal, state, only=only)
         total += n
-        print(f"present: {state} (frame {frame}, sprites alone): {n} pixels compared, {left} on "
-              f"lines {late} left out (a DLI's colours after its WSYNC: item 20); {summary}")
+        print(f"present: {state} (frame {frame}, sprites alone): {n} pixels compared; {summary}")
         if bad_b or bad_c:
             rs = sorted(rows)
             failures.append(f"{state}: {bad_b} colour bytes and {bad_c} 12-bit colours of players "
@@ -629,7 +612,7 @@ def mark_targets(ram, top):
             dl = (dl & 0xFC00) | ((dl + 2) & 0x3FF)
             if mode not in seen:
                 seen.add(mode)
-                a = ms + 3
+                a = ms + 5
                 out.append((a, ram[a] ^ 0x05))
                 if mode != 8:
                     cb = ((chbase & (0xFC if mode <= 4 else 0xFE)) << 8)

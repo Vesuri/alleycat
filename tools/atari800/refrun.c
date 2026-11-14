@@ -82,6 +82,16 @@ static int crashed;
 static int write_hit = -1;   /* a write state whose write happened in this instruction */
 
 static FILE *trace_pc, *trace_irq, *trace_io, *trace_code;
+/* --trace dli: each DLI's instructions, from its NMI to its RTI, and every display-list
+   instruction ANTIC fetches: 12-byte records (make test-present, the DLI timing model).
+     0 an instruction: 0 u8, opcode u8, pc u16, line u16, machine cycle u16 (its first), X u8,
+       Y u8, 0 u16
+     1 a display-list fetch: 1 u8, IR u8, its address u16, line u16, machine cycle u16, its
+       operand u16 (LMS, JMP), 0 u16
+     2 a frame's start: 2 u8, 0 u8, 0 u16, frame u32, 0 u32 */
+static FILE *trace_dli;
+static int in_dli;              /* inside a DLI: from its NMI to its RTI */
+static void survey_dl_hook(UWORD at, UBYTE ir, UWORD operand);
 /* --trace ram: PM memory at PMBASE $A0 ($A000-$A7FF) at the start, then every CPU store into it */
 #define RAM_FIRST 0xa000
 #define RAM_SIZE 0x800
@@ -720,6 +730,18 @@ static void insn_hook(void)
 	budget_insn(pc, op);
 	for (i = 0; i < len; i++)
 		ALLEYCAT_exec_map[(UWORD) (pc + i)] = 1;
+	if (trace_dli && in_dli) {
+		fputc(0, trace_dli);
+		fputc(op, trace_dli);
+		put_u16(trace_dli, pc);
+		put_u16(trace_dli, ANTIC_ypos);
+		put_u16(trace_dli, machine_cycle());
+		fputc(CPU_regX, trace_dli);
+		fputc(CPU_regY, trace_dli);
+		put_u16(trace_dli, 0);
+		if (op == 0x40)
+			in_dli = 0;
+	}
 	if (trace_pc) {
 		/* 12 bytes: frame u32, line u16, machine cycle u16, pc u16, opcode u8, pad u8 */
 		put_u32(trace_pc, frame_no);
@@ -744,6 +766,11 @@ static void irq_hook(int kind, UWORD pc)
 	static const UWORD vectors[] = {0xfffa, 0xfffe, 0xfffe};
 	survey_irq(kind, pc);
 	budget_irq(kind, pc);
+	if (trace_dli && kind == 0 && (ANTIC_NMIST & 0x80)) {
+		if (in_dli)
+			die(EXIT_EMULATOR, "--trace dli: a DLI's NMI inside a DLI (frame %lu line %d)", frame_no, ANTIC_ypos);
+		in_dli = 1;
+	}
 	if (trace_sync)
 		sync_event(names[kind], pc, 0);
 	if (trace_irq)
@@ -798,6 +825,22 @@ static void code_write_hook(UWORD addr, UBYTE old, UBYTE value)
 		        insn_count, frame_no, ANTIC_ypos, machine_cycle(), cur_pc, addr, old, value);
 }
 
+/* the display-list fetches, for --trace dli and --survey */
+static void survey_dl_hook(UWORD at, UBYTE ir, UWORD operand)
+{
+	if (trace_dli) {
+		fputc(1, trace_dli);
+		fputc(ir, trace_dli);
+		put_u16(trace_dli, at);
+		put_u16(trace_dli, ANTIC_ypos);
+		put_u16(trace_dli, machine_cycle());
+		put_u16(trace_dli, operand);
+		put_u16(trace_dli, 0);
+	}
+	if (survey_split_name)
+		survey_dl(at, ir, operand);
+}
+
 static void ram_write_hook(UWORD addr, UBYTE value)
 {
 	if (addr < RAM_FIRST || addr >= RAM_FIRST + RAM_SIZE)
@@ -829,7 +872,7 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code,host,pm,ram] [--survey SPLIT] [--config FILE]\n"
+	        "              [--trace pc,irq,io,code,host,pm,ram,dli] [--survey SPLIT] [--config FILE]\n"
 	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n"
 	        "              [--frames FIRST:LAST]\n");
 	exit(EXIT_USAGE);
@@ -913,6 +956,7 @@ int main(int argc, char **argv)
 	if (strstr(trace, "pm")) trace_pm = open_out(out_dir, "pm.trace", "wb");
 	if (strstr(trace, "code")) trace_code = open_out(out_dir, "codewrite.log", "w");
 	if (strstr(trace, "ram")) trace_ram = open_out(out_dir, "ram.trace", "wb");
+	if (strstr(trace, "dli")) trace_dli = open_out(out_dir, "trace-dli.bin", "wb");
 	if (strstr(trace, "host")) {
 		trace_sync = open_out(out_dir, "host-sync.txt", "w");
 		trace_hostio = open_out(out_dir, "host-io.bin", "wb");
@@ -931,10 +975,10 @@ int main(int argc, char **argv)
 	ALLEYCAT_line_hook = line_hook;
 	if (trace_ram)
 		ALLEYCAT_ram_write_hook = ram_write_hook;
-	if (survey_split_name) {
+	if (survey_split_name)
 		survey_open(survey_split_name);
-		ALLEYCAT_dl_hook = survey_dl;
-	}
+	if (survey_split_name || trace_dli)
+		ALLEYCAT_dl_hook = survey_dl_hook;
 	if (budget_split_name) {
 		budget_open(budget_table, budget_split_name);
 		if (budget_display_path)
@@ -978,6 +1022,13 @@ int main(int argc, char **argv)
 				break;
 			apply_event(&input, &events[next_event++]);
 		}
+		if (trace_dli) {
+			fputc(2, trace_dli);
+			fputc(0, trace_dli);
+			put_u16(trace_dli, 0);
+			put_u32(trace_dli, frame_no);
+			put_u32(trace_dli, 0);
+		}
 		rc = libatari800_next_frame(&input);
 		if (!rc && libatari800_error_code != LIBATARI800_DLIST_ERROR) {
 			crashed = 1;
@@ -1004,6 +1055,7 @@ int main(int argc, char **argv)
 	if (trace_io) fclose(trace_io);
 	if (trace_code) fclose(trace_code);
 	if (trace_ram) fclose(trace_ram);
+	if (trace_dli) fclose(trace_dli);
 	if (trace_pm) fclose(trace_pm);
 	if (trace_sync) fclose(trace_sync);
 	if (trace_hostio) fclose(trace_hostio);

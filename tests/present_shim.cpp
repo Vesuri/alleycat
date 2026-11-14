@@ -52,32 +52,64 @@ void present_top(const uint8_t* latch)
     memcpy(rt_chip_latch, latch, sizeof rt_chip_latch);
     rt_present_top();
 }
-void present_dli(const uint8_t* latch)
+// a DLI's handler: it begins with the latch as the code before it left it, at cycle x0 of its
+// scanline (presentDliBegin); its steps, a write latching its value as the chip entry does
+// (presentDliStep); its end (rt_present_dli)
+void present_dli_begin(const uint8_t* latch, int x0)
 {
     memcpy(rt_chip_latch, latch, sizeof rt_chip_latch);
-    rt_present_dli();
+    presentDliBegin((uint8_t)x0);
 }
+void present_dli_step(int at, int kind, int reg, int value, int cycles)
+{
+    if (kind == kStepWrite)
+        rt_chip_latch[reg] = (uint8_t)value;
+    presentDliStep((uint16_t)at, (uint8_t)kind, (uint8_t)reg, (uint8_t)value, (uint8_t)cycles);
+}
+void present_dli_end() { rt_present_dli(); }
 const char* present_frame(int list)
 {
     presentSwap();
     return presentFrame(list);
 }
-// an HPOS or SIZE write into the frame being collected (presentPmWrite)
-void present_pm_write(int dli, int line, int cycle, int reg, int value)
+// a main-code HPOS or SIZE write into the frame being collected (presentPmWrite)
+void present_pm_write(int line, int cycle, int reg, int value)
 {
-    presentPmWrite((uint8_t)dli, line, cycle, (uint8_t)reg, (uint8_t)value);
+    presentPmWrite(line, cycle, (uint8_t)reg, (uint8_t)value);
 }
-// the sprites alone, with the DLIs at the lines given (presentSpritesFor)
-const char* present_sprites_for(int list, const uint8_t* lines, int n)
+// the walk's lines (presentWalkLines): 262 instructions and fetches, the DLIs' lines
+void present_walk_lines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* dli, int n)
+{
+    presentWalkLines(ir, fetched, dli, n);
+}
+// the sprites alone, at the walk's lines present_walk_lines set (presentSpritesFor)
+const char* present_sprites_for(int list)
 {
     presentSwap();
-    return presentSpritesFor(list, lines, n);
+    return presentSpritesFor(list);
+}
+// the timing model on steps (kind, reg, value, cycles) x n from scanline `line` at cycle x0,
+// with DMACTL and HSCROL in regs[0] and regs[1] (out: as the steps leave them); each step's
+// line and cycle
+const char* present_time_dli(int line, int x0, const uint8_t* steps, int n, uint8_t* regs,
+                             uint16_t* lines, uint8_t* cycles)
+{
+    static PresentStep s[4096];
+    if (n > 4096)
+        return "present_time_dli: too many steps";
+    for (int i = 0; i < n; i++) {
+        s[i].kind = steps[4 * i];
+        s[i].reg = steps[4 * i + 1];
+        s[i].value = steps[4 * i + 2];
+        s[i].cycles = steps[4 * i + 3];
+    }
+    return presentTimeDli(line, x0, s, n, regs[0], regs[1], lines, cycles);
 }
 const uint8_t* present_planes() { return s_planes; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }
 const uint16_t* present_sprites(int list) { return s_sprites[list]; }
 // frames, converted, changes, dlis, copper words of list 0 and 1, recoloured, unchanged, sprite
-// lines, SPRxPOS moves, the most MOVEs after a WAIT
+// lines, SPRxPOS moves, the most MOVEs after a WAIT, DLI steps, bands
 void present_stats(uint32_t* out)
 {
     out[0] = g_presentStats.frames;
@@ -91,6 +123,8 @@ void present_stats(uint32_t* out)
     out[8] = g_presentStats.spriteLines;
     out[9] = g_presentStats.positions;
     out[10] = g_presentStats.lineMoves;
+    out[11] = g_presentStats.steps;
+    out[12] = g_presentStats.bands;
 }
 // change i: its line, then its colour bytes (kPresentColours)
 void present_change(int i, uint8_t* out)

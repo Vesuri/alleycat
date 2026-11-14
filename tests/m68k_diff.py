@@ -73,7 +73,8 @@ FLAGS6 = ("N", "V", "D", "I", "Z", "C")
 
 def stub_names() -> list[str]:
     return (["T_EXIT", "T_RET", chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
-             chips.POINTER_W, "rt_native_top", L.PM_STORE] + list(L.STOPS) + chips.all_entries())
+             chips.POINTER_W, "rt_native_top", L.PM_STORE, chips.INDEXED_WT] + list(L.STOPS)
+            + chips.all_entries())
 
 
 def pm_store_stub(core, calls: list) -> bool:
@@ -209,9 +210,9 @@ class Runner:
             return lambda core: pm_store_stub(core, self.pm_calls)
         if name in (chips.INDEXED_R, chips.POINTER_R):
             return lambda core: (setb(core, "d7", gread(core, core.r("d6"))), False)[1]
-        if name in (chips.INDEXED_W, chips.POINTER_W):
+        if name in (chips.INDEXED_W, chips.POINTER_W, chips.INDEXED_WT):
             return lambda core: (gwrite(core, core.r("d6"), core.r("d7")), False)[1]
-        chip, rw, reg = name.split("_", 2)
+        chip, rw, reg = chips.untimed(name).split("_", 2)
         addrs = [b for b, (w, r) in chips.NAMES.items()
                  if (w if rw == "w" else r).lower() == reg and chips.CHIP[b >> 8][0] == chip]
         assert len(addrs) == 1, name

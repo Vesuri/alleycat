@@ -24,8 +24,10 @@ are not compared.
 The guest clock (T16): a5's change over the block against the NMOS base cycles of the
 instructions the 6502 ran, plus, after a JSR, the return points the test finds folded (every
 predecessor the JSR before it: the JSR's block counts them), less, from a folded leader, what the
-JSR before it counted already; 0 in handler code. At a clock-reading entry, a5 - d6 against the
-cycles the 6502 had run to the end of that instruction, on the same terms.
+JSR before it counted already; 0 in the VBI's handler code (a DLI's counts). At a clock-reading
+entry and at a DLI's timed write (translator/chips.py DLI_TIMED; rt_chip_wx_t's count in d6's
+upper word), a5 - d6 against the cycles the 6502 had run to the end of that instruction, on the
+same terms.
 
 The return protocol (T10): a block that ends at a JSR's callee then returns through the
 native return address the jsr pushed, once with the right guest bytes in d7/d6, which must reach
@@ -118,6 +120,7 @@ class Program:
                                             for t in p.p[n].dispatch.get(a, ())})
                                  for n in image.IMAGES}
         self.folded = {n: self.fold_points(n) for n in image.IMAGES}
+        self.vbi_code = {n: p.handler_code[n] - p.dli_code[n] for n in image.IMAGES}
         self.stops_at = {h for h, ls in self.labels_at.items()
                          if any(d2 or a in self.leaders[n] or a in p.cfgs[n].stops
                                 for n, a, d2 in ls)}
@@ -133,7 +136,7 @@ class Program:
                 preds.setdefault(a + i.size, set()).add(a)
             for t in fl.succ[a]:
                 preds.setdefault(t, set()).add(a)
-        return {x for x in self.leaders[n] - p.handler_code[n]
+        return {x for x in self.leaders[n] - (p.handler_code[n] - p.dli_code[n])
                 if preds.get(x) and preds[x] == {x - 3} and g.insns[x - 3].mnem == "JSR"}
 
     def run_cycles(self, n: str, a: int) -> int:
@@ -201,7 +204,7 @@ class Runner:
         self.entry = None
         self.entry_guest = None
         self.chip_bad: str | None = None
-        self.timed: list[tuple[int, int]] = []
+        self.timed: list[tuple[int, int, str]] = []
 
     def at_leader(self, core) -> bool:
         pc = core.r("pc")
@@ -226,9 +229,19 @@ class Runner:
             return lambda core: (setb(core, "d7", gread(core, core.r("d6"))), False)[1]
         if name in (chips.INDEXED_W, chips.POINTER_W):
             return lambda core: (gwrite(core, core.r("d6"), core.r("d7")), False)[1]
+        if name == chips.INDEXED_WT:
+            def wx_t(core):
+                ret = int.from_bytes(core.read(core.r("a7"), 4), "big")
+                self.timed.append((self.pg.owner(ret)[1],
+                                   core.r("a5") - ((core.r("d6") >> 16) & 0xFFFF),
+                                   "DLI writes timed"))
+                gwrite(core, core.r("d6"), core.r("d7"))
+                return False
+            return wx_t
         if name == L.PM_STORE:
             return lambda core: D.pm_store_stub(core, self.pm_calls)
         if name in chips.all_entries():
+            base = chips.untimed(name)
             rw = name.split("_", 2)[1]
 
             def access(core):
@@ -236,14 +249,15 @@ class Runner:
                 n, a = self.pg.owner(ret)
                 i = self.pg.prog.cfgs[n].insns[a]
                 try:
-                    ok = chips.entry(i.operand, rw) == name
+                    ok = chips.entry(i.operand, rw) == base
                 except chips.ChipError:
                     ok = False
                 if not ok:
                     self.chip_bad = f"{name} called from the lowering of ${a:04X} {i.text()}"
                     return True
-                if name in K.TIMED:
-                    self.timed.append((a, core.r("a5") - (core.r("d6") & 0xFFFF)))
+                if name in K.TIMED or name != base:
+                    self.timed.append((a, core.r("a5") - (core.r("d6") & 0xFFFF),
+                                       "clock reads timed" if name == base else "DLI writes timed"))
                 if rw == "r":
                     setb(core, "d7", gread(core, i.operand))
                 else:
@@ -480,8 +494,8 @@ class Runner:
     def clock(self, n: str, a: int, delta: int, a5: int, last) -> list[str]:
         """The guest clock over the block (T16): see the module's docstring."""
         pg = self.pg
-        if a in pg.prog.handler_code[n]:
-            self.counts["clock: handler blocks"] += 1
+        if a in pg.vbi_code[n]:
+            self.counts["clock: VBI handler blocks"] += 1
             return [] if delta == 0 else [f"a5 moved by {delta} in handler code"]
         pre = pg.run_cycles(n, a) if a in pg.folded[n] else 0
         ran = self.ran[-1][1] if self.ran else 0
@@ -493,13 +507,13 @@ class Runner:
             f"a5 moved by {delta}, the 6502 ran {ran} cycles (+{after} folded after, -{pre} "
             f"counted before)"]
         cum = dict(self.ran)
-        for at, t in self.timed:
+        for at, t, what in self.timed:
             got = (t - a5) & 0xFFFFFFFF
             exp = (cum.get(at, -1) - pre) & 0xFFFFFFFF
             if got != exp:
                 diffs.append(f"a clock read at ${at:04X} at {got}, the 6502 at {exp}")
             else:
-                self.counts["clock reads timed"] += 1
+                self.counts[what] += 1
         self.counts["clock: blocks counted"] += 1
         return diffs
 
@@ -591,15 +605,15 @@ def main(argv=None) -> int:
     print(f"blocks: {k['dispatched']} depth-2 returns dispatched through their table; "
           f"{k['random self-writes skipped']} random self-writes skipped")
     print(f"blocks: guest clock: {k['clock: blocks counted']} main blocks counted, "
-          f"{k['clock: handler blocks']} handler blocks, {k['clock reads timed']} clock reads "
-          f"timed")
+          f"{k['clock: VBI handler blocks']} VBI handler blocks, {k['clock reads timed']} clock "
+          f"reads and {k['DLI writes timed']} DLI writes timed")
     print(f"blocks: return protocol: {k['returns resumed']} resumed, "
           f"{k['return mismatches stopped']} mismatches stopped; "
           f"{k['display bytes marked']} display bytes marked, {k['PM bytes checked']} PM bytes "
           f"with rt_pm_store first")
     need = ("leader", "native return", "os entry", "returns resumed", "return mismatches stopped",
-            "dispatched", "dispatcher stop", "clock: blocks counted", "clock: handler blocks",
-            "clock reads timed", "PM bytes checked")
+            "dispatched", "dispatcher stop", "clock: blocks counted",
+            "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

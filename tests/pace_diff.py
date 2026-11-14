@@ -26,8 +26,9 @@ tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` s
   clear; WSYNC to the next line's start; the wait's policy: guest time ahead spins to it,
   behind past one NTSC frame drops the rest, a fold with the row's K, a limit that never lets
   guest time pass real time unchecked, guest time set to real time entering a paced screen and
-  after 4 VBIs without a wait; VCOUNT and WSYNC in the deferred VBI are loud stops, RANDOM there
-  is the delivery's guest time plus the real time since.
+  after 4 VBIs without a wait; VCOUNT and WSYNC in the deferred VBI and in a DLI are loud stops,
+  RANDOM there is the delivery's guest time plus the real time since; an HPOS or SIZE write in
+  main code goes to its line, the deferred VBI's to the frame's top, a DLI's to neither.
 
 --plant NAME runs with one deliberate error in the cut runtime text or the translator: each must
 fail (tools/pace_check.sh, which also plants clock.cpp). --expect-fail inverts the exit.
@@ -490,7 +491,8 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
             ck.fail(f"WSYNC from {c0}.{t0 & 0xFFFF} to {c1}.{t1 & 0xFFFF}")
         ck.count("wsync cases")
     # an HPOS or SIZE write: main code's at a5's guest time (the block's end), its scanline and
-    # cycle in the NTSC frame; a handler's to presentPmHandler
+    # cycle in the NTSC frame; the deferred VBI's to presentPmVbi; a DLI's to neither (its timed
+    # entry records it, entries.s)
     out = (ctypes.c_int * 6)()
     for _ in range(cases):
         g = (rng.getrandbits(32), rng.getrandbits(16))
@@ -499,12 +501,12 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
         lib.set(g, k16)
         c = ((g[0] << 16 | g[1]) + a5 * k16) >> 16 & 0xFFFFFFFF
         lib.l.pace_pm(a5, reg << 8 | v, 0, 0, out)
-        want = [1, 0xFF, c % FRAME // LINE, c % FRAME % LINE, reg, v]
+        want = [1, 0, c % FRAME // LINE, c % FRAME % LINE, reg, v]
         if list(out) != want:
             ck.fail(f"an HPOS or SIZE write at {c}: {list(out)}, want {want}")
         for vbi, dli in ((1, 0), (0, 1), (1, 1)):
             lib.l.pace_pm(a5, reg << 8 | v, vbi, dli, out)
-            if list(out) != [2, dli, 0, 0, reg, v]:
+            if list(out) != ([0] * 6 if dli else [2, 0, 0, 0, reg, v]):
                 ck.fail(f"an HPOS or SIZE write in a handler (VBI {vbi}, DLI {dli}): {list(out)}")
         ck.count("pm write cases")
     # the collision model's entries (collide.cpp): a read's and HITCLR's scanline and cycle at
@@ -567,6 +569,22 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
     lib.set(skctl=3)
     if v != lib.l.pace_random_at(5_000_500):
         ck.fail("RANDOM in the deferred VBI is not at the delivery's guest time + the real time")
+    # in a DLI: VCOUNT and WSYNC (not by its timed entry) stop, RANDOM as in the deferred VBI
+    lib.set()
+    lib.l.pace_set_dli(1)
+    for which, what in ((0, "VCOUNT"), (2, "WSYNC")):
+        _, stop = lib.call(which, 100, 0)
+        if not stop or what not in stop or "DLI" not in stop:
+            ck.fail(f"{what} in a DLI: {stop or 'no stop'}")
+    lib.set(g, 0x20000, (9_000_700, 0))
+    lib.l.pace_set_dli(1)
+    lib.l.pace_delivery(9_000_000, 0)
+    v, stop = lib.call(1, 777, 3)
+    lib.set(skctl=3)
+    if stop or v != lib.l.pace_random_at(5_000_700):
+        ck.fail(f"RANDOM in a DLI is not at the delivery's guest time + the real time "
+                f"({stop or 'no stop'})")
+    lib.l.pace_set_dli(0)
     # the wait's policy
     kal = k_of("kKAlley")
     ral = k_of("kRAlley")

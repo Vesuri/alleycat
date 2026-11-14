@@ -33,7 +33,7 @@ TAG = {"boot": "b", "game": "g"}
 IMAGE_ID = {"boot": 0, "game": 1}
 ENTRY_D = {"boot": 0, "game": None}      # game: from the game-entry capture's P (T7)
 RUNTIME = ("rt_native_top", L.INTENA, chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
-           chips.POINTER_W, L.PM_STORE) + L.STOPS
+           chips.POINTER_W, L.PM_STORE, chips.INDEXED_WT) + L.STOPS
 STATE_BYTES = ("G_V", "G_D", "G_I")
 
 
@@ -93,6 +93,17 @@ class Program:
                 raise EmitError(f"{n}: the stack analysis fails: {st.bad[:3]}")
         self.handler_code = {n: flow.closure(self.p[n], sorted(self.p[n].handlers))
                              for n in image.IMAGES}
+        # the DLIs' handler code, which counts on the guest clock for the presenter (T16)
+        self.dli_code = {n: flow.closure(self.p[n], sorted(a for a, k in self.p[n].handlers.items()
+                                                            if k == "dli"))
+                         for n in image.IMAGES}
+        for n in image.IMAGES:
+            vbi = flow.closure(self.p[n], sorted(a for a, k in self.p[n].handlers.items()
+                                                 if k == "vbi"))
+            both = vbi & self.dli_code[n]
+            if both:
+                raise EmitError(f"{n}: code both the VBI and a DLI run: "
+                                f"{', '.join(f'${x:04X}' for x in sorted(both)[:4])} (T16)")
         self.atomic = {n: irq.atomic(self, n) for n in image.IMAGES}
         self.clock = {n: clock.Clock(self, n) for n in image.IMAGES}       # T16
         try:
@@ -250,6 +261,11 @@ class Program:
                 except L.LowerError as e:
                     raise EmitError(f"{n}: {e}") from None
                 lw.out, hook = self.timed(n, a, lw.out, dl)
+                if a in self.dli_code[n] and any(split(x)[0] == "jsr" and split(x)[2]
+                                                 and split(x)[2][0] == chips.POINTER_W
+                                                 for x in lw.cold):
+                    raise EmitError(f"{n} ${a:04X}: a DLI's store through a pointer that may "
+                                    f"reach the chips, which the presenter does not place (T16)")
                 lw.cold += hook
                 lw.out, tr = self.wide(n, a, lw.out)
                 lw.cold, tr2 = self.wide(n, a, lw.cold)
@@ -336,6 +352,8 @@ class Program:
             lines = [f"\tmoveq\t#{turn},d7\n\tjsr\t{new}" if ln == f"\tjsr\t{old}" else ln
                      for ln in lines]
             lines = [x for ln in lines for x in ln.split("\n")]
+        if a in self.dli_code[n]:
+            return out + self.dli_writes(n, a, lines), cold
         calls = [ln for ln in lines if split(ln)[0] == "jsr" and split(ln)[2]
                  and split(ln)[2][0] in clock.TIMED]
         if calls and any("d6" in ln for ln in lines):
@@ -345,6 +363,45 @@ class Program:
                 out.append(f"\tmove.w\t#{ck.remaining.get(a, 0)},d6")
             out.append(ln)
         return out, cold
+
+    def dli_writes(self, n: str, a: int, lines: list[str]) -> list[str]:
+        """A DLI's instruction (T16, translator/clock.py): a store the presenter places goes to
+        its timed entry with d6.w the cycles its block counts after it, an indexed chip store to
+        rt_chip_wx_t with them in d6's upper word; a clock read as in main code. A store to
+        another chip register, or one through a pointer that may reach the chips, fails."""
+        rem = self.clock[n].remaining.get(a)
+        i = self.cfgs[n].insns[a]
+        out = []
+        for ln in lines:
+            mn, _, ops = split(ln)
+            t = ops[0] if mn == "jsr" and ops else None
+            if t is None or (t not in chips.all_entries() and t not in RUNTIME):
+                out.append(ln)
+                continue
+            if t in chips.DLI_TIMED or t == chips.INDEXED_W or t in clock.TIMED:
+                if rem is None:
+                    raise EmitError(f"{n} ${a:04X}: a DLI's {t} with no count after it (T16)")
+                if t != chips.INDEXED_W and any("d6" in x for x in lines if x != ln):
+                    raise EmitError(f"{n} ${a:04X}: a DLI's {t} in a lowering that uses d6")
+            if t in chips.DLI_TIMED:
+                if not (i.mnem in ("STA", "STX", "STY") and i.mode == "abs"):
+                    raise EmitError(f"{n} ${a:04X}: a DLI's {t} by {i.text()}, not a 4-cycle "
+                                    f"absolute store (T16)")
+                out += [f"\tmove.w\t#{rem},d6", f"\tjsr\t{chips.timed(t)}"]
+            elif t == chips.INDEXED_W:
+                if not (i.mnem == "STA" and i.mode in ("abx", "aby")):
+                    raise EmitError(f"{n} ${a:04X}: a DLI's {t} by {i.text()}, not a 5-cycle "
+                                    f"indexed store (T16)")
+                out += ["\tswap\td6", f"\tmove.w\t#{rem},d6", "\tswap\td6",
+                        f"\tjsr\t{chips.INDEXED_WT}"]
+            elif t in clock.TIMED:
+                out += [f"\tmove.w\t#{rem},d6", ln]
+            elif "_w_" in t and t not in chips.DLI_UNTIMED or t == chips.POINTER_W:
+                raise EmitError(f"{n} ${a:04X}: a DLI's {t}, which the presenter does not place "
+                                f"(T16)")
+            else:
+                out.append(ln)
+        return out
 
     def wide(self, n: str, a: int, lines: list[str]) -> tuple[list[str], list[str]]:
         """The far branches of `self.far` (out of a .w branch's range, found by translator/

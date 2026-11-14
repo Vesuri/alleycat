@@ -68,7 +68,7 @@ reaches guest state. `make test-ref` checks the result.
 ```text
 refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...] --config FILE
        [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]
-       [--trace pc,irq,io,code,host,pm,ram]
+       [--trace pc,irq,io,code,host,pm,ram,dli]
        [--survey SPLIT] [--budget SPLIT --budget-table FILE [--budget-display FILE]]
        [--frames FIRST:LAST]
 ```
@@ -166,6 +166,7 @@ every address, 65,536 little-endian u32), and the traces `--trace` selects:
 | `io` | `io.log` | `r`/`w` with the instruction count, frame, line, cycle, PC, chip address and value |
 | `pm` | `pm.trace` | each scanline with a player or missile on it: frame u32, line u8, and `pm.bin`'s 32 register bytes |
 | `ram` | `ram.trace` | PM memory (`$A000–$A7FF`, PMBASE `$A0`) at the start, 2,048 bytes; then every CPU store into it, 16 bytes each: the instruction count u32 (as `io.log`'s), frame u32, line u16, machine cycle u8, value u8, address u16, the storing instruction's PC u16 (little-endian; `make test-collide`) |
+| `dli` | `trace-dli.bin` | 12-byte records (little-endian): a frame's start (type u8 2, 0 u8, 0 u16, frame u32, 0 u32); each display-list instruction ANTIC fetches (type 1, IR u8, its address u16, line u16, machine cycle u16, operand u16, 0 u16); and every instruction from a DLI's NMI to its RTI (type 0, opcode u8, PC u16, line u16, the machine cycle it starts at u16, X u8, Y u8, 0 u16; `make test-present`, `make test-collide`, `tests/dli_trace.py`) |
 | `code` | `codewrite.log` | a RAM store to an already executed byte: count, frame, line, cycle, PC, address, old and new value |
 | `host` | `host-sync.txt` | the host run's sync log (`make test-host`): one line per NMI, IRQ, BRK and requested state, in order, with the guest PC, `visit` (the ordinal of that PC's execution since the previous line), A, X, Y, S, P, the instructions retired before it, the frame, and the CRC-32 of each 4 KB block of `$0000–$BFFF` with page one zeroed. An interrupt is before the instruction at PC, and so is a state reached at an instruction, which starts the next line's count with that PC at 1 |
 | `host` | `host-io.bin` | every CPU chip access in order, 10 bytes each: instruction count u32 (retired before it), PC u16, address u16, read 0 or write 1 u8, value u8 (little-endian) |

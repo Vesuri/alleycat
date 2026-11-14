@@ -14,7 +14,7 @@ through kAtariPalette (src/runtime/palette.h):
 - loading: with the reference's frame at game-entry (frame.bin), which must equal its frame 120
   (present-loading): the loading screen is still;
 - title: with the reference's frames 1313-1360 (refrun --frames) on the pixels they all agree
-  on, less those a player or missile covers at present-title (tests/present_diff.py's mask):
+  on, less those a player or missile covers at present-title (its pm.bin):
   the title cycles colours and walks a cat, and its pace on the A500 differs (O6), and so does
   what it draws (the guest clock's RANDOM): of each mode line's byte columns, only those whose
   screen byte and the glyph rows it shows are the same in the A500's guest memory, dumped as
@@ -100,10 +100,44 @@ def walk(ram, dl):
     return out
 
 
-def input_mask(ram_a, ram_r, regs_lines):
+IO_W = re.compile(r"^w instructions=\d+ frame=(\d+) line=(\d+) cycle=(\d+) pc=\$\w+ "
+                  r"addr=\$D409 value=\$(\w+)")
+
+
+def chbase_by_line(refdir, frame, top):
+    """CHBASE on each frame line (scanline 8 + y) as atari800 drew it: the top's, then each DLI's
+    write from its scanline if its 4-cycle store started before cycle 28, else from the next."""
+    nmis = [(int(f["line"]), int(f["cycle"])) for f in
+            (dict(kv.split("=") for kv in ln.split()[1:])
+             for ln in open(os.path.join(refdir, "irq.log")) if ln.startswith("nmi "))
+            if int(f["frame"]) == frame and int(f["nmist"][1:], 16) & 0x80]
+    first = min(nmis) if nmis else (999, 0)
+    at = []
+    for ln in open(os.path.join(refdir, "io.log")):
+        m = IO_W.match(ln)
+        if m and int(m.group(1)) == frame:
+            line, cyc = int(m.group(2)), int(m.group(3))
+            if (line, cyc) > first and line < 248:
+                at.append((line + (cyc - 4 >= 28), int(m.group(4), 16)))
+    out, v, k = [], top[0x49], 0
+    at.sort(key=lambda w: w[0])
+    for y in range(H):
+        while k < len(at) and at[k][0] <= y + 8:
+            v = at[k][1]
+            k += 1
+        out.append(v)
+    return out
+
+
+def pm_cover(refdir, state):
+    """The pixels a player or missile covers in atari800's frame (pm.bin)."""
+    recs = present_diff.pm_records(refdir, state)
+    return [[recs[y][present_diff.PM_REGS + x // 2] != 0 for x in range(W)] for y in range(H)]
+
+
+def input_mask(ram_a, ram_r, top, chbase):
     """The pixels whose screen bytes and glyph rows are the same in both guest memories."""
     mask = [[True] * W for _ in range(H)]
-    top = regs_lines[0]
     dl = top[0x42] | top[0x43] << 8
     lines = walk(ram_r, dl)
     if walk(ram_a, dl) != lines:
@@ -128,7 +162,7 @@ def input_mask(ram_a, ram_r, regs_lines):
             y = s + j - 8
             if not 0 <= y < H:
                 continue
-            cb = (regs_lines[y][0x49] & (0xFC if mode <= 4 else 0xFE)) << 8
+            cb = (chbase[y] & (0xFC if mode <= 4 else 0xFE)) << 8
             for k in range(nbytes):
                 a = (ms & 0xF000) | ((ms + k) & 0x0FFF)
                 same = ram_a[a] == ram_r[a]
@@ -261,10 +295,9 @@ def main():
     frame, top, dlis, lines = present_diff.inputs(refdir, "present-title")
     ram_r = open(os.path.join(st, "ram.bin"), "rb").read()
     ram_a = open(os.path.join(amigadir, "present-title-ram.bin"), "rb").read()
-    regs_lines = present_diff.regs_by_line(top, dlis, lines)
-    pm = present_diff.pm_mask(ram_r, regs_lines)
+    pm = pm_cover(refdir, "present-title")
     try:
-        same = input_mask(ram_a, ram_r, regs_lines)
+        same = input_mask(ram_a, ram_r, top, chbase_by_line(refdir, frame, top))
     except ValueError as e:
         print(f"amiga_present_check: FAIL title: {e}")
         return 1

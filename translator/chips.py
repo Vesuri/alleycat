@@ -8,7 +8,9 @@ Any other chip-page address, and a direction a register does not have, fails gen
 
 Entry contract (the runtime, src/runtime/): a write takes the value in d7.b, a read returns it
 in d7.b; an indexed or pointer access takes the guest address in d6.w. Every entry keeps the
-registers other than d6, d7, a0 and a1; the CCR and X are not kept.
+registers other than d6, d7, a0 and a1; the CCR and X are not kept. A DLI's timed entry
+(`<entry>_t`, DLI_TIMED) takes the same and in d6.w the cycles its block counts after the
+instruction (rt_chip_wx_t: in d6's upper word), for the presenter (translator/clock.py, T16).
 """
 
 from __future__ import annotations
@@ -49,6 +51,33 @@ CHIP = {0xD0: ('gtia', 0x1F), 0xD2: ('pokey', 0x0F), 0xD3: ('pia', 0x03), 0xD4: 
 INDEXED_R, INDEXED_W = "rt_chip_rx", "rt_chip_wx"
 POINTER_R, POINTER_W = "rt_ind_r8", "rt_ind_w8"
 
+# a DLI's stores the presenter places (src/runtime/present.cpp, presentTimeDli): HPOS, SIZE, the
+# colours, PRIOR, GRACTL, and ANTIC's display registers and WSYNC; those it does not (POKEY's
+# sound, which the sound model takes as it comes)
+DLI_TIMED = ("gtia_w_hposp0", "gtia_w_hposp1", "gtia_w_hposp2", "gtia_w_hposp3",
+             "gtia_w_hposm0", "gtia_w_hposm1", "gtia_w_hposm2", "gtia_w_hposm3",
+             "gtia_w_sizep0", "gtia_w_sizep1", "gtia_w_sizep2", "gtia_w_sizep3", "gtia_w_sizem",
+             "gtia_w_colpm0", "gtia_w_colpm1", "gtia_w_colpm2", "gtia_w_colpm3",
+             "gtia_w_colpf0", "gtia_w_colpf1", "gtia_w_colpf2", "gtia_w_colpf3", "gtia_w_colbk",
+             "gtia_w_prior", "gtia_w_gractl", "antic_w_dmactl", "antic_w_chactl",
+             "antic_w_hscrol", "antic_w_vscrol", "antic_w_pmbase", "antic_w_chbase",
+             "antic_w_wsync")
+DLI_UNTIMED = ("pokey_w_audf1", "pokey_w_audc1", "pokey_w_audf2", "pokey_w_audc2",
+               "pokey_w_audf3", "pokey_w_audc3", "pokey_w_audf4", "pokey_w_audc4",
+               "pokey_w_audctl")
+TIMED_SUFFIX = "_t"
+INDEXED_WT = "rt_chip_wx_t"
+
+
+def timed(name: str) -> str:
+    """A DLI's entry for a write the presenter places (translator/clock.py, T16)."""
+    return name + TIMED_SUFFIX
+
+
+def untimed(name: str) -> str:
+    """The entry a timed one wraps."""
+    return name[:-len(TIMED_SUFFIX)] if name.endswith(TIMED_SUFFIX) else name
+
 
 class ChipError(Exception):
     pass
@@ -87,4 +116,5 @@ def all_entries() -> list[str]:
         for rw, n in (('w', w), ('r', r)):
             if n != '-':
                 out.add(f"{chip}_{rw}_{n.lower()}")
+    out.update(timed(n) for n in DLI_TIMED)
     return sorted(out)

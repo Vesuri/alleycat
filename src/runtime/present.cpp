@@ -1,48 +1,71 @@
 // The presenter: ANTIC's playfield and GTIA's colours as Amiga bitplanes and a copper list
-// (docs/runtime.md, "The presenter"; docs/architecture.md, "ANTIC playfield").
+// (docs/runtime.md, "The presenter" and "The DLIs"; docs/architecture.md, "ANTIC playfield").
 //
 // The frame it presents is the guest frame that just ended: the chip registers as the VBI left
 // them (rt_present_top, at the end of each VBI delivery, or before the first DLI's handler when
-// a DLI preempts the deferred VBI), the registers after each DLI (rt_present_dli, after each
-// handler), and the guest memory now. The VBI delivery freezes them (presentSwap) at each
-// vertical blank and, after the OS's VBI and the deferred VBI, builds the frame (presentBuild:
-// the walk, the copper list, the marks cleared) and converts its lines (presentConvert, which
-// the next VBI may preempt); the copper list shows from the next vertical blank. presentFrame
-// does both, for the host.
+// a DLI preempts the deferred VBI), each DLI's handler as steps (its writes, WSYNCs and the
+// cycles between them: rt_present_dli_begin, rt_present_dli_w, rt_present_dli), main code's
+// HPOS and SIZE writes, and the guest memory now. The VBI delivery freezes them (presentSwap) at
+// each vertical blank and, after the OS's VBI and the deferred VBI, builds the frame
+// (presentBuild: the walk, the copper list, the marks cleared) and converts its lines
+// (presentConvert, which the next VBI may preempt); the copper list shows from the next
+// vertical blank. presentFrame does both, for the host.
 //
-// - The display list is walked from DLIST each frame (T9: display lists are not marked).
-// - One slot of three bitplanes per Atari scanline 8-247, 40 bytes a plane: slot n is Amiga
-//   line 44 + n, so the copper sets the plane pointers once and the modulo is 0.
+// - The display list is walked from DLIST each frame (T9: display lists are not marked): its
+//   instructions, each scanline's instruction and whether the line fetched it, the DLIs' lines.
+// - The DLIs' writes are placed by atari800's line timing (presentTimeDli: the display list's
+//   and the players' DMA, WSYNC's release, the drawing point at cycle 28): a write by an
+//   instruction that starts before a line's cycle 28 shows on that line, a later one from the
+//   next. Placed, they are the frame's bands: a register's value from a scanline on. The
+//   registers code outside the DLIs changed between two DLIs (a DLI's jumps) take effect from
+//   the line after the later DLI's.
+// - One slot of three bitplanes per Atari scanline 8-247, 42 bytes a plane (Atari pixels
+//   24-359): slot n is Amiga line 44 + n, so the copper sets the plane pointers once and the
+//   modulo is 0. A normal line's 40 bytes are bytes 1-40.
+// - HSCROL (modes 2 and 4 at normal width, ANTIC's 48 bytes a line): byte b holds character
+//   b + 3 - HSCROL / 4, and BPLCON1 delays the line by 2 x (HSCROL % 4) pixels, a copper MOVE
+//   where it changes. The playfield shows within the normal width (frame x 32-351, as atari800
+//   draws it): the pixels of bytes 0 and 40 the delay puts outside it are blank.
 // - Each display-list instruction's lines are converted again when what they show changes (the
-//   mode, the lines, the address, CHBASE, CHACTL) or a granule they read is dirty (T9): their
-//   screen bytes, or the glyphs their characters use (a bitmap per line against a bitmap per
-//   character set). The marks are cleared after the walk, as longwords, and before the lines
-//   are converted: a write meanwhile marks its granule again for the next frame.
+//   mode, the lines, the address, CHBASE, CHACTL, HSCROL, one change of them within the lines)
+//   or a granule they read is dirty (T9): their screen bytes, or the glyphs their characters use
+//   (a bitmap per line against a bitmap per character set). The marks are cleared after the
+//   walk, as longwords, and before the lines are converted: a write meanwhile marks its granule
+//   again for the next frame.
 // - The colour indexes: 0 COLBK, 1-4 COLPF0-3, 5 mode 2's foreground (COLPF2's hue, COLPF1's
-//   luminance). The border is COLOR00, COLBK, as on the Atari.
-// - A DLI's registers take effect from the scanline after the DLI's (the last of its mode
-//   line), and the copper requests a copper interrupt at the DLI's own scanline (entries.s's
-//   rt_level3 runs the handler).
-// - A frame whose display list bytes, registers and marks are those of the last frame built
-//   builds nothing: the copper list on show stays (PresentStats.built is 0). One that differs
-//   from it only in colours builds the copper list alone, from the DLI lines the walk recorded.
-// - Modes 2, 4, 6, 7 and 8 at normal width are built. Anything else the game turns out to show
-//   is a loud stop: another mode or width, HSCROL or VSCROL, CHACTL's reflection, GTIA's modes.
+//   luminance). The border is COLOR00, COLBK, as on the Atari. The copper moves a colour at the
+//   line its band starts.
+// - The copper requests a copper interrupt at each DLI's own scanline (the last of its mode
+//   line; entries.s's rt_level3 runs the handler).
+// - A frame whose display list bytes, registers, bands and marks are those of the last frame
+//   built builds nothing: the copper list on show stays (PresentStats.built 0). One that differs
+//   from it only in colours, players and missiles builds the copper list and the sprites alone.
+// - Modes 2, 4, 6, 7 and 8 at normal width are built, and HSCROL on modes 2 and 4. Anything else
+//   the game turns out to show is a loud stop: another mode or width, HSCROL on another mode,
+//   VSCROL, CHACTL's reflection, GTIA's modes, more than one change of CHBASE, CHACTL or HSCROL
+//   within a mode line, a playfield DMA change within the frame.
 // - Players and missiles (buildSprites): player n on sprite n, missile n on sprite 4 + n, every
 //   sprite in front of the playfield, as GTIA draws PRIOR $11 (players over the playfield, and
 //   the fifth player's missiles in COLPF3 over the playfield and under the players). A
 //   double-width player 2 or 3 shows its right half on sprite 4 or 6, as colour 3 of that pair.
 //   Each copper list has its own sprite blocks, a word pair per scanline; a sprite's HPOS moves by
 //   a copper MOVE to SPRxPOS at the first line it shows at the new position. HPOS and SIZE take
-//   effect at the lines of their writes (presentPmWrite): a DLI's from the line after its own (a
-//   line later for each WSYNC before it), main code's from the line it wrote on, or the next if
-//   the writing instruction starts at or after cycle 28 (atari800's drawing point). Loud stops: a
-//   PRIOR other than $11 with players or missiles on show (the fishbowl's $18: open work), a
-//   double-width player 0 or 1, a quad-width player, a double-width player and a missile on one
-//   line, double-line resolution, a PMBASE the translator does not mark (T9).
+//   effect at their bands (a DLI's writes) and at the lines of main code's writes
+//   (presentPmWrite): the line it wrote on, or the next if the writing instruction starts at or
+//   after cycle 28. Loud stops: a PRIOR other than $11 with players or missiles on show (the
+//   fishbowl's $18: open work), a double-width player 0 or 1, a quad-width player, a
+//   double-width player and a missile on one line, double-line resolution, a PMBASE the
+//   translator does not mark (T9).
 
 #include "runtime.h"
 #include "palette.h"
+
+// The framework's memcpy and memset copy a byte at a time: gcc's turning a copy loop into a call
+// to them (as the framework's own build of them forbids) costs every frame's register copies
+// several times their longword loops on the 68000.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-tree-loop-distribute-patterns")
+#endif
 
 extern "C" uint8_t rt_chip_latch[0x50];
 
@@ -57,8 +80,8 @@ namespace {
 // the latch's indexes (chips.cpp)
 const uint8_t kColpm0 = 0x12, kColpf0 = 0x16, kColpf3 = 0x19, kColbk = 0x1A, kPrior = 0x1B,
               kGractl = 0x1D;
-const uint8_t kDmactl = 0x40, kChactl = 0x41, kDlistl = 0x42, kDlisth = 0x43, kPmbase = 0x47,
-              kChbase = 0x49;
+const uint8_t kDmactl = 0x40, kChactl = 0x41, kDlistl = 0x42, kDlisth = 0x43, kHscrol = 0x44,
+              kVscrol = 0x45, kPmbase = 0x47, kChbase = 0x49, kWsync = 0x4A;
 const uint8_t kPmRegs = 0x0D;       // HPOSP0-3, HPOSM0-3, SIZEP0-3, SIZEM
 
 // Amiga custom registers, as copper MOVE targets
@@ -68,19 +91,49 @@ const uint16_t kBplcon0 = 0x100, kBplcon1 = 0x102, kBplcon2 = 0x104, kBpl1mod = 
                kSpr0pth = 0x120, kSpr0pos = 0x140;
 // The colour registers of the colour indexes (runtime.h, kPresentColours)
 const uint8_t kColourReg[kPresentColours] = {0, 1, 2, 3, 4, 5, 17, 18, 21, 22, 25, 26, 27, 29, 30, 31};
+// The display window: Atari pixel 24 (frame x) at Amiga HPOS $81, 336 pixels; a sprite's HSTART
+// for colour clock c is 2c + 40 (Atari pixel 2c - 64).
+const uint16_t kWindowStop = 0x1D1;
+const int kHstart = 40;
 
 const int kLast = kPresentFirst + kPresentLines;     // the first scanline past the display
+const int kLines = 262;                              // an NTSC frame's scanlines
 
-// What a display-list instruction's lines show, cached at its first slot. An instruction that
-// covers slots invalidates the cache of the slots after its first.
+void copy50(uint8_t* d, const uint8_t* s)
+{
+    uint32_t* dd = (uint32_t*)d;
+    const uint32_t* ss = (const uint32_t*)s;
+    for (int i = 0; i < 0x50 / 4; i++)
+        dd[i] = ss[i];
+}
+
+// What a display-list instruction's lines show, cached at its first slot: the mode, the lines,
+// the address, whether HSCROL applies, and the registers its rows read (CHBASE, CHACTL and
+// HSCROL, in the parts' fields that apply), part 1 from row `split` (h when they do not
+// change). An instruction that covers slots invalidates the cache of the slots after its first.
+struct Part {
+    uint8_t chbase, chactl, hscrol;
+};
 struct Line {
-    uint8_t mode, h, chbase, chactl;
+    uint8_t mode, h, scroll, split;
+    Part p[2];
     uint16_t ms;
 };
 const uint8_t kInvalid = 0xFF;
+inline bool samePart(const Part& a, const Part& b)
+{
+    return a.chbase == b.chbase && a.chactl == b.chactl && a.hscrol == b.hscrol;
+}
+inline bool sameLine(const Line& a, const Line& b)
+{
+    return a.mode == b.mode && a.h == b.h && a.scroll == b.scroll && a.split == b.split &&
+           a.ms == b.ms && samePart(a.p[0], b.p[0]) && samePart(a.p[1], b.p[1]);
+}
 Line s_line[kPresentLines];
 // the glyphs the instruction's characters use, one bit each, at its first slot (convert's)
 uint32_t s_used[kPresentLines][4];
+// each slot's BPLCON1: 2 x (HSCROL % 4) for both playfields' planes on an HSCROL line, else 0
+uint8_t s_delay[kPresentLines];
 
 // mode 4: a glyph byte's four pixels as the three planes' bytes, without and with bit 7's COLPF3
 uint32_t s_mode4[2][256];
@@ -131,6 +184,7 @@ inline uint16_t msAdd(uint16_t a, uint16_t n) { return (uint16_t)((a & 0xF000) |
 
 const uint8_t kHeight[16] = {0, 0, 8, 10, 8, 16, 8, 16, 8, 4, 4, 2, 1, 2, 1, 1};
 const uint8_t kBytes[16] = {0, 0, 40, 40, 40, 40, 20, 20, 10, 10, 20, 20, 20, 40, 40, 40};
+const uint8_t kScrollBytes = 48;    // a normal-width HSCROL line's (atari800's chars_read)
 
 // A character set's marks, once a frame: the sets in use, and their dirty glyphs, one bit
 // each. A glyph is 8 bytes, one granule: glyph c of the set at base is granule base / 8 + c.
@@ -149,10 +203,268 @@ struct Span {
 Span s_spans[kPresentLines];
 uint8_t s_nspans;
 
+// ---- the walk's lines and the DLIs' timing --------------------------------------------------
+// Each scanline's display-list instruction (0 where none), and whether the line fetched it.
+uint8_t s_ir[kLines];
+uint8_t s_fetched[kLines];
+// The DLIs' scanlines, and how many the walk found.
+uint8_t s_dliAt[kPresentLines];
+uint8_t s_sigReq;
+// A DLI's steps' scanlines and first cycles (presentTimeDli's, for placeDlis)
+uint16_t s_tLine[kPresentDliSteps];
+uint8_t s_tCycle[kPresentDliSteps];
+
+// atari800's antic.c, normal width (its library build, not cycle-exact): ANTIC_xpos at which the
+// CPU draws a line, WSYNC releases it, and the line ends; the memory refresh's cycles
+const int kDrawCycle = 28, kWsyncCycle = 106, kLineCycles = 114, kRefresh = 9;
+// a mode's cycle tables' row: NORMAL0-2 (modes 2-5 and D-F, 6, 7 and A-C, 8 and 9), SCROLL0-2
+// with HSCROL
+const int8_t kMd[16] = {-1, -1, 0, 0, 0, 0, 1, 1, 2, 2, 1, 1, 1, 0, 0, 0};
+// the DMA cycles a mode line steals: before the drawing point on its first line (before), its
+// screen bytes after it (load, less the extra already taken for modes 2-5), and its glyphs on
+// every line (font), at HSCROL h
+void dmaCycles(int md, int h, int& before, int& load, int& extra, int& font)
+{
+    switch (md) {
+    case 0: before = 8; load = 40; extra = 16; font = 40; break;
+    case 1: before = 0; load = 20; extra = 0; font = 20; break;
+    case 2: before = 0; load = 10; extra = 0; font = 0; break;
+    case 3: before = 16; load = 47 - (h >> 2); extra = 23; font = (189 - h) >> 2; break;
+    case 4: before = 0; load = (195 - h) >> 3; extra = 0; font = (193 - h) >> 3; break;
+    default: before = 0; load = h < 12 ? 12 : 11; extra = 0; font = 0; break;
+    }
+}
+
+}  // namespace
+
+const char* presentTimeDli(int line, int x0, const PresentStep* st, int n, uint8_t& dmactl,
+                           uint8_t& hscrol, uint16_t* lines, uint8_t* cycles)
+{
+    int x = x0, y = line, i = 0, rem = -1;
+    bool halt = false, first = true;
+    while (i < n) {
+        if (y >= kLines)
+            return "the presenter: a DLI's handler runs past the frame's last scanline";
+        uint8_t ir = s_ir[y];
+        bool f = s_fetched[y];
+        int mode = ir & 15;
+        bool load = f && mode >= 2;
+        int md = mode >= 2 ? kMd[mode] + (ir & 0x10 ? 3 : 0) : -1;
+        if (md >= 0 && (dmactl & 3) && (dmactl & 3) != 2)
+            return "the presenter: a DLI over a playfield width other than normal (the timing model)";
+        if (!first) {                       // the line's start: the players' DMA, the fetch
+            if (dmactl & 0x08)
+                x += 4;
+            if (dmactl & 0x0C)
+                x += 1;
+            if (f) {
+                x += 1;
+                if ((ir & 0x40) && mode != 0)
+                    x += 2;
+                if ((ir & 0x4F) == 1)
+                    x += 2;
+            }
+        }
+        first = false;
+        int before, ld, extra, font;
+        if (load && mode <= 5 && (dmactl & 3)) {
+            dmaCycles(md, hscrol, before, ld, extra, font);
+            x += before;
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            int lim = pass ? kLineCycles : kDrawCycle;
+            if (halt && lim >= kWsyncCycle) {
+                x = kWsyncCycle;
+                halt = false;
+            }
+            while (!halt && x < lim && i < n) {
+                const PresentStep& s = st[i];
+                if (s.kind == kStepJump) {
+                    lines[i] = (uint16_t)y;
+                    cycles[i] = (uint8_t)x;
+                    i++;
+                    continue;
+                }
+                if (s.kind == kStepRun) {
+                    if (rem < 0) {
+                        lines[i] = (uint16_t)y;
+                        cycles[i] = (uint8_t)x;
+                    }
+                    int r = rem >= 0 ? rem : s.cycles;
+                    if (x + r <= lim) {
+                        x += r;
+                        rem = -1;
+                        i++;
+                    } else {
+                        rem = r - (lim - x);
+                        x = lim;
+                    }
+                    continue;
+                }
+                lines[i] = (uint16_t)y;
+                cycles[i] = (uint8_t)x;
+                x += s.cycles;
+                if (s.kind == kStepWsync) {
+                    if (x <= kWsyncCycle && lim >= kWsyncCycle)
+                        x = kWsyncCycle;
+                    else {
+                        halt = true;
+                        x = lim;
+                    }
+                } else if (s.kind == kStepWrite) {
+                    if (s.reg == kHscrol)
+                        hscrol = s.value & 15;
+                    else if (s.reg == kDmactl)
+                        dmactl = s.value;
+                }
+                i++;
+            }
+            if (!pass) {
+                x += kRefresh;
+                if (mode >= 2 && (dmactl & 3)) {
+                    dmaCycles(md, hscrol, before, ld, extra, font);
+                    if (load)
+                        x += mode <= 5 ? ld - extra : ld;
+                    if (mode < 8)
+                        x += font;
+                }
+            }
+        }
+        x -= kLineCycles;
+        y++;
+    }
+    return 0;
+}
+
+namespace {
+
+// ---- the bands: the registers the DLIs change, by scanline -----------------------------------
+struct Band {
+    uint8_t line, reg, value;
+};
+const int kMaxBands = 640;
+Band s_band[kMaxBands];         // the frame presented's
+uint16_t s_nband;
+Band s_keep[kMaxBands];         // the last frame built's
+uint16_t s_nkeep;
+Band s_cband[kMaxBands];        // the frame being collected's (the collision model's)
+uint16_t s_ncband;
+
+// The registers the presenter reads: HPOS and SIZE, the colours, PRIOR, GRACTL, and ANTIC's
+inline bool presented(uint8_t r)
+{
+    return r < kPmRegs || (r >= kColpm0 && r <= kGractl) || r == kDmactl || r == kChactl ||
+           r == kHscrol || r == kVscrol || r == kPmbase || r == kChbase;
+}
+// The ones a change of which rebuilds the frame: the walk's and the checks'
+inline bool structural(uint8_t r)
+{
+    return r == kDmactl || r == kChactl || r == kChbase || r == kHscrol || r == kVscrol ||
+           r == kPrior || r == kGractl || r == kPmbase;
+}
+
+// Frame `in`'s DLIs' steps placed at the walk's lines (the DLIs the walk found and the frame
+// recorded), as bands in line order: a DLI's jumps from the line after its own, its writes
+// from the line they show on.
+const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
+{
+    nout = 0;
+    if (in.stepOver)
+        return "the presenter: more DLI steps in a frame than it holds";
+    uint8_t dmactl = in.top[kDmactl], hscrol = (uint8_t)(in.top[kHscrol] & 15);
+    int ndli = in.dlis < s_sigReq ? in.dlis : s_sigReq;
+    if (ndli > kPresentMaxDli)
+        ndli = kPresentMaxDli;
+    for (int k = 0; k < ndli; k++) {
+        const PresentDli& d = in.dli[k];
+        const PresentStep* st = in.step + d.first;
+        int L = s_dliAt[k];
+        for (uint16_t i = 0; i < d.n; i++)
+            if (st[i].kind == kStepJump) {
+                if (st[i].reg == kDmactl)
+                    dmactl = st[i].value;
+                else if (st[i].reg == kHscrol)
+                    hscrol = (uint8_t)(st[i].value & 15);
+            }
+        const char* why = presentTimeDli(L, d.x0, st, d.n, dmactl, hscrol, s_tLine, s_tCycle);
+        if (why)
+            return why;
+        for (uint16_t i = 0; i < d.n; i++) {
+            const PresentStep& s = st[i];
+            if ((s.kind != kStepJump && s.kind != kStepWrite) || !presented(s.reg))
+                continue;
+            int at = s.kind == kStepJump ? L + 1 : s_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0);
+            if (at >= kLast)            // after the display: the next frame's top holds it
+                continue;
+            if (nout == kMaxBands)
+                return "the presenter: more DLI register changes in a frame than it holds";
+            // in line order, after the bands of its line already placed
+            uint16_t j = nout++;
+            while (j && out[j - 1].line > at) {
+                out[j] = out[j - 1];
+                j--;
+            }
+            out[j].line = (uint8_t)at;
+            out[j].reg = s.reg;
+            out[j].value = s.value;
+        }
+    }
+    return 0;
+}
+
+// The registers by scanline, from the top and the bands.
+struct Cursor {
+    uint8_t regs[0x50];
+    const Band* b;
+    const Band* end;
+    void begin(const uint8_t* top, const Band* bands, uint16_t n)
+    {
+        copy50(regs, top);
+        b = bands;
+        end = bands + n;
+    }
+    // the bands to line `line`; whether any took effect
+    bool to(int line)
+    {
+        bool any = false;
+        for (; b < end && b->line <= line; b++) {
+            regs[b->reg] = b->value;
+            any = true;
+        }
+        return any;
+    }
+    bool at(int line) const { return b < end && b->line <= line; }
+};
+
+const char* checkRegs(const uint8_t* regs)
+{
+    if (regs[kPrior] & 0xC0)
+        return "the presenter: a GTIA mode (PRIOR bits 6-7)";
+    if (regs[kChactl] & 0x04)
+        return "the presenter: CHACTL's vertical reflection";
+    return 0;
+}
+
+// The bands' own checks: the top's and every band's registers, and the playfield's DMA (its
+// enable and width) the same over the frame.
+const char* checkBands(const uint8_t* top, const Band* b, uint16_t n)
+{
+    uint8_t regs[0x50];
+    copy50(regs, top);
+    const char* why = checkRegs(regs);
+    for (uint16_t i = 0; i < n && !why; i++) {
+        if (b[i].reg == kDmactl && ((b[i].value ^ top[kDmactl]) & 0x23))
+            return "the presenter: the playfield's DMA changes within a frame (DMACTL in a DLI)";
+        regs[b[i].reg] = b[i].value;
+        why = checkRegs(regs);
+    }
+    return why;
+}
+
 // ---- the last frame built, for the frames that change nothing -----------------------------
-// The registers a frame depends on: DMACTL, CHACTL, CHBASE, PRIOR, GRACTL, PMBASE, COLBK,
-// COLPF0-3 and COLPM0-3.
-const int kSigRegs = 15;
+// The registers a frame depends on: DMACTL, CHACTL, CHBASE, PRIOR, GRACTL, PMBASE, HSCROL,
+// COLBK, COLPF0-3 and COLPM0-3.
+const int kSigRegs = 16;
 void sigRegs(const uint8_t* regs, uint8_t* out)
 {
     out[0] = regs[kDmactl];
@@ -161,15 +473,15 @@ void sigRegs(const uint8_t* regs, uint8_t* out)
     out[3] = regs[kPrior];
     out[4] = regs[kGractl];
     out[5] = regs[kPmbase];
-    out[6] = regs[kColbk];
+    out[6] = regs[kHscrol];
+    out[7] = regs[kColbk];
     for (int i = 0; i < 4; i++) {
-        out[7 + i] = regs[kColpf0 + i];
-        out[11 + i] = regs[kColpm0 + i];
+        out[8 + i] = regs[kColpf0 + i];
+        out[12 + i] = regs[kColpm0 + i];
     }
 }
-// What differs from a signature: kStructure (DMACTL, CHACTL, CHBASE, PRIOR, GRACTL, PMBASE),
-// kColours (the rest)
-const int kSigStructure = 6;
+// What differs from a signature: kStructure (DMACTL to HSCROL), kColours (the rest)
+const int kSigStructure = 7;
 const uint8_t kStructure = 1, kColours = 2;
 uint8_t sigDiff(const uint8_t* regs, const uint8_t* sig)
 {
@@ -180,6 +492,30 @@ uint8_t sigDiff(const uint8_t* regs, const uint8_t* sig)
         if (now[i] != sig[i])
             d |= i < kSigStructure ? kStructure : kColours;
     return d;
+}
+// The bands against the last frame built's: kStructure when a structural register's bands
+// differ, kColours when others do.
+uint8_t bandDiff(const Band* a, uint16_t na, const Band* b, uint16_t nb)
+{
+    uint16_t i = 0, j = 0;
+    for (;;) {
+        while (i < na && !structural(a[i].reg))
+            i++;
+        while (j < nb && !structural(b[j].reg))
+            j++;
+        if (i == na || j == nb)
+            break;
+        if (a[i].line != b[j].line || a[i].reg != b[j].reg || a[i].value != b[j].value)
+            return kStructure;
+        i++;
+        j++;
+    }
+    if (i != na || j != nb)
+        return kStructure;
+    bool any = na != nb;
+    for (uint16_t k = 0; k < na && !any; k++)
+        any = a[k].line != b[k].line || a[k].reg != b[k].reg || a[k].value != b[k].value;
+    return any ? kColours : 0;
 }
 // the display list's bytes the walk read, as runs of consecutive addresses
 const int kSigDl = 256, kSigRuns = 8;
@@ -193,10 +529,6 @@ uint8_t s_nruns;
 uint16_t s_sigDlLen;
 bool s_sigOver;
 uint8_t s_sigTop[kSigRegs];
-uint8_t s_sigDli[kPresentMaxDli][kSigRegs];
-uint8_t s_sigUsed;      // the DLIs' registers the frame used
-uint8_t s_sigReq;       // the DLIs it requested
-uint8_t s_dliAt[kPresentLines];   // their scanlines
 uint16_t s_sigDlist;
 bool s_sigValid = false;
 // the granules the frame reads, rounded out to longwords (4 granules)
@@ -207,15 +539,15 @@ const int kRanges = 16;
 Range s_ranges[kRanges];
 uint8_t s_nranges;
 bool s_rangesOver;
-// the players' and missiles' inputs of the frame built: the top's HPOS and SIZE, and the writes
+// main code's HPOS and SIZE in the frame built: the top's, and the writes
 uint8_t s_sigPmTop[kPmRegs];
 PresentPmWrite s_sigPm[kPresentPmWrites];
 uint8_t s_sigNpm;
 // PM memory at PMBASE $A0 (T9 marks $A300-$A7FF), as longwords of granule marks
 const uint16_t kPmGranules = (0xA000 + 0x300) >> 3, kPmLongs = (0x800 - 0x300) >> 5;
 
-// Whether the players and missiles differ from the frame built: their registers or writes, or a
-// mark in PM memory.
+// Whether main code's players and missiles differ from the frame built: their registers or
+// writes, or a mark in PM memory.
 bool pmDiffers(const PresentInput& in)
 {
     for (int r = 0; r < kPmRegs; r++)
@@ -226,7 +558,7 @@ bool pmDiffers(const PresentInput& in)
     for (uint8_t i = 0; i < in.npm; i++) {
         const PresentPmWrite& a = in.pm[i];
         const PresentPmWrite& b = s_sigPm[i];
-        if (a.dli != b.dli || a.line != b.line || a.reg != b.reg || a.value != b.value)
+        if (a.line != b.line || a.reg != b.reg || a.value != b.value)
             return true;
     }
     const uint32_t* p = (const uint32_t*)(rt_dirty + kPmGranules);
@@ -235,7 +567,8 @@ bool pmDiffers(const PresentInput& in)
             return true;
     return false;
 }
-void pmKeep(const PresentInput& in)
+// The frame built: its main-code writes, PM memory's marks cleared, and its bands.
+void keepBuilt(const PresentInput& in)
 {
     for (int r = 0; r < kPmRegs; r++)
         s_sigPmTop[r] = in.top[r];
@@ -245,6 +578,10 @@ void pmKeep(const PresentInput& in)
     uint32_t* p = (uint32_t*)(rt_dirty + kPmGranules);
     for (int k = 0; k < kPmLongs; k++)
         p[k] = 0;
+    for (uint16_t i = 0; i < s_nband; i++)
+        s_keep[i] = s_band[i];
+    s_nkeep = s_nband;
+    sigRegs(in.top, s_sigTop);
 }
 
 uint8_t dlRead(uint16_t a)
@@ -293,8 +630,10 @@ void addRange(uint16_t first, uint16_t last)
     s_nranges++;
 }
 
-// What this frame shares with the last one built: kSame when its registers, display list and
-// marks are the same, kRecolour when only colours differ, else kRebuild.
+// What this frame shares with the last one built: kSame when its registers, display list,
+// bands and marks are the same, kRecolour when only colours, players and missiles differ, else
+// kRebuild. The bands are placed at the last walk's lines (s_band), which hold while its
+// display list does.
 const int kRebuild = 0, kRecolour = 1, kSame = 2;
 int compareLast()
 {
@@ -304,16 +643,6 @@ int compareLast()
     const uint8_t* top = in.top;
     if ((uint16_t)(top[kDlistl] | top[kDlisth] << 8) != s_sigDlist)
         return kRebuild;
-    uint8_t used = in.dlis < s_sigReq ? in.dlis : s_sigReq;
-    if (used > kPresentMaxDli)
-        used = kPresentMaxDli;
-    if (used != s_sigUsed)
-        return kRebuild;
-    uint8_t d = sigDiff(top, s_sigTop);
-    for (uint8_t i = 0; i < used && !(d & kStructure); i++)
-        d |= sigDiff(in.dli[i], s_sigDli[i]);
-    if (d & kStructure)
-        return kRebuild;
     for (uint8_t i = 0; i < s_nruns; i++) {
         const uint8_t* b = s_sigDl + s_runs[i].at;
         const uint8_t* g = rt_guest + s_runs[i].addr;
@@ -321,6 +650,14 @@ int compareLast()
             if (*g++ != *b++)
                 return kRebuild;
     }
+    uint8_t d = sigDiff(top, s_sigTop);
+    if (d & kStructure)
+        return kRebuild;
+    if (placeDlis(in, s_band, s_nband))
+        return kRebuild;            // the walk finds the stop again
+    d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
+    if (d & kStructure)
+        return kRebuild;
     for (uint8_t i = 0; i < s_nranges; i++) {
         const uint32_t* p = (const uint32_t*)(rt_dirty + s_ranges[i].first);
         uint16_t k = s_ranges[i].n;
@@ -418,21 +755,26 @@ void fetch(uint16_t ms, uint8_t bytes, uint8_t* out)
             out[i] = guestRead(msAdd(ms, i));
 }
 
+inline uint16_t charBase(uint8_t mode, uint8_t chbase)
+{
+    return mode <= 4 ? (uint16_t)((chbase & 0xFC) << 8) : (uint16_t)((chbase & 0xFE) << 8);
+}
+
 // The `h` scanlines of a mode line from slot `first` (h already cut at the display's end).
-void convert(int first, int h, const Line& key, uint16_t cbase)
+void convert(int first, int h, const Line& key)
 {
     uint8_t* p0 = g_present.planes + first * kPresentBytes;
     g_presentStats.converted += (uint32_t)h;
     if (key.mode == 0) {
         for (int p = 0; p < 3; p++) {
-            uint32_t* q = (uint32_t*)(p0 + p * kPresentPlane);
-            for (int i = 0; i < h * kPresentBytes / 4; i++)
+            uint16_t* q = (uint16_t*)(p0 + p * kPresentPlane);
+            for (int i = 0; i < h * kPresentBytes / 2; i++)
                 q[i] = 0;
         }
         return;
     }
-    uint8_t codes[40];
-    uint8_t bytes = kBytes[key.mode];
+    uint8_t codes[kScrollBytes];
+    uint8_t bytes = key.scroll ? kScrollBytes : kBytes[key.mode];
     fetch(key.ms, bytes, codes);
     uint32_t* used = s_used[first];
     for (int k = 0; k < 4; k++)
@@ -447,32 +789,42 @@ void convert(int first, int h, const Line& key, uint16_t cbase)
     for (int r = 0; r < h; r++, p0 += kPresentBytes) {
         uint8_t* p1 = p0 + kPresentPlane;
         uint8_t* p2 = p1 + kPresentPlane;
+        const Part& pt = key.p[r < key.split ? 0 : 1];
+        // the bytes b0-40 hold the line's characters, codes[b + off]; the rest are blank
+        int b0 = 1, off = -1;
+        if (key.scroll) {
+            b0 = 0;
+            off = 3 - (pt.hscrol >> 2);
+        }
+        p0[0] = p1[0] = p2[0] = 0;
+        p0[41] = p1[41] = p2[41] = 0;
+        uint16_t cbase = charBase(key.mode, pt.chbase);
         switch (key.mode) {
         case 2: {
             const uint8_t* font = rt_guest + (uint16_t)(cbase + r);
-            for (int i = 0; i < 40; i++) {
-                uint8_t c = codes[i];
+            for (int b = b0; b <= 40; b++) {
+                uint8_t c = codes[b + off];
                 uint8_t g = font[(c & 0x7F) << 3];
                 if (c & 0x80) {
-                    if (key.chactl & 1)
+                    if (pt.chactl & 1)
                         g = 0;
-                    if (key.chactl & 2)
+                    if (pt.chactl & 2)
                         g = (uint8_t)~g;
                 }
-                p0[i] = 0xFF;
-                p1[i] = (uint8_t)~g;
-                p2[i] = g;
+                p0[b] = 0xFF;
+                p1[b] = (uint8_t)~g;
+                p2[b] = g;
             }
             break;
         }
         case 4: {
             const uint8_t* font = rt_guest + (uint16_t)(cbase + r);
-            for (int i = 0; i < 40; i++) {
-                uint8_t c = codes[i];
+            for (int b = b0; b <= 40; b++) {
+                uint8_t c = codes[b + off];
                 uint32_t t = s_mode4[c >> 7][font[(c & 0x7F) << 3]];
-                p0[i] = (uint8_t)t;
-                p1[i] = (uint8_t)(t >> 8);
-                p2[i] = (uint8_t)(t >> 16);
+                p0[b] = (uint8_t)t;
+                p1[b] = (uint8_t)(t >> 8);
+                p2[b] = (uint8_t)(t >> 16);
             }
             break;
         }
@@ -484,12 +836,12 @@ void convert(int first, int h, const Line& key, uint16_t cbase)
                 uint16_t d = s_double[font[(c & 0x3F) << 3]];
                 uint8_t hi = (uint8_t)(d >> 8), lo = (uint8_t)d;
                 uint8_t idx = (uint8_t)((c >> 6) + 1);
-                p0[i] = (idx & 1) ? hi : 0;
-                p0[i + 1] = (idx & 1) ? lo : 0;
-                p1[i] = (idx & 2) ? hi : 0;
-                p1[i + 1] = (idx & 2) ? lo : 0;
-                p2[i] = (idx & 4) ? hi : 0;
-                p2[i + 1] = (idx & 4) ? lo : 0;
+                p0[i + 1] = (idx & 1) ? hi : 0;
+                p0[i + 2] = (idx & 1) ? lo : 0;
+                p1[i + 1] = (idx & 2) ? hi : 0;
+                p1[i + 2] = (idx & 2) ? lo : 0;
+                p2[i + 1] = (idx & 4) ? hi : 0;
+                p2[i + 2] = (idx & 4) ? lo : 0;
             }
             break;
         }
@@ -498,12 +850,21 @@ void convert(int first, int h, const Line& key, uint16_t cbase)
                 uint8_t b = codes[i];
                 for (int j = 0; j < 4; j++) {
                     uint8_t v = (uint8_t)((b >> (6 - 2 * j)) & 3);
-                    p0[4 * i + j] = (v & 1) ? 0xFF : 0;
-                    p1[4 * i + j] = (v & 2) ? 0xFF : 0;
-                    p2[4 * i + j] = 0;
+                    p0[1 + 4 * i + j] = (v & 1) ? 0xFF : 0;
+                    p1[1 + 4 * i + j] = (v & 2) ? 0xFF : 0;
+                    p2[1 + 4 * i + j] = 0;
                 }
             }
             break;
+        }
+        if (key.scroll) {           // within the normal width: byte 0's last 2k, byte 40's first 8 - 2k
+            uint8_t m = (uint8_t)((1 << (2 * (pt.hscrol & 3))) - 1);
+            p0[0] &= m;
+            p1[0] &= m;
+            p2[0] &= m;
+            p0[40] &= (uint8_t)~m;
+            p1[40] &= (uint8_t)~m;
+            p2[40] &= (uint8_t)~m;
         }
     }
 }
@@ -513,14 +874,19 @@ void convert(int first, int h, const Line& key, uint16_t cbase)
 struct Pending {
     int16_t first, h;
     Line key;
-    uint16_t cbase;
 };
 Pending s_pend[kPresentLines];
 uint8_t s_npend = 0;
 
+inline bool setHits(const SetUse* set, const uint32_t* u)
+{
+    return set && set->dirty && ((u[0] & set->glyphs[0]) | (u[1] & set->glyphs[1]) |
+                                 (u[2] & set->glyphs[2]) | (u[3] & set->glyphs[3]));
+}
+
 // The lines of one display-list instruction, from scanline `line`: to convert when what they
-// show changed, their screen bytes are dirty, or a glyph they use is.
-void showLines(int line, const Line& key, bool spanDirty, uint16_t cbase, const SetUse* set)
+// show changed, their screen bytes are dirty, or a glyph they use is (of either part's set).
+void showLines(int line, const Line& key, bool spanDirty, const SetUse* set0, const SetUse* set1)
 {
     int first = line - kPresentFirst;
     int h = key.h;
@@ -528,10 +894,8 @@ void showLines(int line, const Line& key, bool spanDirty, uint16_t cbase, const 
         h = kLast - line;
     Line& c = s_line[first];
     const uint32_t* u = s_used[first];
-    if (!spanDirty && c.mode == key.mode && c.h == key.h && c.ms == key.ms &&
-        c.chbase == key.chbase && c.chactl == key.chactl &&
-        !(set && set->dirty && ((u[0] & set->glyphs[0]) | (u[1] & set->glyphs[1]) |
-                                (u[2] & set->glyphs[2]) | (u[3] & set->glyphs[3]))))
+    if (!spanDirty && c.mode != kInvalid && sameLine(c, key) && !setHits(set0, u) &&
+        !setHits(set1, u))
         return;
     c = key;
     for (int r = 1; r < h; r++)
@@ -540,15 +904,9 @@ void showLines(int line, const Line& key, bool spanDirty, uint16_t cbase, const 
     q.first = (int16_t)first;
     q.h = (int16_t)h;
     q.key = key;
-    q.cbase = cbase;
 }
 
 // ---- players and missiles ----------------------------------------------------------------
-// atari800 draws a scanline once the CPU has reached its machine cycle 28 (antic.c's SCR_C), after
-// the instruction that crosses it: a register an instruction starting before cycle 28 writes
-// shows on the line, one written later from the next. A DLI's writes show from the line after
-// the DLI's, and from one line later for each WSYNC the handler makes before them.
-const int kDrawCycle = 28;
 // HPOS and SIZE by scanline: each register's values, from the line each takes effect
 const int kSegs = 64;
 typedef PmSeg Seg;
@@ -568,16 +926,38 @@ const int kMaxPos = 128;
 Pos s_pos[kMaxPos];
 uint8_t s_npos;
 // The colour indexes the frame shows (bit i for index i): the playfield's, and the sprites' with
-// data. A DLI line moves only these.
+// data. A band moves only these.
 uint16_t s_care;
 // Each list's sprite blocks' lines with data, one bit a scanline: the next build into the list
 // clears them.
 uint32_t s_sprLines[kPresentLists][kPresentSprites][8];
 
-// The frame's HPOS and SIZE writes as each register's values by line, in their order: a write
-// takes effect no earlier than the one before it to the same register (on the A500 main code's
+// Register `reg`'s value from line `at` on (at no earlier than its last segment's).
+const char* segAdd(Segs& S, uint8_t reg, int at, uint8_t value)
+{
+    Seg* sg = S.seg[reg];
+    uint8_t& n = S.n[reg];
+    if (at < sg[n - 1].from)
+        at = sg[n - 1].from;
+    if (at >= kLast)                // after the display: the next frame's top holds it
+        return 0;
+    if (at == sg[n - 1].from) {
+        sg[n - 1].value = value;
+        return 0;
+    }
+    if (n == kSegs)
+        return "the presenter: more HPOS or SIZE values for one register than it holds";
+    sg[n].from = (uint8_t)at;
+    sg[n].value = value;
+    n++;
+    return 0;
+}
+
+// The frame's HPOS and SIZE as each register's values by line, from the top's: the bands' and
+// main code's writes in line order, a band before main code's writes of its line. A main-code
+// write takes effect no earlier than the one before it to the same register (on the A500 its
 // line comes from the guest clock, which may wrap within a frame).
-const char* pmSegments(const PresentInput& in, Segs& S)
+const char* pmSegments(const PresentInput& in, const Band* bands, uint16_t nbands, Segs& S)
 {
     if (in.pmOver)
         return "the presenter: more HPOS and SIZE writes in a frame than it holds";
@@ -586,24 +966,27 @@ const char* pmSegments(const PresentInput& in, Segs& S)
         S.seg[r][0].value = in.top[r];
         S.n[r] = 1;
     }
-    for (uint8_t i = 0; i < in.npm; i++) {
-        const PresentPmWrite& w = in.pm[i];
-        int at = w.dli == kPresentMain ? w.line
-                 : w.dli < s_sigReq ? s_dliAt[w.dli] + 1 + w.line : kLast;
-        Seg* sg = S.seg[w.reg];
-        uint8_t& n = S.n[w.reg];
-        if (at < sg[n - 1].from)
-            at = sg[n - 1].from;
-        if (at >= kLast)            // after the display: the next frame's top holds it
-            continue;
-        if (at == sg[n - 1].from)
-            sg[n - 1].value = w.value;
-        else {
-            if (n == kSegs)
-                return "the presenter: more HPOS or SIZE values for one register than it holds";
-            sg[n].from = (uint8_t)at;
-            sg[n].value = w.value;
-            n++;
+    uint8_t lastAt[kPmRegs];
+    for (int r = 0; r < kPmRegs; r++)
+        lastAt[r] = kPresentFirst;
+    uint16_t b = 0;
+    for (int i = 0; i <= in.npm; i++) {
+        int at = 0x7FFF;
+        if (i < in.npm) {
+            const PresentPmWrite& w = in.pm[i];
+            at = w.line < lastAt[w.reg] ? lastAt[w.reg] : w.line;
+            lastAt[w.reg] = (uint8_t)at;
+        }
+        for (; b < nbands && bands[b].line <= at; b++)
+            if (bands[b].reg < kPmRegs) {
+                const char* why = segAdd(S, bands[b].reg, bands[b].line, bands[b].value);
+                if (why)
+                    return why;
+            }
+        if (i < in.npm) {
+            const char* why = segAdd(S, in.pm[i].reg, at, in.pm[i].value);
+            if (why)
+                return why;
         }
     }
     return 0;
@@ -614,7 +997,7 @@ const uint8_t kSpriteColour[kPresentSprites][3] = {
     {6, 7, 0}, {6, 7, 0}, {8, 9, 0}, {8, 9, 0}, {10, 11, 12}, {10, 11, 12}, {13, 14, 15}, {13, 14, 15}};
 
 // The sprite blocks of copper list `list`, and the frame's SPRxPOS moves (s_pos), from the
-// frame's registers, HPOS and SIZE writes, and PM memory now.
+// frame's registers, bands, main code's HPOS and SIZE writes, and PM memory now.
 const char* buildSprites(int list)
 {
     const PresentInput& in = *s_in;
@@ -635,21 +1018,18 @@ const char* buildSprites(int list)
     s_npos = 0;
     s_care = (1u << kPresentPfColours) - 1;
     g_presentStats.spriteLines = 0;
-    const char* why = pmSegments(in, s_spr);
+    const char* why = pmSegments(in, s_band, s_nband, s_spr);
     if (why)
         return why;
     uint16_t cur[kPresentSprites], first[kPresentSprites];
     for (int sp = 0; sp < kPresentSprites; sp++)
         cur[sp] = first[sp] = 0xFFFF;
     uint8_t seg[kPmRegs] = {};
-    const uint8_t* regs = in.top;
-    uint8_t k = 0;
+    Cursor cu;
+    cu.begin(in.top, s_band, s_nband);
+    const uint8_t* regs = cu.regs;
     for (int s = kPresentFirst; s < kLast; s++) {
-        while (k < s_sigReq && s_dliAt[k] + 1 <= s) {     // a DLI's registers from the line after it
-            if (k < in.dlis && k < kPresentMaxDli)
-                regs = in.dli[k];
-            k++;
-        }
+        cu.to(s);
         uint8_t dmactl = regs[kDmactl], gractl = regs[kGractl];
         bool pl = (dmactl & 0x08) && (gractl & 0x02);
         bool mi = (dmactl & 0x04) && (gractl & 0x01);
@@ -685,7 +1065,7 @@ const char* buildSprites(int list)
         for (int n = 0; n < 4; n++) {
             if (!g[n])
                 continue;
-            uint16_t h = (uint16_t)(2 * s_spr.seg[n][seg[n]].value + 32);
+            uint16_t h = (uint16_t)(2 * s_spr.seg[n][seg[n]].value + kHstart);
             uint8_t size = s_spr.seg[8 + n][seg[8 + n]].value & 3;
             uint8_t colour = (uint8_t)(1 + (n & 1));
             if (size == 0 || size == 2) {
@@ -709,13 +1089,13 @@ const char* buildSprites(int list)
             uint16_t word = (uint16_t)(((d & 2) ? ones << (16 - px) : 0) |
                                        ((d & 1) ? ones << (16 - 2 * px) : 0));
             Obj o = {(uint8_t)(4 + n), (uint8_t)(1 + (n & 1)),
-                     (uint16_t)(2 * s_spr.seg[4 + n][seg[4 + n]].value + 32), word};
+                     (uint16_t)(2 * s_spr.seg[4 + n][seg[4 + n]].value + kHstart), word};
             obj[nobj++] = o;
         }
         uint8_t used = 0;
         for (int i = 0; i < nobj; i++) {
             const Obj& o = obj[i];
-            if (o.h >= 0x1C1 || !o.word)    // right of the display window: not shown
+            if (o.h >= kWindowStop || !o.word)    // right of the display window: not shown
                 continue;
             if (used & (1 << o.sp))
                 return "the presenter: a double-width player and a missile on one line";
@@ -756,9 +1136,9 @@ const char* buildSprites(int list)
 }
 
 // ---- the copper list ----------------------------------------------------------------------
-// Room is checked before each line's instructions: a WAIT (two at line 255), the sprite moves,
-// the DLI request, and the colours.
-const int kLineWords = 4 + 2 * kPresentSprites + 2 + 2 * kPresentColours;
+// Room is checked before each line's instructions: a WAIT (two at line 255), BPLCON1, the sprite
+// moves, the DLI request, and the colours.
+const int kLineWords = 4 + 2 + 2 * kPresentSprites + 2 + 2 * kPresentColours;
 uint16_t* s_cop;
 uint16_t* s_copEnd;
 int s_copLine;          // the Amiga line the last WAIT waited for, -1 before any
@@ -839,8 +1219,8 @@ void setColours(int line, const uint8_t* regs, bool all)
 }
 
 // The copper list: the display's set-up, the sprites' pointers, the top's colours, and down the
-// display, at each line in order: the sprites' moves from it, the colours of the DLI before it,
-// and at a DLI's scanline the copper interrupt.
+// display, at each line in order: BPLCON1 where it changes, the sprites' moves from it, the
+// colours of the bands from it, and at a DLI's scanline the copper interrupt.
 const char* emitCopper(int list, bool on)
 {
     const PresentInput& in = *s_in;
@@ -851,9 +1231,9 @@ const char* emitCopper(int list, bool on)
     g_presentStats.changes = 0;
     g_presentStats.lineMoves = 0;
     MOVE(kDiwstrt, (kPresentTop << 8) | 0x81);
-    MOVE(kDiwstop, ((kPresentTop + kPresentLines) & 0xFF) << 8 | 0xC1);
+    MOVE(kDiwstop, ((kPresentTop + kPresentLines) & 0xFF) << 8 | (kWindowStop & 0xFF));
     MOVE(kDdfstrt, 0x0038);
-    MOVE(kDdfstop, 0x00D0);
+    MOVE(kDdfstop, 0x00D8);
     MOVE(kBplcon0, on ? 0x3200 : 0x0200);
     MOVE(kBplcon1, 0);
     MOVE(kBplcon2, 0x0024);             // every sprite in front of the playfield
@@ -872,23 +1252,47 @@ const char* emitCopper(int list, bool on)
     setColours(kPresentFirst, in.top, true);
     MOVE(kColor00 + 2 * 6, 0);
     MOVE(kColor00 + 2 * 7, 0);
-    uint8_t req = 0, col = 0, j = 0;
+    Cursor cu;
+    cu.begin(in.top, s_band, s_nband);
+    uint8_t req = 0, j = 0, delay = 0;
+    int nextDelay = kPresentFirst;          // the first line at or after it whose delay differs
     for (int s = kPresentFirst; s < kLast; s++) {
+        // to the next line with something to emit: a move, a band, a DLI or a delay change
+        if (nextDelay < s)
+            nextDelay = s;
+        while (nextDelay < kLast && s_delay[nextDelay - kPresentFirst] == delay)
+            nextDelay++;
+        int next = nextDelay;
+        if (j < s_npos && s_pos[j].line < next)
+            next = s_pos[j].line;
+        if (cu.b < cu.end && cu.b->line < next)
+            next = cu.b->line;
+        if (req < s_sigReq && s_dliAt[req] < next)
+            next = s_dliAt[req];
+        if (next >= kLast)
+            break;
+        if (next > s)
+            s = next;
         bool pos = j < s_npos && s_pos[j].line == s;
-        bool colours = col < s_sigReq && s_dliAt[col] + 1 == s;
+        bool bands = cu.at(s);
         bool dli = req < s_sigReq && s_dliAt[req] == s;
-        if (!pos && !colours && !dli)
+        bool dly = s_delay[s - kPresentFirst] != delay;
+        if (!pos && !bands && !dli && !dly)
             continue;
         if (s_cop + kLineWords > s_copEnd)
             return "the presenter: the copper list is full";
+        if (dly) {
+            waitLine(s);
+            delay = s_delay[s - kPresentFirst];
+            MOVE(kBplcon1, delay);
+        }
         for (; j < s_npos && s_pos[j].line == s; j++) {
             waitLine(s);
             MOVE(kSpr0pos + 8 * s_pos[j].sprite, (kPresentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
         }
-        if (colours) {
-            if (col < in.dlis && col < kPresentMaxDli)
-                setColours(s, in.dli[col], false);
-            col++;
+        if (bands) {
+            cu.to(s);
+            setColours(s, cu.regs, false);
         }
         if (dli) {
             waitLine(s);
@@ -901,61 +1305,133 @@ const char* emitCopper(int list, bool on)
     *s_cop++ = 0xFFFE;
     g_presentStats.copperWords[list] = (uint16_t)(s_cop - g_present.copper[list]);
     g_presentStats.dlis = s_sigReq;
+    g_presentStats.bands = s_nband;
+    g_presentStats.steps = s_in->nsteps;
     return 0;
 }
 
-const char* checkRegs(const uint8_t* regs)
+// ---- the frame's input, as it is collected ----------------------------------------------------
+// The registers a DLI's jumps carry: those the presenter reads (presented()), but for HPOS and
+// SIZE, which main code's writes carry with their lines; a list, which each DLI's start checks.
+const uint8_t kJumpRegs[] = {0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
+                             kDmactl, kChactl, kHscrol, kVscrol, kPmbase, kChbase};
+
+void addStep(PresentInput& c, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles)
 {
-    if (regs[kPrior] & 0xC0)
-        return "the presenter: a GTIA mode (PRIOR bits 6-7)";
-    if (regs[kChactl] & 0x04)
-        return "the presenter: CHACTL's vertical reflection";
-    return 0;
+    if (c.nsteps == kPresentDliSteps) {
+        c.stepOver = 1;
+        return;
+    }
+    PresentStep& s = c.step[c.nsteps++];
+    s.kind = kind;
+    s.reg = reg;
+    s.value = value;
+    s.cycles = cycles;
 }
 
 }  // namespace
 
 extern "C" void rt_present_top()
 {
-    PresentInput& c = g_presentIn[g_presentCollect];
+    PresentInput& c = presentCollecting();
     if (c.topTaken)
         return;
-    uint32_t* d = (uint32_t*)c.top;
-    const uint32_t* s = (const uint32_t*)rt_chip_latch;
-    for (int i = 0; i < 0x50 / 4; i++)
-        d[i] = s[i];
+    copy50(c.top, rt_chip_latch);
+    copy50(c.regs, rt_chip_latch);
     c.topTaken = 1;
+}
+
+void presentDliBegin(uint8_t x0)
+{
+    PresentInput& c = presentCollecting();
+    c.shown = 1;
+    if (c.dlis >= kPresentMaxDli)
+        return;
+    PresentDli& d = c.dli[c.dlis];
+    d.first = c.nsteps;
+    d.n = 0;
+    d.x0 = x0;
+    c.at = 0;
+    for (uint8_t i = 0; i < sizeof kJumpRegs; i++) {
+        uint8_t r = kJumpRegs[i], v = rt_chip_latch[r];
+        if (v != c.regs[r]) {
+            addStep(c, kStepJump, r, v, 0);
+            c.regs[r] = v;
+        }
+    }
+}
+
+extern "C" void rt_present_dli_begin() { presentDliBegin(kPresentDliX0); }
+
+void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles)
+{
+    PresentInput& c = presentCollecting();
+    if (c.dlis >= kPresentMaxDli)
+        return;
+    while (at > c.at) {
+        uint16_t r = (uint16_t)(at - c.at);
+        uint8_t n = r > 255 ? (uint8_t)255 : (uint8_t)r;
+        addStep(c, kStepRun, 0, 0, n);
+        c.at = (uint16_t)(c.at + n);
+    }
+    addStep(c, kind, reg, value, cycles);
+    c.at = (uint16_t)(c.at + cycles);
+    if (kind == kStepWrite)
+        c.regs[reg] = value;
+}
+
+extern "C" void rt_present_dli_w(uint32_t end, uint32_t w)
+{
+    uint8_t cycles = (uint8_t)(w >> 16), reg = (uint8_t)(w >> 8), value = (uint8_t)w;
+    uint16_t at = end >= cycles ? (uint16_t)(end - cycles) : (uint16_t)0;
+    presentDliStep(at, reg == kWsync ? kStepWsync : kStepWrite, reg, value, cycles);
+}
+
+// A DLI's indexed chip store (entries.s, rt_chip_wx_t: STA abs,X or abs,Y, 5 cycles) after the
+// register's entry has latched it: placed as rt_present_dli_w's when the presenter reads the
+// register (translator/chips.py DLI_TIMED), let pass for POKEY's sound, else a stop.
+extern "C" void rt_present_dli_wx(uint32_t end, uint32_t addr)
+{
+    uint8_t page = (uint8_t)(addr >> 8), r;
+    if (page == 0xD0)
+        r = (uint8_t)(addr & 0x1F);
+    else if (page == 0xD2)
+        r = (uint8_t)(0x20 | (addr & 0x0F));
+    else if (page == 0xD4)
+        r = (uint8_t)(0x40 | (addr & 0x0F));
+    else
+        r = 0xFF;
+    if (r != 0xFF && presented(r) && r != 0x1C) {
+        rt_present_dli_w(end, (uint32_t)5 << 16 | (uint32_t)r << 8 | rt_chip_latch[r]);
+        return;
+    }
+    if (r >= 0x20 && r <= 0x28)
+        return;
+    rt_stop_service("an indexed chip store in a DLI the presenter does not place");
 }
 
 extern "C" void rt_present_dli()
 {
-    PresentInput& c = g_presentIn[g_presentCollect];
-    if (c.dlis < kPresentMaxDli) {
-        uint32_t* d = (uint32_t*)c.dli[c.dlis];
-        const uint32_t* s = (const uint32_t*)rt_chip_latch;
-        for (int i = 0; i < 0x50 / 4; i++)
-            d[i] = s[i];
-    }
+    PresentInput& c = presentCollecting();
+    if (c.dlis < kPresentMaxDli)
+        c.dli[c.dlis].n = (uint16_t)(c.nsteps - c.dli[c.dlis].first);
     if (c.dlis < 255)
         c.dlis++;
     c.shown = 1;
 }
 
-void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value)
+void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value)
 {
-    PresentInput& c = g_presentIn[g_presentCollect];
+    PresentInput& c = presentCollecting();
     if (c.npm == kPresentPmWrites) {
         c.pmOver = 1;
         return;
     }
     PresentPmWrite& w = c.pm[c.npm++];
-    w.dli = dli;
     // main code's lines 248-261 before the display has begun follow the VBI that starts the frame
     // and come before its display; once it has begun, they come after its end (before the VBI
     // that ends it)
-    if (dli != kPresentMain)
-        c.shown = 1;
-    else if (line >= kLast)
+    if (line >= kLast)
         line = c.shown ? 255 : kPresentFirst;
     else {
         if (cycle >= kDrawCycle)
@@ -967,39 +1443,185 @@ void presentPmWrite(uint8_t dli, int line, int cycle, uint8_t reg, uint8_t value
     w.value = value;
 }
 
-void presentPmHandler(bool dli, uint8_t reg, uint8_t value)
+void presentPmVbi(uint8_t reg, uint8_t value)
 {
-    PresentInput& c = g_presentIn[g_presentCollect];
-    if (!dli) {
-        if (c.topTaken)
-            c.top[reg] = value;
-        return;
-    }
-    // the handler of DLI c.dlis runs (rt_present_dli counts it after); a WSYNC in a DLI stops
-    // (clock.cpp, item 20), so none came before
-    presentPmWrite((uint8_t)(c.dlis < kPresentMain ? c.dlis : kPresentMain - 1), 0, 0, reg, value);
+    PresentInput& c = presentCollecting();
+    if (c.topTaken)
+        c.top[reg] = value;
 }
 
 void presentRestart()
 {
-    PresentInput& c = g_presentIn[g_presentCollect];
+    PresentInput& c = presentCollecting();
     c.topTaken = 0;
     c.dlis = 0;
+    c.nsteps = 0;
+    c.at = 0;
     c.npm = 0;
     c.pmOver = 0;
+    c.stepOver = 0;
     c.shown = 0;
 }
 
 void presentSwap()
 {
-    s_in = &g_presentIn[g_presentCollect];
+    s_in = &presentCollecting();
     g_presentCollect ^= 1;
     presentRestart();
 }
 
 namespace {
 
-// The frame presentSwap froze, by the walk, or by the copper list alone when only colours changed.
+// A display-list instruction the walk found: its first scanline, lines, IR, screen bytes and
+// address.
+struct Ins {
+    uint8_t line, h, ir, bytes;
+    uint16_t ms;
+};
+Ins s_ins[kPresentLines];
+uint8_t s_nins;
+
+// The walk's first part: the display list's instructions, each scanline's instruction and
+// fetch, and the DLIs' lines.
+const char* walkList(const uint8_t* regs, bool on)
+{
+    for (int l = 0; l < kLines; l++)
+        s_ir[l] = s_fetched[l] = 0;
+    s_nins = 0;
+    s_sigReq = 0;
+    uint8_t nextDli = 0;
+    int line = kPresentFirst;
+    if (on) {
+        uint16_t dl = (uint16_t)(regs[kDlistl] | regs[kDlisth] << 8);
+        uint16_t ms = 0;
+        while (line < kLast) {
+            uint8_t ins = dlRead(dl);
+            dl = dlNext(dl);
+            uint8_t mode = ins & 0x0F;
+            int h;
+            uint8_t bytes = 0;
+            s_fetched[line] = 1;
+            if (mode == 1) {                // JMP, or JVB: the rest of the frame is blank
+                if (ins & 0x80)
+                    return "the presenter: a DLI on a jump instruction";
+                if (ins & 0x40) {
+                    for (int l = line; l < kLast; l++)
+                        s_ir[l] = ins;
+                    break;
+                }
+                dl = (uint16_t)(dlRead(dl) | dlRead(dlNext(dl)) << 8);
+                h = 1;
+            } else if (mode == 0) {
+                h = ((ins >> 4) & 7) + 1;
+            } else {
+                if (ins & 0x40) {           // LMS
+                    ms = (uint16_t)(dlRead(dl) | dlRead(dlNext(dl)) << 8);
+                    dl = dlNext(dlNext(dl));
+                }
+                if (ins & 0x20)
+                    return "the presenter: VSCROL in a display list";
+                if (mode != 2 && mode != 4 && mode != 6 && mode != 7 && mode != 8)
+                    return "the presenter: an ANTIC mode other than 2, 4, 6, 7 and 8";
+                if ((ins & 0x10) && mode != 2 && mode != 4)
+                    return "the presenter: HSCROL on an ANTIC mode other than 2 and 4";
+                h = kHeight[mode];
+                bytes = (ins & 0x10) ? kScrollBytes : kBytes[mode];
+            }
+            Ins& in = s_ins[s_nins++];
+            in.line = (uint8_t)line;
+            in.h = (uint8_t)(line + h > kLast ? kLast - line : h);
+            in.ir = ins;
+            in.bytes = bytes;
+            in.ms = ms;
+            if (bytes)
+                ms = msAdd(ms, bytes);
+            for (int l = line; l < line + h && l < kLast; l++)
+                s_ir[l] = ins;
+            if ((ins & 0x80) && line + h - 1 < kLast)
+                s_dliAt[nextDli++] = (uint8_t)(line + h - 1);  // the DLI's scanline: the mode line's last
+            line += h;
+        }
+    }
+    s_sigReq = nextDli;
+    return 0;
+}
+
+// A row's registers, as the instruction's mode reads them.
+inline Part partOf(uint8_t ir, const uint8_t* regs)
+{
+    uint8_t mode = ir & 15;
+    Part p;
+    p.chbase = mode == 8 ? (uint8_t)0 : regs[kChbase];
+    p.chactl = mode == 2 ? regs[kChactl] : (uint8_t)0;
+    p.hscrol = (ir & 0x10) ? (uint8_t)(regs[kHscrol] & 15) : (uint8_t)0;
+    return p;
+}
+
+// The walk's last part: each instruction's key from the registers by line (one change of them
+// within its lines at most), its marks, and the slots' BPLCON1.
+const char* walkKeys()
+{
+    Cursor cu;
+    cu.begin(s_in->top, s_band, s_nband);
+    int line = kPresentFirst;
+    for (uint8_t k = 0; k < s_nins; k++) {
+        const Ins& in = s_ins[k];
+        uint8_t mode = in.ir & 15;
+        line = in.line + in.h;
+        if (mode < 2) {
+            Line key = {0, in.h, 0, in.h, {{0, 0, 0}, {0, 0, 0}}, 0};
+            showLines(in.line, key, false, 0, 0);
+            for (int r = 0; r < in.h; r++)
+                s_delay[in.line - kPresentFirst + r] = 0;
+            continue;
+        }
+        cu.to(in.line);
+        Line key;
+        key.mode = mode;
+        key.h = kHeight[mode];
+        key.scroll = (in.ir & 0x10) ? 1 : 0;
+        key.split = key.h;
+        key.ms = in.ms;
+        key.p[0] = key.p[1] = partOf(in.ir, cu.regs);
+        for (int r = 1; r < in.h; r++)
+            if (cu.to(in.line + r)) {
+                Part p = partOf(in.ir, cu.regs);
+                if (samePart(p, key.p[key.split == key.h ? 0 : 1]))
+                    continue;
+                if (key.split != key.h)
+                    return "the presenter: CHBASE, CHACTL or HSCROL changes twice within a mode line";
+                key.split = (uint8_t)r;
+                key.p[1] = p;
+            }
+        const SetUse* set[2] = {0, 0};
+        if (mode != 8)
+            for (int i = 0; i < 2; i++) {
+                const char* why = useSet(charBase(mode, key.p[i].chbase), mode <= 4 ? 1024 : 512, set[i]);
+                if (why)
+                    return why;
+            }
+        bool dirty = spanDirty(in.ms, in.bytes);
+        s_spans[s_nspans].addr = in.ms;
+        s_spans[s_nspans].bytes = in.bytes;
+        s_nspans++;
+        showLines(in.line, key, dirty, set[0], set[1] == set[0] ? 0 : set[1]);
+        for (int r = 0; r < in.h; r++) {
+            uint8_t hs = key.p[r < key.split ? 0 : 1].hscrol;
+            uint8_t d = (uint8_t)(2 * (hs & 3));
+            s_delay[in.line - kPresentFirst + r] = key.scroll ? (uint8_t)(d | d << 4) : (uint8_t)0;
+        }
+    }
+    if (line < kLast) {
+        Line key = {0, (uint8_t)(kLast - line), 0, (uint8_t)(kLast - line), {{0, 0, 0}, {0, 0, 0}}, 0};
+        showLines(line, key, false, 0, 0);
+        for (int l = line; l < kLast; l++)
+            s_delay[l - kPresentFirst] = 0;
+    }
+    return 0;
+}
+
+// The frame presentSwap froze, by the walk, or by the copper list and the sprites alone when
+// only colours, players and missiles changed.
 const char* build(int list)
 {
     g_presentStats.built = 0;
@@ -1012,17 +1634,16 @@ const char* build(int list)
     uint8_t dmactl = regs[kDmactl];
     bool on = (dmactl & 0x20) && (dmactl & 0x03);
     if (same == kRecolour) {
-        for (uint8_t i = 0; i < s_sigUsed; i++)
-            sigRegs(s_in->dli[i], s_sigDli[i]);
-        sigRegs(regs, s_sigTop);
-        const char* why = buildSprites(list);
+        const char* why = checkBands(regs, s_band, s_nband);
+        if (!why)
+            why = buildSprites(list);
         if (!why)
             why = emitCopper(list, on);
         if (why) {
             s_sigValid = false;
             return why;
         }
-        pmKeep(*s_in);
+        keepBuilt(*s_in);
         g_presentStats.recoloured++;
         g_presentStats.built = 1;
         g_presentStats.frames++;
@@ -1037,92 +1658,22 @@ const char* build(int list)
     s_nsets = 0;
     s_nspans = 0;
     s_npend = 0;
-    const char* why = checkRegs(regs);
-    if (why)
-        return why;
     if (on && (dmactl & 0x03) != 2)
         return "the presenter: a playfield width other than normal (DMACTL bits 0-1)";
-
-    int line = kPresentFirst;
-    uint8_t nextDli = 0;
-    if (on) {
-        uint16_t dl = (uint16_t)(regs[kDlistl] | regs[kDlisth] << 8);
-        uint16_t ms = 0;
-        while (line < kLast) {
-            uint8_t ins = dlRead(dl);
-            dl = dlNext(dl);
-            uint8_t mode = ins & 0x0F;
-            int h;
-            if (mode == 1) {                // JMP, or JVB: the rest of the frame is blank
-                if (ins & 0x80)
-                    return "the presenter: a DLI on a jump instruction";
-                if (ins & 0x40)
-                    break;
-                dl = (uint16_t)(dlRead(dl) | dlRead(dlNext(dl)) << 8);
-                h = 1;
-                Line key = {0, 1, 0, 0, 0};
-                showLines(line, key, false, 0, 0);
-            } else if (mode == 0) {
-                h = ((ins >> 4) & 7) + 1;
-                Line key = {0, (uint8_t)h, 0, 0, 0};
-                showLines(line, key, false, 0, 0);
-            } else {
-                if (ins & 0x40) {           // LMS
-                    ms = (uint16_t)(dlRead(dl) | dlRead(dlNext(dl)) << 8);
-                    dl = dlNext(dlNext(dl));
-                }
-                if (ins & 0x30)
-                    return "the presenter: HSCROL or VSCROL in a display list";
-                if (mode != 2 && mode != 4 && mode != 6 && mode != 7 && mode != 8)
-                    return "the presenter: an ANTIC mode other than 2, 4, 6, 7 and 8";
-                h = kHeight[mode];
-                uint8_t bytes = kBytes[mode];
-                uint8_t chbase = mode == 8 ? (uint8_t)0 : regs[kChbase];
-                uint8_t chactl = mode == 2 ? regs[kChactl] : (uint8_t)0;
-                uint16_t cbase = mode <= 4 ? (uint16_t)((chbase & 0xFC) << 8)
-                                           : (uint16_t)((chbase & 0xFE) << 8);
-                const SetUse* set = 0;
-                if (mode != 8) {
-                    why = useSet(cbase, mode <= 4 ? 1024 : 512, set);
-                    if (why)
-                        return why;
-                }
-                bool dirty = spanDirty(ms, bytes);
-                s_spans[s_nspans].addr = ms;
-                s_spans[s_nspans].bytes = bytes;
-                s_nspans++;
-                Line key = {mode, (uint8_t)h, chbase, chactl, ms};
-                showLines(line, key, dirty, cbase, set);
-                ms = msAdd(ms, bytes);
-            }
-            if ((ins & 0x80) && line + h - 1 < kLast) {
-                s_dliAt[nextDli] = (uint8_t)(line + h - 1);  // the DLI's scanline: the mode line's last
-                if (nextDli < s_in->dlis && nextDli < kPresentMaxDli) {
-                    regs = s_in->dli[nextDli];
-                    sigRegs(regs, s_sigDli[nextDli]);
-                    why = checkRegs(regs);
-                    if (why)
-                        return why;
-                }
-                nextDli++;
-            }
-            line += h;
-        }
-    }
-    if (line < kLast) {
-        Line key = {0, (uint8_t)(kLast - line), 0, 0, 0};
-        showLines(line, key, false, 0, 0);
-    }
-    s_sigReq = nextDli;
-    s_sigUsed = nextDli < s_in->dlis ? nextDli : s_in->dlis;
-    if (s_sigUsed > kPresentMaxDli)
-        s_sigUsed = kPresentMaxDli;
-    why = buildSprites(list);
+    const char* why = walkList(regs, on);
+    if (!why)
+        why = placeDlis(*s_in, s_band, s_nband);
+    if (!why)
+        why = checkBands(regs, s_band, s_nband);
+    if (!why)
+        why = walkKeys();
+    if (!why)
+        why = buildSprites(list);
     if (!why)
         why = emitCopper(list, on);
     if (why)
         return why;
-    pmKeep(*s_in);
+    keepBuilt(*s_in);
 
     // the marks the walk read, and the ranges a frame that changes nothing checks
     for (uint8_t i = 0; i < s_nspans; i++) {
@@ -1156,7 +1707,6 @@ const char* build(int list)
         }
     }
     const uint8_t* top = s_in->top;
-    sigRegs(top, s_sigTop);
     s_sigDlist = (uint16_t)(top[kDlistl] | top[kDlisth] << 8);
     s_sigValid = !s_sigOver;
     g_presentStats.built = 1;
@@ -1164,10 +1714,8 @@ const char* build(int list)
     return 0;
 }
 
-}  // namespace
-
-namespace {
 volatile bool s_abort = false;      // presentAbort
+
 }  // namespace
 
 const char* presentBuild(int list)
@@ -1186,21 +1734,17 @@ void presentConvert()
     uint8_t n = s_npend;
     s_npend = 0;
     for (uint8_t i = 0; i < n && !s_abort; i++)
-        convert(s_pend[i].first, s_pend[i].h, s_pend[i].key, s_pend[i].cbase);
+        convert(s_pend[i].first, s_pend[i].h, s_pend[i].key);
 }
 
-const char* presentSpritesFor(int list, const uint8_t* dliLines, int n)
+const char* presentSpritesFor(int list)
 {
     if (!s_tables)
         buildTables();
     s_sigValid = false;
-    s_sigReq = (uint8_t)n;
-    for (int i = 0; i < n; i++)
-        s_dliAt[i] = dliLines[i];
-    s_sigUsed = (uint8_t)(n < s_in->dlis ? n : s_in->dlis);
-    if (s_sigUsed > kPresentMaxDli)
-        s_sigUsed = kPresentMaxDli;
-    const char* why = buildSprites(list);
+    const char* why = placeDlis(*s_in, s_band, s_nband);
+    if (!why)
+        why = buildSprites(list);
     if (!why)
         why = emitCopper(list, false);
     return why;
@@ -1214,33 +1758,56 @@ const char* presentFrame(int list)
     return why;
 }
 
+void presentWalkLines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* dliLines, int n)
+{
+    s_sigValid = false;
+    for (int l = 0; l < kLines; l++) {
+        s_ir[l] = ir[l];
+        s_fetched[l] = fetched[l];
+    }
+    for (int i = 0; i < kPresentLines; i++)
+        s_delay[i] = 0;
+    s_sigReq = (uint8_t)n;
+    for (int i = 0; i < n; i++)
+        s_dliAt[i] = dliLines[i];
+}
+
 // ---- the players' and missiles' registers by scanline, for the collision model -------------
 namespace {
-PmDma s_dma[kPresentMaxDli + 1];
+PmDma s_dma[kMaxBands + 1];
 int s_ndma;
 }  // namespace
 
 const char* presentPmBegin(const PresentInput& in)
 {
-    // the DMA registers: the top's, then each DLI's from the line after it (a DLI past those the
-    // frame recorded keeps the registers before it)
-    const uint8_t* regs = in.top;
-    s_dma[0] = {(uint8_t)kPresentFirst, regs[kDmactl], regs[kGractl], regs[kPmbase]};
+    const char* why = placeDlis(in, s_cband, s_ncband);
+    if (why)
+        return why;
+    // the DMA registers: the top's, then each band's from its line
+    const uint8_t* top = in.top;
+    s_dma[0] = {(uint8_t)kPresentFirst, top[kDmactl], top[kGractl], top[kPmbase]};
     s_ndma = 1;
-    for (int k = 0; k < s_sigReq && k < in.dlis && k < kPresentMaxDli; k++) {
-        regs = in.dli[k];
-        int from = s_dliAt[k] + 1;
-        PmDma& last = s_dma[s_ndma - 1];
-        if (from >= kLast)
-            break;
-        if (regs[kDmactl] == last.dmactl && regs[kGractl] == last.gractl && regs[kPmbase] == last.pmbase)
+    for (uint16_t i = 0; i < s_ncband; i++) {
+        const Band& b = s_cband[i];
+        if (b.reg != kDmactl && b.reg != kGractl && b.reg != kPmbase)
             continue;
-        if (from <= last.from)
-            last = {last.from, regs[kDmactl], regs[kGractl], regs[kPmbase]};
+        PmDma& last = s_dma[s_ndma - 1];
+        PmDma d = last;
+        d.from = b.line;
+        if (b.reg == kDmactl)
+            d.dmactl = b.value;
+        else if (b.reg == kGractl)
+            d.gractl = b.value;
         else
-            s_dma[s_ndma++] = {(uint8_t)from, regs[kDmactl], regs[kGractl], regs[kPmbase]};
+            d.pmbase = b.value;
+        if (d.dmactl == last.dmactl && d.gractl == last.gractl && d.pmbase == last.pmbase)
+            continue;
+        if (d.from <= last.from)
+            last = {last.from, d.dmactl, d.gractl, d.pmbase};
+        else
+            s_dma[s_ndma++] = d;
     }
-    return pmSegments(in, s_cseg);
+    return pmSegments(in, s_cband, s_ncband, s_cseg);
 }
 
 const PmSeg* presentPmSegs(int reg, int& n)
@@ -1253,12 +1820,4 @@ const PmDma* presentPmDmas(int& n)
 {
     n = s_ndma;
     return s_dma;
-}
-
-void presentDliLines(const uint8_t* lines, int n)
-{
-    s_sigValid = false;
-    s_sigReq = (uint8_t)n;
-    for (int i = 0; i < n; i++)
-        s_dliAt[i] = lines[i];
 }

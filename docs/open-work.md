@@ -20,17 +20,14 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     this needs dual playfield, PF0 and PF1 in the front playfield, with its own plane encoding.
     - Accept: a fishbowl frame's players, missiles and playfield match atari800 in
       `make test-present`, with a control that the priority reversed fails.
-20. **DLIs.** There are six handlers, up to 25 a frame.
-    - A copper interrupt runs the translated handler, and the presenter takes the registers
-      it leaves ([runtime](runtime.md), "The DLIs"); the title's (`$5ABA`, colours and CHBASE)
-      is checked on the A500. The others write HSCROL too, and HPOS and SIZE, which the
-      presenter places.
-    - A handler that writes WSYNC stops on the A500. One that writes a colour after a WSYNC
-      shows it a line later than the presenter's DLI model (`make test-present` leaves those
-      lines out and counts them: the rooms' handlers).
-    - Where a handler is proved beam-free, its writes may become copper moves instead
-      ([external surface](external-surface.md)).
-    - Accept: the per-line colours, positions and CHBASE match atari800.
+27. **The love screen's scrolling.** Its VBI (`$40C3`, `$4146`) writes HSCROL and VSCROL, and
+    its display list scrolls vertically: the presenter stops on VSCROL, and
+    `tests/dli_timing.py` leaves those frames out (random-121: 28,556 DLIs), since atari800
+    times the lines after a VSCROL region otherwise (`antic.c`'s `vscrol_off`).
+    - Model VSCROL in the walk and the conversions, and the lines' timing after a VSCROL
+      region in `presentTimeDli`.
+    - Accept: random-121's love-screen frames match atari800 in `make test-present`, every
+      pixel, and every DLI instruction of them in `tests/dli_timing.py`.
 21. **POKEY on Paula.**
     - Copy Rescue on Fractalus's audio and its tests, then adapt them to the AUDCTL and
       distortions the game uses, including the high-pass filters (AUDCTL bits 1 and 2),
@@ -67,12 +64,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
       - screen changes: 218.0%, mostly the presenter's screen and character-set granules.
         MEASURED on the A500 (the boot check's report): the title's first conversions take
-        about 8,000 lines, 25 frames;
-      - the collision model ([runtime](runtime.md), "Collisions"): on the A500 the title's
-        dump comes at the 480th vertical blank against the 445th without it, from the PM store
-        checks, `rt_pm_store`'s C calls (one per scanline while main code stores into PM
-        memory) and the frame walk, which tests no line on the title, but builds the frame's
-        registers by line for the pairs whose objects share rows;
+        about 11,800 lines, 38 frames;
+      - the collision model ([runtime](runtime.md), "Collisions"): on the A500, before the
+        DLIs' timing, a build with no PM store check and no frame walk had the title's dump at
+        the 445th vertical blank against the 480th, from the PM store checks, `rt_pm_store`'s
+        C calls (one per scanline while main code stores into PM memory) and the frame walk,
+        which tests no line on the title, but builds the frame's registers by line for the
+        pairs whose objects share rows; with the DLIs' timing it comes at the 512th;
+      - the DLIs' recording: MEASURED by an FS-UAE instruction profile of 38 fields of the
+        title's first conversions, `presentDliStep` 7.1%, `presentDliBegin` 4.9% and
+        `rt_present_dli_wx` 2.2% of the cycles;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
     - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass

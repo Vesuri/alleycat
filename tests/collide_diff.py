@@ -2,17 +2,20 @@
 """The collision model's host build against atari800's collision reads (make test-collide,
 docs/runtime.md "Collisions").
 
-A tape's reference run with --trace io,irq,ram gives every chip access, interrupt entry and RTI,
-and every store into PM memory, in order. They are replayed into src/runtime/collide.cpp and the
-presenter it takes its frame from (built for the host with tests/present_shim.cpp and
-tests/collide_shim.cpp), as the A500's delivery makes the calls:
+A tape's reference run with --trace io,irq,ram,dli gives every chip access, interrupt entry and
+RTI, every store into PM memory, and each DLI's instructions and the display list's fetches, in
+order. They are replayed into src/runtime/collide.cpp and the presenter it takes its frame from
+(built for the host with tests/present_shim.cpp and tests/collide_shim.cpp), as the A500's
+delivery makes the calls:
 
 - at the VBI's entry: the frame collected ends (collideFrame) and the next starts
-  (presentSwap), with its DLIs at the scanlines of the next frame's DLI entries (the walk's);
+  (presentSwap), with the walk's lines and its DLIs at the scanlines of the next frame's
+  display-list fetches and DLI entries;
 - the latch, from every chip write; the frame's top at the end of the VBI, or before the first
-  DLI's handler if that comes first, and the latch after each DLI's handler;
-- HPOS and SIZE: the deferred VBI's (presentPmHandler), a DLI handler's after its WSYNCs, main
-  code's at its scanline and its instruction's first cycle (presentPmWrite);
+  DLI's handler if that comes first; each DLI from the latch as its NMI found it, its steps exact
+  from the trace (tests/dli_trace.py);
+- HPOS and SIZE: the deferred VBI's (presentPmVbi), main code's at its scanline and its
+  instruction's first cycle (presentPmWrite);
 - a store into $A300-$A7FF by main code, at its scanline, before it lands (collideStore);
 - HITCLR and each collision read by main code, at the scanline and the first cycle of their
   instruction (the trace gives an access at its instruction's end); a read's value against the
@@ -33,6 +36,9 @@ import os
 import re
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dli_trace  # noqa: E402
 
 # the 6502 cycles of the instructions that access the chips: reads, then stores
 CYCLES = {0xAD: 4, 0xAE: 4, 0xAC: 4, 0x2C: 4, 0x0D: 4, 0x2D: 4, 0x4D: 4, 0x6D: 4, 0xCD: 4,
@@ -117,13 +123,16 @@ def main():
     mem0, ev = events(refdir)
     for k, b in enumerate(mem0):
         lib.collide_poke(0xA000 + k, b)
-    # the DLIs' scanlines per frame
+    # the DLIs' scanlines per frame, and the trace's DLIs and display-list fetches
     dli_lines = {}
     for _, _, kind, f in irqs(refdir):
         if kind == "nmi" and int(f["nmist"][1:], 16) & 0x80:
             dli_lines.setdefault(int(f["frame"]), []).append(int(f["line"]))
+    frames = dli_trace.load(refdir)
+    wv = dli_trace.writes(refdir)[0]
+    empty = ([0] * 262, [0] * 262)
     latch = bytearray(0x50)
-    stack = []                  # [kind, DLI index, WSYNCs]
+    stack = []                  # [kind, DLI index, the latch at its NMI, its frame]
     top_taken = False
     dlis = 0
     reads = nonzero = clears = stores = writes = 0
@@ -152,19 +161,23 @@ def main():
     for _, _, kind, f in ev:
         if kind in ("nmi", "irq", "brk"):
             if kind == "nmi" and int(f["nmist"][1:], 16) & 0x40:
-                lines = dli_lines.get(int(f["frame"]) + 1, [])
+                nf = int(f["frame"]) + 1
+                lines = dli_lines.get(nf, [])
+                ir, fetched = frames[nf].lines() if nf in frames else empty
                 arr = (ctypes.c_uint8 * max(1, len(lines)))(*lines)
-                why = lib.collide_vbi(arr, len(lines))
+                why = lib.collide_vbi((ctypes.c_uint8 * 262)(*ir), (ctypes.c_uint8 * 262)(*fetched),
+                                      arr, len(lines))
                 if why:
                     raise SystemExit(f"collide: FAIL {name}: frame {f['frame']}: {why.decode()}")
                 top_taken = False
                 dlis = 0
-                stack.append(["vbi", None, 0])
+                stack.append(["vbi", None, None, None])
             elif kind == "nmi":
                 top()
-                stack.append(["dli", dlis, 0])
+                stack.append(["dli", dlis, bytes(latch), int(f["frame"])])
+                dlis += 1
             else:
-                stack.append([kind, None, 0])
+                stack.append([kind, None, None, None])
             continue
         if kind == "rti":
             if stack:
@@ -172,8 +185,16 @@ def main():
                 if k[0] == "vbi":
                     top()
                 elif k[0] == "dli":
-                    lib.collide_dli(bytes(latch))
-                    dlis += 1
+                    ins = frames[k[3]].dlis[k[1]]
+                    exact, _, _ = dli_trace.steps(ram, ins, wv, k[3])
+                    lib.collide_dli_begin(k[2], ins[0][3])
+                    at = 0
+                    for kd, reg, v, c in exact:
+                        if shift and kd == dli_trace.KIND_WRITE and reg == 0x00:
+                            v = (v + 1) & 0xFF
+                        lib.collide_dli_step(at, kd, reg, v, c)
+                        at += c
+                    lib.collide_dli_end()
             continue
         if kind == "s":
             fr, li, a, v = f
@@ -193,18 +214,16 @@ def main():
                 continue
             if r == 0x00 and shift:
                 v = (v + 1) & 0xFF
-            if a == 0xD40A and ctx() == "dli":
-                stack[-1][2] += 1
             latch[i] = v
             if r is not None and r <= 0x0C:
                 writes += 1
                 if ctx() == "main":
                     line, c = start(li, cy, pc)
-                    lib.collide_pm(0xFF, line, c, r, v)
+                    lib.collide_pm(line, c, r, v)
                 elif ctx() == "vbi":
                     lib.collide_pm_vbi(r, v)
                 elif ctx() == "dli":
-                    lib.collide_pm(stack[-1][1], stack[-1][2], 0, r, v)
+                    pass                # the DLI's steps carry it
                 else:
                     raise SystemExit(f"collide: FAIL {name}: an HPOS or SIZE write in an {ctx()} handler")
             elif r == 0x1E:
