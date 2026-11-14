@@ -872,7 +872,7 @@ static void usage(void)
 	fprintf(stderr,
 	        "usage: refrun --atr FILE --out DIR --states FILE --stop NAME[,NAME...]\n"
 	        "              [--input SCRIPT] [--video ntsc|pal] [--seed N] [--max-frames N]\n"
-	        "              [--trace pc,irq,io,code,host,pm,ram,dli] [--survey SPLIT] [--config FILE]\n"
+	        "              [--trace pc,irq,io,code,host,pm,ram,dli,pokey] [--survey SPLIT] [--config FILE]\n"
 	        "              [--budget SPLIT --budget-table FILE [--budget-display FILE]]\n"
 	        "              [--frames FIRST:LAST]\n");
 	exit(EXIT_USAGE);
@@ -884,7 +884,7 @@ int main(int argc, char **argv)
 	const char *video = "ntsc", *trace = "", *config = NULL, *budget_table = NULL;
 	const char *budget_display_path = NULL;
 	unsigned long seed = 0, max_frames = 6000;
-	char *a8argv[16];
+	char *a8argv[20];
 	int a8argc = 0, i, next_event = 0, rc;
 	input_template_t input;
 	FILE *f;
@@ -997,6 +997,17 @@ int main(int argc, char **argv)
 	a8argv[a8argc++] = strcmp(video, "pal") ? "-ntsc" : "-pal";
 	a8argv[a8argc++] = "-nopatch";
 	a8argv[a8argc++] = "-nortime";
+	if (strstr(trace, "pokey")) {
+		/* --trace pokey: atari800's own POKEY recorder, AUDF1, AUDC1 ... AUDF4, AUDC4 and AUDCTL
+		   once a frame (pokeyrec.c, at the scanline count of a frame) */
+		static char rec_path[1024];
+		snprintf(rec_path, sizeof rec_path, "%s/pokeyrec.dat", out_dir);
+		a8argv[a8argc++] = "-pokeyrec";
+		a8argv[a8argc++] = "-pokeyrec-file";
+		a8argv[a8argc++] = rec_path;
+		a8argv[a8argc++] = "-pokeyrec-interval";
+		a8argv[a8argc++] = strcmp(video, "pal") ? "262" : "312";
+	}
 	a8argv[a8argc++] = (char *) atr;
 	a8argv[a8argc] = NULL;
 	libatari800_continue_emulation_on_brk(0);

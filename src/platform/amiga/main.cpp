@@ -167,6 +167,21 @@ static void report(uint16_t kind)
     out(" max=");
     outHex(g_collideStats.maxFrameLines, 4);
     flush();
+    // the sound: channel updates and the samples they rendered, Paula's DMA restarts and their
+    // raster lines, and the raster lines the last and the longest VBI's sound took
+    out("AlleyCat: sound: updates=");
+    outHex(g_soundStats.updates, 6);
+    out(" rendered=");
+    outHex(g_soundStats.rendered, 8);
+    out(" restarts=");
+    outHex(g_soundStats.restarts, 6);
+    out(" waited=");
+    outHex(g_soundStats.waited, 8);
+    out(" lines=");
+    outHex(g_soundStats.lines, 4);
+    out(" max=");
+    outHex(g_soundStats.maxLines, 4);
+    flush();
 }
 
 // QUITAFTER=n in the command line, else 0.
@@ -213,10 +228,13 @@ int main()
         rc = fail("the guest memory does not fit");
     else if (!displayAlloc())
         rc = fail("the display's chip memory does not fit");
+    else if (!audioAlloc())
+        rc = fail("the sound's chip memory does not fit");
     else if (!atrLoad(kAtrName, g_atr, why))
         rc = fail(kAtrName, why);
     else {
         polyInit();                     // RANDOM's table, before the guest runs (clock.cpp)
+        soundInit();                    // the noise tables and the silent voices (sound.cpp)
         uint16_t run = osColdStart();
         const void* label = guestLabel(run, kImageBoot);
         if (!label) {
@@ -230,7 +248,9 @@ int main()
             rc = fail("graphics.library does not open");
         } else {
             displayStart();
+            audioStart();
             uint16_t kind = rt_run(label);
+            audioStop();
             handBack();
             report(kind);
             rc = kind == kStopQuit ? 0 : 10;
@@ -238,6 +258,7 @@ int main()
     }
     atrFree(g_atr);
     displayFree();
+    audioFree();
     if (rt_guest)
         FreeMem(rt_guest, 0x10000);
     CloseLibrary((struct Library*)DOSBase);

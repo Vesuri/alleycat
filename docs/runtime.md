@@ -5,7 +5,7 @@ each contract is in [translator design](translator-design.md) (T4–T13), and th
 build](amiga-build.md). Built so far: the ATR, the guest memory, the OS's cold start and disk
 boot, SIOV, the stops, the takeover, the VBI with the OS's VBI services, SETVBV and XITVBV, the
 quit, the chip registers the game writes, pacing (the guest clock, RANDOM, VCOUNT, WSYNC and
-the waits), the DLIs, the presenter, and the collision model. With them the translated boot runs from the boot
+the waits), the DLIs, the presenter, the collision model, and the sound. With them the translated boot runs from the boot
 record's entry to the game's entry at `$932D`, and the guest RAM there equals the reference's
 (`make test-amiga`). The VBI then advances RTCLOK, so the game gets past `wait_frame`
 (`$733D`) and reads RANDOM on the guest clock. The loading screen and the title, with its DLIs,
@@ -17,10 +17,12 @@ show as atari800 shows them.
 |---|---|
 | `src/platform/amiga/main.cpp` | the program: the ATR, the guest memory, the cold start, the takeover, the run, the report |
 | `src/platform/amiga/Takeover.cpp` | taking the machine and giving it back |
-| `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label, the presenter's run, the DLI's handler |
+| `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label, the sound's and the presenter's run, the DLI's handler |
 | `src/platform/amiga/Display.cpp` | the presenter's chip memory, its DMA and the copper interrupt, COP1LC |
 | `src/runtime/present.cpp`, `palette.h` | the presenter: the display-list walk, the conversions, the copper list |
 | `src/runtime/collide.cpp` | the collision model: P0PL–P3PL and M0PL–M3PL by scanline |
+| `src/runtime/sound.cpp` | the sound: POKEY's channels as Paula's voices |
+| `src/platform/amiga/Audio.cpp` | the sound's chip memory, Paula's channels and the LED filter |
 | `src/runtime/runtime.h` | the guest memory, the guest CPU at entry, the stop record, the services' declarations |
 | `src/runtime/entries.s` | every entry the generated program references: `rt_run`, the stops, the OS entries, the chip registers' entries and their indexed and pointer paths, `rt_intena`; and the level-3 autovector, `rt_level3` |
 | `src/runtime/atr.cpp`, `sha256.cpp` | the ATR through DOS and its SHA-256 check |
@@ -38,6 +40,7 @@ show as atari800 shows them.
 | `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
 | `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
 | `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp`, `tests/pm_store_diff.py` | `make test-collide`: the collision model against atari800's collision reads, and `rt_pm_store` on the host 68000 core |
+| `tools/sound_check.sh`, `tests/sound_diff.py`, `tests/sound_shim.cpp`, `tests/sound_divider.c`, `tests/pokey_oracle.c` | `make test-sound`: the sound against atari800's sound engine |
 | `tools/copper_decode.py` | a frame from a copper list and its bitplanes, as the display shows it |
 | `tools/amiga_present_check.py` | the A500's presented frames against atari800's |
 
@@ -612,6 +615,110 @@ HITCLRs, the bytes kept, the lines tested, and the raster lines of the last and 
 frame end. The title reads no collision register. 321 bytes were kept, and a frame's end
 took 36 raster lines at the quit and 90 at most. The title's dump came at the 512th vertical
 blank (item 25).
+
+## The sound
+
+`sound.cpp` turns POKEY's four audio channels into Paula's four, one for one, at every VBI:
+`rt_vbi_present` hands it POKEY's latch (AUDF1, AUDC1 … AUDC4, AUDCTL) as the frame's code and
+its VBI left it, and `Audio.cpp` loads the channels whose voice changed. It is Rescue on
+Fractalus's POKEY on Paula, changed to follow atari800's sound engine exactly ([donor
+changes](donor-changes.md)). It is shared with the host model.
+
+- **The canonical state.** A channel's sound is a loop of 8-bit samples played at a period,
+  from the state POKEY reset, the registers written and STIMER at tick 0 leave: every poly at
+  position 0, channels 1 and 2 low, 3 and 4 high. A change of a channel's divider, distortion or
+  filter starts its sound over from that state (the phase across it is not kept); a volume
+  change does not.
+- **The rules are mzpokeysnd's** (atari800 7.2.1's default engine): its poly tables (poly4 and
+  poly5 inverted, poly17 with taps 11 and 16), its event rules (poly5's gate a channel event
+  late; poly4 and poly17 set the output, the gated kinds only while the gate is open), the
+  high-pass latch (the clock channel's event latches the output after the channel's own on a
+  common tick) and its dividers (`soundDivider`: AUDF + 4 at 1.79 MHz, (AUDF + 1) × 28 or 114,
+  a pair's 16-bit dividers).
+- **A sample** covers a window of W machine ticks and is the level's average over it,
+  round(127 × (2 × ticks high − W) / W). W is the smallest multiple of the channel's divider
+  (with a filter, the greatest common divisor of the two dividers) of 63 ticks or more; its
+  Paula period is round(W × 3546895 / 1789772.5), the nearest every time (`soundPeriod`), 125
+  at the fewest against Paula's 124.
+- **The shapes:**
+  - a pure tone (AUDC `$A0`/`$E0`) at Paula's rate or below: two samples, its volume baked in
+    at AUDxVOL 64, as the donor's (Paula's lower volumes put a PWM raster on every edge);
+  - poly4 (`$C0`): 30 samples; poly5 (`$20`/`$60`): 62 from the 32nd event; poly4 gated by
+    poly5 (`$40`): 930 from the 32nd event;
+  - a filtered channel, or one faster than Paula: windows from tick 0 (a pure tone through the
+    filter) or after one period (the others), a loop proved by the state repeating, when it
+    repeats within 128 windows; past that a beat loop (O13, below);
+  - noise, statistical (O12): poly17 noise (`$80`) is the 8,192-sample table of the poly17
+    sequence at the channel's period, its volume × 1/√m when m events fall in a sample;
+    poly5-gated noise (`$00`) is the table of its divider's stride mod 31, of 31 tables of
+    2,046 samples, each the gate's pattern from the 32nd event with the next poly17 bit where
+    it opens.
+- **A beat loop** (O13): whole periods of the slower of the channel and its filter's clock, from
+  twice the window up to 4 × 128 windows, the one whose distance to a multiple of the other (its
+  slip) is least, then whose windows are narrowest; at most 128 windows of floor((i + 1) T / N)
+  − floor(i T / N) ticks; from the slower's event whose phase against the other is nearest half
+  its divider; played at round(T × 3546895 / 1789772.5 / N). A pure tone through the filter
+  has its own path: its level is the parity of the channel's events since the clock's last.
+  A filtered noise or poly distortion is at most 128 windows from the 32nd event over its poly
+  round (15, 31 or 465 events) where that fits in four times their width, looped: its sequence,
+  not the two trains, makes its sound.
+- **Loud stops** (none on the tapes): volume-only (AUDC bit 4), poly9 noise (AUDCTL bit 7), an
+  audible low half of a 16-bit pair, a filter on or by a joined channel, gated noise faster
+  than Paula's rate, a period beyond Paula's, a loop past 128 windows without a filter.
+- **Paula** (`Audio.cpp`, the donor's `audioInit`, `flush_paula` and `audioShutdown`): the
+  buffers (two a channel, one played while the other is built), the noise table and the gated
+  tables in one block of chip memory, 79,810 bytes, from before the takeover. The channels
+  start silent with the LED filter off (POKEY has none; CIA-A PRA bit 1 saved) and are given
+  back as found. A voice with a new waveform restarts behind one DMA-off window for all such
+  channels, sized from the slowest long outgoing loop; one with the same waveform takes its
+  period and volume live.
+
+`make test-sound` (`tools/sound_check.sh`):
+
+1. The oracle: atari800's `mzpokeysnd.c`, compiled in unchanged with the reference build's
+   `config.h` and stepped tick by tick (`tests/pokey_oracle.c`); `sound.cpp` built for the host
+   with `tests/sound_shim.cpp`.
+2. `tests/sound_divider.c`: `soundDivider` against the engine's divider for every AUDCTL, AUDF
+   pair and channel, 67,108,864 cases, and every window's period the nearest.
+3. `tests/sound_diff.py sweep`: every AUDF of each distortion on each channel at 64 kHz, 15 kHz
+   and 1.79 MHz, and the filtered channels against a set of clock dividers, 40,128 states; the
+   model's stops counted.
+4. The POKEY streams of every tape (refrun's `pokey` trace, [reference
+   loop](reference-loop.md)), every distinct state, 11,066; a stop fails.
+5. For every audible channel:
+   - its window, period, shape, start and volume;
+   - an exact shape's samples over three rounds against the engine's windows, and the engine's
+     state the same one loop later;
+   - noise: the table and the gate (the output holds where the engine's gate holds), and the
+     in-band power, the five octaves below Paula's rate / 3.5, within 1.5 dB of the engine's
+     level from the 32nd event;
+   - a beat loop: its ticks, windows, start and period, every window against the engine's on
+     the same ticks, and its in-band power within 3 dB of the engine's level on the loop's
+     windows continued past it (sampled alike, so only the splice differs). The sweep counts
+     the deviations past 3 dB; the streams fail on them.
+6. Twenty plants in `sound.cpp`, each of which must fail the divider test, the streams or the
+   sweep: two dividers, the period's ratio, the poly4 sense, the poly5 and poly17 taps, the gate
+   an event early, the filter's latch before the event, the pure tone's phase, the volume table,
+   the noise's 1/√m, the noise table, the gate ignored, the gated table's stride, the filtered
+   tone's event order and its start parity, the beat's slip, start, period and bound.
+
+MEASURED, the streams: every exact shape matches. Noise is within 1.03 dB of atari800's
+in-band power; the beat loops (1,063 channel states, all pure tones through the filter and
+filtered noise) within 2.46 dB, median 0.00, 90% within 0.17. The worst is a 64 kHz pulse train
+(dividers 5,404 and 1,820) whose pulse width drifts at about 10 Hz, which 128 windows cannot
+hold. The sweep: every exact shape matches, noise within 0.55 dB; of its 18,962 beat loops'
+powers, the median is 0.62 dB and 3,814 are past 3 dB (counted). Among those, filtered poly
+distortions with slow dividers (5,000 ticks and more) against fast clocks are silent: their
+poly round does not fit, and their few events hold the gate closed. The game plays none: its one
+filtered poly state is within 0.29 dB.
+
+MEASURED on the A500 setup, outside the game (a render a state, timed by CIA-A's TOD and the
+beam, the program from slow RAM under the Workbench screen): a loop takes about 1.4 raster lines
+a window. A filtered pure tone's exact loop of 91 windows took 185 lines; its beat loops of
+94–128 windows 307–355 lines; filtered noise's 128 windows 534. The game's filtered sweeps
+change AUDF every frame (item 25). The report's `sound` line gives the renders, the samples
+rendered, the DMA restarts and their raster lines, and the raster lines of the last and the
+longest VBI's sound. At the title in the boot check: one render, one restart of 7 lines.
 
 ## Takeover
 

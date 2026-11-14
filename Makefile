@@ -9,7 +9,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
         contracts gen gen-check test-m68k test-blocks test-host test-os test-pace test-present test-collide amiga \
-        test-amiga
+        test-amiga test-sound
 
 all: inspect
 
@@ -156,6 +156,11 @@ test-collide: $(REFRUN) $(ATR)
 amiga: $(REFRUN) $(ATR)
 	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)
+
+# POKEY on Paula: the dividers, the sweep and every tape's POKEY stream against atari800's own
+# sound engine, and the plants (tools/sound_check.sh, docs/runtime.md "The sound").
+test-sound: $(REFRUN) $(ATR)
+	bash tools/sound_check.sh
 
 test-amiga: $(REFRUN) $(ATR)
 	bash tools/link_audit_check.sh

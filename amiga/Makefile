@@ -38,6 +38,7 @@ $(shell mkdir -p obj out)
 CXX_SRCS := \
     $(AMIGA_SRC)/GCCRuntime.cpp \
     $(AMIGA_SRC)/main.cpp \
+    $(AMIGA_SRC)/Audio.cpp \
     $(AMIGA_SRC)/Display.cpp \
     $(AMIGA_SRC)/RealTime.cpp \
     $(AMIGA_SRC)/Takeover.cpp \
@@ -50,6 +51,7 @@ CXX_SRCS := \
     $(RUNTIME)/os.cpp \
     $(RUNTIME)/present.cpp \
     $(RUNTIME)/sha256.cpp \
+    $(RUNTIME)/sound.cpp \
     $(RUNTIME)/vbi.cpp \
     $(FONT_SRC) \
     $(FRAMEWORK)/AmigaHardware.cpp \

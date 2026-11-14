@@ -144,6 +144,71 @@ static inline uint16_t div16(uint32_t x, uint16_t d)
 #endif
 }
 
+// ---- the sound (sound.cpp, docs/runtime.md "The sound") ----------------------------------
+// POKEY's four channels as Paula's four, set at each VBI from the latch. A channel's sound is a
+// loop of 8-bit samples played at a period: each sample is the channel's level (0 or 1, at its
+// volume) averaged over a window of machine ticks, from the canonical state (POKEY reset, the
+// registers written, STIMER at tick 0); the period is the window's length in Paula clocks.
+const int kSoundChannels = 4;
+const int kSoundLoop = 1024;            // a buffer: poly45 930 samples, a loop 512 at most
+const int kSoundNoise = 8192;           // the noise table's samples
+const int kSoundGated = 66 * 31;        // a gated noise table's samples: 66 rounds of the gate
+// Where the samples are: each channel's two buffers (one is played while the other is built),
+// the noise table and the 31 gated tables, contiguous (the platform's chip memory).
+struct SoundTarget {
+    int8_t* buffer[kSoundChannels][2];
+    uint32_t bufferChip[kSoundChannels][2];
+    int8_t* noise;
+    uint32_t noiseChip;
+    int8_t* gated;
+    uint32_t gatedChip;
+};
+extern SoundTarget g_sound;
+// How a channel's sound is made (docs/runtime.md, "The sound").
+enum SoundShape : uint8_t {
+    kShapeSilent = 0,   // volume 0: the samples stay, AUDxVOL 0
+    kShapePure,         // AUDC $A0/$E0: a square, its volume in its two samples, AUDxVOL 64
+    kShapePoly4,        // $C0: 30 samples, from the first event
+    kShapePoly5,        // $20/$60: 62 samples, from the 32nd event
+    kShapePoly45,       // $40: 930 samples, from the 32nd event
+    kShapeLoop,         // filtered, or faster than Paula: windows averaged, a loop of 128 at most
+    kShapeBeat,         // filtered, past 128 windows: a beat loop from STIMER (O13)
+    kShapeNoise,        // $80: the noise table (statistical, O12)
+    kShapeGated,        // $00: the gated table of the divider's stride mod 31 (statistical, O12)
+};
+struct SoundVoice {
+    uint32_t chip;          // AUDxLC
+    uint16_t words;         // AUDxLEN
+    uint16_t period;        // AUDxPER
+    uint8_t volume;         // AUDxVOL, 0-64
+    uint8_t shape;
+    uint16_t m;             // the events' grid steps in a window (1 when a window is an event)
+    uint32_t window;        // the machine ticks a sample covers
+    uint32_t start;         // the window the first sample covers, from STIMER's tick (a beat
+                            // loop: the tick it starts at)
+    uint32_t ticks;         // a beat loop's machine ticks (its windows floor((i + 1) T / N) -
+                            // floor(i T / N) of them, N = 2 x words), else 0
+    const int8_t* samples;
+};
+struct SoundStats {
+    uint32_t updates;       // channel updates
+    uint32_t rendered;      // samples rendered at updates
+    uint32_t restarts;      // Paula DMA-off windows (Audio.cpp's audioFlush)
+    uint32_t waited;        // their raster lines
+    uint16_t lines, maxLines;       // raster lines the last and the longest VBI's sound took
+};
+extern SoundStats g_soundStats;
+// The tables, into g_sound's memory (before the guest runs).
+void soundInit();
+// POKEY's latch (AUDF1, AUDC1 ... AUDF4, AUDC4, AUDCTL): the four channels after it; the bit of
+// each channel whose voice changed is set in `changed`. 0, or a loud stop's text.
+const char* soundUpdate(const uint8_t* pokey, SoundVoice v[kSoundChannels], uint8_t& changed);
+// A channel's divider in machine ticks, as POKEY counts it (the pair's AUDF for a joined high
+// half), and whether it runs at 1.79 MHz.
+uint32_t soundDivider(const uint8_t* pokey, int ch, bool& fast);
+// The Paula period of `ticks` machine ticks: round(ticks x 3546895 / 1789772.5); 0 past 33,069.
+uint16_t soundPeriod(uint32_t ticks);
+
 // ---- guest time (clock.cpp, docs/translator-design.md T16) --------------------------------
 // NTSC machine cycles: an integer and a 16-bit fraction.
 struct GuestTime {

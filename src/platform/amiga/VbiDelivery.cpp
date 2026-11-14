@@ -1,6 +1,6 @@
 // The VBI's and the DLIs' delivery, their C half, and the quit request (docs/runtime.md, "The
-// VBI", "The DLIs"). entries.s's rt_level3 calls rt_vbi_service at every vertical blank while
-// guest code runs, and rt_dli_service at every copper interrupt, which the presenter's copper
+// VBI", "The DLIs", "The sound"). entries.s's rt_level3 calls rt_vbi_service at every vertical
+// blank while guest code runs, and rt_dli_service at every copper interrupt, which the presenter's copper
 // list requests at each DLI's scanline.
 
 #include <proto/dos.h>
@@ -33,6 +33,9 @@ static volatile uint16_t* const kIntena = (volatile uint16_t*)0xDFF09A;
 
 extern "C" uint8_t rt_chip_latch[0x50];
 static const uint16_t kNmien = 0x4E;    // NMIEN's latch (chips.cpp)
+static const uint16_t kPokey = 0x20;    // AUDF1's latch: AUDF1, AUDC1 ... AUDC4, AUDCTL
+// The voices Paula plays (Audio.cpp).
+static SoundVoice s_voices[kSoundChannels];
 
 // VPOSR and VHPOSR: the beam's line, 0-312.
 static inline uint16_t beamLine()
@@ -105,6 +108,20 @@ extern "C" int rt_vbi_service()
 // stop.
 extern "C" int rt_vbi_present()
 {
+    // the sound first: POKEY's latch as the frame's code left it, the VBI's included
+    if (g_sound.noise) {
+        uint16_t s0 = beamLine();
+        uint8_t changed;
+        const char* why = soundUpdate(rt_chip_latch + kPokey, s_voices, changed);
+        if (why)
+            return stop(kStopService, why);
+        if (changed)
+            audioFlush(s_voices, changed);
+        uint16_t s1 = beamLine();
+        g_soundStats.lines = (uint16_t)(s1 >= s0 ? s1 - s0 : s1 + 313 - s0);
+        if (g_soundStats.lines > g_soundStats.maxLines)
+            g_soundStats.maxLines = g_soundStats.lines;
+    }
     if (!g_present.planes)     // no display (a program that does not start one)
         return 0;
     int list = 0;

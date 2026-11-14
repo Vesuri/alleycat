@@ -3,6 +3,8 @@
 
 // uint8_t and the rest come from the framework's SASCCompat.h, which the Makefile includes first.
 
+#include "runtime.h"
+
 // Real vertical blanks since the takeover (50 Hz PAL).
 extern volatile uint32_t g_vbiCount;
 // Quit at this many vertical blanks (main's QUITAFTER argument); 0 for never.
@@ -24,3 +26,11 @@ bool displayAlloc();
 void displayStart();
 void displayShow(int list);
 void displayFree();
+
+// The sound's chip memory and Paula (Audio.cpp): the memory before the takeover, the channels and
+// the LED filter after it; each VBI's changed voices.
+bool audioAlloc();
+void audioStart();
+void audioFlush(const SoundVoice v[kSoundChannels], uint8_t changed);
+void audioStop();
+void audioFree();

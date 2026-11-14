@@ -28,12 +28,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       region in `presentTimeDli`.
     - Accept: random-121's love-screen frames match atari800 in `make test-present`, every
       pixel, and every DLI instruction of them in `tests/dli_timing.py`.
-21. **POKEY on Paula.**
-    - Copy Rescue on Fractalus's audio and its tests, then adapt them to the AUDCTL and
-      distortions the game uses, including the high-pass filters (AUDCTL bits 1 and 2),
-      which Rescue on Fractalus never modelled.
-    - Accept: the Paula periods and waveforms derived from atari800 `-pokeyrec` streams match
-      the model, and the divider tests pass.
 22. **Input and the remaining OS services.**
     - Joystick, trigger and CONSOL, and the shadows the game reads.
     - The space bar, through the OS keyboard handler to CH.
@@ -76,6 +70,10 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         `rt_present_dli_wx` 2.2% of the cycles;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
+      - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup
+        outside the game, about 1.4 raster lines a window; a filtered tone's beat loop 307–355
+        lines and filtered noise's 534, at every change of the filtered sweeps, which change
+        AUDF every frame.
     - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass
       rate, or the owner accepts what remains.
 26. **Package.**
