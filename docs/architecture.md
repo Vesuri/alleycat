@@ -87,6 +87,9 @@ Each layer compares with the original, never the port with itself (AmigaXDev's
    - The reference's chip accesses are replayed in order, and its NMIs and IRQs are taken at
      its points (the guest PC and that PC's visit since the previous event).
    - Registers and RAM are compared with the reference's at every interrupt and named state.
+   - A monitor checks every access against the interrupt footprint and the dead stack, and a
+     stress run (`make test-stress`) moves each NMI to a drawn 68000 instruction boundary
+     ([translator design](translator-design.md) T13).
    - This checks the translation separately from the chip models.
 3. **Chip models:** the host ANTIC/GTIA, collision and POKEY models against atari800 on the
    same guest state.

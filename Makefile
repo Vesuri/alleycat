@@ -8,7 +8,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
-        contracts gen gen-check test-m68k test-blocks test-host test-os test-pace test-present test-collide amiga \
+        contracts gen gen-check test-m68k test-blocks test-host test-stress test-os test-pace test-present test-collide amiga \
         test-amiga test-sound
 
 all: inspect
@@ -124,6 +124,12 @@ test-blocks: $(REFRUN) $(ATR) $(ORACLE)
 # host plants; on the map's runs, which it makes if they are missing. Work in tmp/host/.
 test-host: $(REFRUN) $(ATR) $(ORACLE)
 	bash tools/host.sh
+
+# The stress run (docs/translator-design.md T13): every tape as test-host runs it, with each NMI
+# in translated code moved to a drawn 68000 instruction boundary before the next cut, under the
+# host monitor, seeds 1 and 2, and the stress-temps control. Work in tmp/stress/.
+test-stress: $(REFRUN) $(ATR) $(ORACLE)
+	bash tools/host.sh --stress
 
 # The runtime's OS VBI services (src/runtime/vbi.cpp, built for the host) against AltirraOS's ROM
 # on the host 6502 core, over cases derived from every tape's named states, with their plants

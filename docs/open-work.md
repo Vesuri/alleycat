@@ -50,10 +50,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - Accept, pacing on the target (T16 point 7): the passes a second per paced screen against
       `make budget`'s NTSC rate, and the `$66BA` calls an alley frame against 0.83, where the
       load is under 100%, from the report's `rate` line.
-23. **Asynchronous interrupts in production.**
-    - VBI from VERTB, and DLIs, guarded by the footprint proof.
-    - Accept: the host monitor and a stress run that injects NMIs at random instruction
-      boundaries are clean.
 24. **First version.**
     - Replay builds reach every reference milestone with equal RAM on the A500 model.
     - The user's route (boot from the ATR, title, play, game over) works at real time.

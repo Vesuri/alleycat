@@ -31,6 +31,16 @@ goes on to the last dumped state of the log:
   instruction that emits no code shares the next one's label (a CLC before an RTS): one run of
   the label is a visit of each, and an event at the later one is taken there only if the ones
   folded before it change nothing but C or V.
+- **The monitor** (T13, "The host monitor") checks every 68000 access to guest memory: in main
+  code no second touch of the interrupt footprint after an interruptible boundary in one guest
+  instruction's lowering, inside a handler no store outside the footprint and page one, and
+  nowhere a read of page one an interrupt's frame or pushes may have written below its S. One
+  code hook, on every instruction, runs it and dispatches the stubs and the labels the events
+  watch (docs/m68k-core.md).
+- **The stress run** (`--stress SEED`, T13, "The stress run") delivers each NMI the reference
+  takes in translated code after a drawn number of 68000 instructions, or before the first cut
+  (a guest-memory operand, a write of rt_intena, a stub, a watched label), with the stub given
+  the recorded point's A, X and Y and the moved context restored whole.
 - **Flags into the OS:** an OS entry gets the flags live at its site (T6, T8); the others are
   whatever the 68000 left. The 6502 side carries them as not passed, through PHP and interrupt
   frames on the stack, until the ROM writes them: a ROM instruction that reads one, or any read
@@ -71,7 +81,7 @@ import m68k_blocks as B  # noqa: E402
 import m68k_core as M  # noqa: E402
 import m68k_diff as D  # noqa: E402
 import m6502_diff as X  # noqa: E402
-from translator import chips, image  # noqa: E402
+from translator import chips, image, irq  # noqa: E402
 from translator.decode import decode  # noqa: E402
 from translator.flow import rw  # noqa: E402
 from translator.sem import lift  # noqa: E402
@@ -89,6 +99,12 @@ OS_STEPS = 5_000_000             # 6502 instructions between two transfers into 
 HANDLER_GAP = 0x40               # native bytes between an interrupted context and its handler
 CLEAR = D.STUB - 0x10             # two nops: the run that clears a nested run's stop
 SCRATCH = ("d5", "d6", "d7", "a0", "a1", "a2", "a3", "a5")
+STRESS_MAX = 63                  # the stress run: at most this many 68000 instructions late (T13)
+# A memory operand's base register, and an absolute address (capstone's operand text)
+MEM_BASE = re.compile(r"\((a[0-7]|sp|pc)\b")
+ABS_ADDR = re.compile(r"\$([0-9a-f]+)\.[lw]\b")
+NOT_ACCESS = ("lea", "pea", "jmp", "jsr")
+PLANTS = ("monitor-split", "monitor-store", "monitor-dead", "stress-temps")
 
 
 class HostError(Exception):
@@ -211,7 +227,8 @@ class Host:
     the context and lets the block go on. A run stops only at a stub, which a jsr, jmp or rts
     reaches at the start of a block."""
 
-    def __init__(self, pg: B.Program, ref: Path, start: str, seed: int, late: bool = False):
+    def __init__(self, pg: B.Program, ref: Path, start: str, seed: int, late: bool = False,
+                 stress: int | None = None, plant: str | None = None):
         self.pg, self.ref, self.start_name = pg, ref, start
         self.rng = random.Random(seed)
         self.late = late                       # the sync control: every NMI a visit late
@@ -263,7 +280,7 @@ class Host:
         self.stub_name = {a: n for n, a in pg.stub_at.items()}
         for n, a in pg.stub_at.items():
             c.write(a, b"\x4e\x75\x4e\x71")         # rts; nop
-            c.add_stub(a, self.guard(self.stub_fn(n)))
+            c.stubs[a] = self.guard(self.stub_fn(n))
         # guest (image, address) -> host addresses of its labels (an RTS emitted twice has two)
         self.hosts: dict[tuple[str, int], list[int]] = {}
         for h, ls in pg.labels_at.items():
@@ -284,11 +301,173 @@ class Host:
             for h in hs:
                 if h not in hooked:
                     hooked.add(h)
-                    c.add_stub(h, self.guard(self.at_label))
+                    c.stubs[h] = self.guard(self.at_label)
         self.counts["labels hooked"] = len(c.stubs) - len(pg.stub_at)
         self.label_starts = sorted(pg.labels_at)
         self.stop_reason: tuple | None = None
         self.sr = 0x2700
+        self.plant = plant
+        self.monitor_init(hooked)
+        # the stress run (T13): an NMI drawn late, pending until its boundary
+        self.stress = random.Random(stress) if stress is not None else None
+        self.pend: Event | None = None
+        self.pend_at = 0
+        self.pend_k = 0
+        self.pend_n = 0
+        self.pend_fresh = False
+        self.cuts: dict[int, bool] = {}
+
+    # -- the host monitor and the stress run (T13) -------------------------------------
+    def monitor_init(self, hooked: set[int]) -> None:
+        """The footprint, page one's dead bytes and the hooks that check every access."""
+        c, pg = self.c, self.pg
+        self.fp = bytearray(0x10000)
+        for lo, hi, _what in irq.footprint(pg.prog):
+            self.fp[lo:hi + 1] = b"\x01" * (hi - lo + 1)
+        if self.plant == "monitor-split":            # every RAM byte but page one
+            self.fp[0:0x100] = b"\x01" * 0x100
+            self.fp[0x200:image.RAM_END] = b"\x01" * (image.RAM_END - 0x200)
+        if self.plant == "monitor-store":
+            self.fp[0x02A8] = 0
+        # The boot image's code runs before the game's image is loaded, so no game handler can
+        # come in it: its touches are of the runtime's own interrupt writes alone
+        self.fp_boot = bytearray(0x10000)
+        for lo, hi, _what in irq.RUNTIME_WRITES:
+            self.fp_boot[lo:hi + 1] = b"\x01" * (hi - lo + 1)
+        boot = [h for h, ls in pg.labels_at.items() if any(n == "boot" for n, _a, _d in ls)]
+        game = [h for h, ls in pg.labels_at.items() if any(n == "game" for n, _a, _d in ls)]
+        if boot and max(boot) > min(game):
+            raise HostError("the boot image's code is not all below the game's")
+        self.boot_code = (min(boot), min(game) - 1) if boot else (1, 0)
+        self.dead = bytearray(0x100)
+        self.p1_irq: set[int] = set()       # page-one bytes the 68000 stored in an interrupt
+        self.fp_touched = self.fp_open = False
+        self.intena_on = True
+        self.cur = 0
+        self.label_set = set(pg.labels_at)
+        self.stub_addrs = set(pg.stub_at.values())
+        self.hooked = hooked
+        U = M.U
+
+        # The one code hook: the monitor, the stress run's pending NMI, then the stubs and the
+        # labels the events watch. Two code hooks on one instruction do not keep their order
+        # around a nested run inside the first (MEASURED: a label's hook missed its visit after
+        # a delivery inside a hook on every instruction), so nothing else hooks code.
+        @U.CODE_CB
+        def code(h, addr, size, user):
+            self.cur = addr
+            if addr in self.label_set:
+                self.fp_touched = self.fp_open = False
+            elif self.fp_touched and self.intena_on:
+                self.fp_open = True
+            if self.pend is not None and self.error is None:
+                try:
+                    self.stress_step(addr)
+                except HostError as e:
+                    self.error = e
+                except Exception as e:                       # noqa: BLE001
+                    self.error = HostError(f"{type(e).__name__}: {e}")
+            if self.error is not None or self.finished:
+                M.U.uc.uc_emu_stop(self.c.e.h)
+                return
+            f = c.stubs.get(addr)
+            if f is not None and c.fault is None:
+                c.at = addr
+                if f(c):
+                    c.reached = addr
+                    M.U.uc.uc_emu_stop(c.e.h)
+
+        @U.MEM_CB
+        def mem(h, kind, addr, size, value, user):
+            if self.error is not None:
+                return True
+            write = kind == 17                       # UC_MEM_WRITE
+            for b in range(addr - D.GUEST, addr - D.GUEST + size):
+                if 0x100 <= b < 0x200:
+                    if write:
+                        self.dead[b - 0x100] = 0
+                        if self.depth:
+                            self.p1_irq.add(b - 0x100)
+                    else:
+                        self.counts["monitor: page-one reads"] += 1
+                        if self.dead[b - 0x100]:
+                            self.monitor_fail(f"a read of ${b:04X}, page one below the S an "
+                                              f"interrupt came at, which its frame and "
+                                              f"pushes may have written (T13)")
+                    continue
+                if self.depth == 0:
+                    if self.fp[b] and (self.fp_boot[b] or not
+                                       self.boot_code[0] <= self.cur <= self.boot_code[1]):
+                        self.counts["monitor: footprint touches"] += 1
+                        if self.fp_open:
+                            self.monitor_fail(f"a second touch of the footprint (${b:04X}) "
+                                              f"after an interruptible boundary in one guest "
+                                              f"instruction's lowering (T13)")
+                        self.fp_touched = True
+                elif write:
+                    self.counts["monitor: handler stores"] += 1
+                    if not self.fp[b] and b < image.RAM_END:
+                        self.monitor_fail(f"a handler's store to ${b:04X}, outside the "
+                                          f"interrupt footprint (T13)")
+            return True
+
+        @U.MEM_CB
+        def intena(h, kind, addr, size, value, user):
+            if addr == D.INTENA and size == 2:
+                self.intena_on = value & 0xC000 == 0xC000
+            return True
+
+        self.hooks = (code, mem, intena)              # kept alive with the run
+        c.e.hook(U.HOOK_CODE, code)
+        c.e.hook_range(U.HOOK_MEM_READ | U.HOOK_MEM_WRITE, mem, D.GUEST, D.GUEST + 0xFFFF)
+        c.e.hook_range(U.HOOK_MEM_WRITE, intena, D.INTENA, D.INTENA + 1)
+
+    def monitor_fail(self, why: str) -> None:
+        self.error = HostError(f"monitor: {why}, at {self.near(self.cur)} (${self.cur:x})")
+        M.U.uc.uc_emu_stop(self.c.e.h)
+
+    def is_cut(self, addr: int) -> bool:
+        """The stress run's cut: an instruction a moved NMI must come before (T13)."""
+        v = self.cuts.get(addr)
+        if v is None:
+            insn = next(self.c.md.disasm(self.c.read(addr, 10), addr, 1), None)
+            v = insn is None or self.cut_insn(insn.mnemonic, insn.op_str)
+            self.cuts[addr] = v
+        return v
+
+    @staticmethod
+    def cut_insn(mnemonic: str, ops: str) -> bool:
+        if mnemonic.split(".")[0] in NOT_ACCESS:
+            return False
+        if any(m.group(1) not in ("a4", "a7", "sp", "pc") for m in MEM_BASE.finditer(ops)):
+            return True
+        for m in ABS_ADDR.finditer(ops):
+            a = int(m.group(1), 16)
+            if D.INTENA <= a <= D.INTENA + 1 or D.GUEST <= a < D.GUEST + 0x10000:
+                return True
+        return False
+
+    def stress_step(self, addr: int) -> None:
+        """Before the instruction at addr, with an NMI pending: deliver it here at its drawn
+        boundary or before a cut."""
+        if self.pend_fresh:
+            self.pend_fresh = False
+            if addr == self.pend_at:
+                return                       # the label's own instruction, not yet run
+        self.pend_n += 1
+        if self.pend_n >= self.pend_k or addr in self.stub_addrs or addr in self.hooked \
+                or self.is_cut(addr):
+            self.flush(addr)
+
+    def flush(self, addr: int) -> bool:
+        """Deliver the pending NMI before the instruction at addr."""
+        ev, self.pend = self.pend, None
+        n = self.pend_n
+        self.counts["stress: NMIs moved" if n else "stress: NMIs at their point"] += 1
+        self.counts["stress: instructions moved"] += n
+        if addr not in self.label_set:
+            self.counts["stress: NMIs inside a lowering"] += 1
+        return self.interrupt68(ev, addr, moved=bool(n))
 
     def guard(self, fn):
         """A hook callback: a HostError (or any other) ends the run loudly, from any depth."""
@@ -296,6 +475,8 @@ class Host:
             if self.error is not None or self.finished:
                 return True
             try:
+                if self.pend is not None and self.flush(core.at):
+                    return True
                 return fn(core)
             except HostError as e:
                 self.error = e
@@ -401,6 +582,13 @@ class Host:
             return self.finished
         if ev.kind == "brk":
             raise HostError(f"{ev.where()}: the reference ran a BRK")
+        if self.stress is not None and ev.kind == "nmi":
+            k = self.stress.randint(0, STRESS_MAX)
+            if k and not self.is_cut(h):
+                self.pend, self.pend_at, self.pend_k, self.pend_n = ev, h, k, 0
+                self.pend_fresh = True
+                return False
+            self.counts["stress: NMIs at their point"] += 1
         return self.interrupt68(ev, h)
 
     def fold(self, ev: Event, h: int) -> None:
@@ -422,7 +610,7 @@ class Host:
                             f"${before[0]:04X}: its live flags have no point to be read")
         self.counts["folded events"] += 1
 
-    def interrupt68(self, ev: Event, h: int) -> bool:
+    def interrupt68(self, ev: Event, h: int, moved: bool = False) -> bool:
         """Deliver an interrupt to the 68000 context stopped at label h, inside its block."""
         c = self.c
         if self.depth >= len(self.contexts):
@@ -430,7 +618,15 @@ class Host:
         uc = self.contexts[self.depth]
         c.e.save(uc)
         regs, state = self.save68()
+        if moved:
+            # moved by the stress run: the stub gets the recorded point's A, X and Y (the ROM
+            # stores A into NMIRES; the handlers only save and restore them, T13), and the
+            # moved context comes back whole from the saved one
+            regs = dict(regs, d0=regs["d0"] & ~0xFF | ev.a, d1=regs["d1"] & ~0xFF | ev.x,
+                        d2=regs["d2"] & ~0xFF | ev.y)
         s = self.s68()
+        page1 = bytes(self.mem[0x100:0x200])
+        watch = (self.fp_touched, self.fp_open)
         self.push_frame(s, ev.pc, ev.p)
         self.taint = frozenset()                # the handler runs with the reference's P
         self.push_taint(0x100 + ((s - 2) & 0xFF))
@@ -445,8 +641,21 @@ class Host:
             self.depth -= 1
         if self.error is not None or self.finished:
             return True
+        # page one below the interrupted S: the frame, the dispatch's A, X and Y, and whatever
+        # the interrupt stored there is dead to the interrupted code (T13)
+        now = bytes(self.mem[0x100:0x200])
+        top = s + 1 if self.plant == "monitor-dead" else s
+        for b in range(0, top + 1):
+            if b >= s - 5 or now[b] != page1[b] or b in self.p1_irq:
+                self.dead[b] = 1
+        if not self.depth:
+            self.p1_irq.clear()
+        self.fp_touched, self.fp_open = watch
         c.e.write(D.STATE, state)
         c.e.restore(uc)
+        if self.plant == "stress-temps":           # the T4 scratch registers, not saved
+            for r in ("d6", "d7", "a0", "a1"):
+                c.w(r, self.rng.getrandbits(32) & ~1)
         self.stop_reason = None
         return False
 
@@ -858,7 +1067,11 @@ class Host:
                 at = self.run68(nxt[1], nxt[2])
                 nxt = None if at is None else self.from68(at)
             else:
+                page1 = bytes(self.mem[0x100:0x200])
                 nxt = self.run6502(nxt[1])
+                for b, (u, v) in enumerate(zip(page1, bytes(self.mem[0x100:0x200]))):
+                    if u != v:                     # the ROM's stores revive a byte
+                        self.dead[b] = 0
         if self.error is not None:
             raise self.error
 
@@ -938,6 +1151,10 @@ def main(argv=None) -> int:
     ap.add_argument("--tmp", type=Path, default=REPO / "tmp/host/work")
     ap.add_argument("--late", action="store_true",
                     help="the sync control: deliver every NMI one visit late")
+    ap.add_argument("--stress", type=int, metavar="SEED",
+                    help="the stress run: each NMI in translated code at a drawn 68000 "
+                    "instruction boundary after its point (T13)")
+    ap.add_argument("--plant", choices=PLANTS, help="a monitor or stress plant (T13)")
     a = ap.parse_args(argv)
     bad = M.verify_tools()
     if bad:
@@ -945,7 +1162,7 @@ def main(argv=None) -> int:
         return 1
     a.tmp.mkdir(parents=True, exist_ok=True)
     pg = B.Program(a.capdir, a.tmp)
-    host = Host(pg, a.ref, a.start, a.seed, late=a.late)
+    host = Host(pg, a.ref, a.start, a.seed, late=a.late, stress=a.stress, plant=a.plant)
     err = None
     try:
         host.run()
@@ -963,8 +1180,25 @@ def main(argv=None) -> int:
           f"{k['handler exits through XITVBV']} XITVBV); OS calls: "
           + ", ".join(f"{x} {k[x + ' calls']}" for x in ("os_siov", "os_setvbv"))
           + f"; {k['rt_pm_store calls']} rt_pm_store calls")
+    print(f"host: monitor: {k['monitor: footprint touches']} footprint touches, "
+          f"{k['monitor: handler stores']} handler stores and {k['monitor: page-one reads']} "
+          f"page-one reads checked")
+    if a.stress is not None:
+        moved = k["stress: NMIs moved"]
+        print(f"host: stress (seed {a.stress}): {moved} NMIs moved, by "
+              f"{k['stress: instructions moved'] / max(moved, 1):.1f} 68000 instructions on "
+              f"average, {k['stress: NMIs inside a lowering']} inside a guest instruction's "
+              f"lowering; {k['stress: NMIs at their point']} at their recorded point")
     if err:
         print(f"host: FAIL {err}")
+        return 1
+    for what in ("footprint touches", "handler stores", "page-one reads"):
+        if not k[f"monitor: {what}"]:
+            print(f"host: FAIL the monitor checked no {what}")
+            return 1
+    if a.stress is not None and not (k["stress: NMIs moved"]
+                                     and k["stress: NMIs inside a lowering"]):
+        print("host: FAIL the stress run moved no NMI, or none inside a lowering")
         return 1
     if done != len(host.events):
         print(f"host: FAIL stopped before the last event")

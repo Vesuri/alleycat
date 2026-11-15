@@ -72,6 +72,13 @@ The host run (`make test-host`) works around these; each was found with a probe 
   so the host run ends each nested delivery with a run over two `nop`s.
 - Adding a hook drops translated blocks. Dropping the running block restarts it at the PC,
   without its lazy condition codes. So every hook is added before the run.
+- Two code hooks on one instruction don't keep their order around a nested run inside the
+  first. MEASURED: after a delivery inside a hook on every instruction, a label's own hook
+  missed its visit, and the next interrupt came a visit late. So the host run has one code hook,
+  on every instruction, for the monitor and the stress run (translator design T13), and it
+  dispatches the stubs and the labels the events watch itself, instead of `add_stub`'s hooks.
+  MEASURED on the keys tape, two runs of each, alternated: 15.6 s and 15.5 s with a hook per
+  stub and label and no monitor, 12.6 s and 12.6 s with the one hook and the monitor.
 - Writing PC inside a hook makes Unicorn leave the block. `uc_context_save` and
   `uc_context_restore` around a nested run keep the lazy condition codes.
 

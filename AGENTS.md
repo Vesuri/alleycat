@@ -143,7 +143,9 @@ interrupt proof, the HLE table, the audit and the coverage; `make gen-check` hol
 `make test-blocks` the generated program block by block, against the oracle, each with its
 sabotage plants. `make test-host` runs the whole generated program on the host 68000 core
 in lockstep with every tape (`tools/host.sh`, `tests/m68k_host.py`), with the OS ROM on the
-host 6502 core as the runtime stub, and its plants. `make feasibility` predicts the 68000
+host 6502 core as the runtime stub, under the interrupt footprint monitor, and its plants;
+`make test-stress` runs it with each NMI moved to a drawn 68000 instruction boundary (T13).
+`make feasibility` predicts the 68000
 load per screen from `make budget`'s profiles and `build/gen/cycles.csv`
 (`tools/feasibility.py`).
 `make test-os` checks the runtime's OS VBI services (`src/runtime/vbi.cpp`) against the ROM on

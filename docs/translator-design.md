@@ -32,7 +32,7 @@ Changing a decided contract needs a new measurement or proof, recorded here.
 | T10 | Calls and returns | decided (MEASURED: stack depth, `make contracts`) | — |
 | T11 | Indirect transfers | decided (MEASURED: `make static-map-check`, `make contracts`) | — |
 | T12 | Self-modifying code | decided (MEASURED: `make static-map-check`) | — |
-| T13 | Interrupts | decided (MEASURED: the handlers' footprint, `make contracts`) | — |
+| T13 | Interrupts | decided (MEASURED: the handlers' footprint, `make contracts`) | `make test-host`, `make test-stress` |
 | T14 | Undocumented opcodes and BRK | decided (MEASURED: LAX against the oracle, `make test-6502`) | — |
 | T15 | HLE | decided (G3) | — |
 | T16 | Pacing and the timing surfaces | decided (O10: option A, its three HLE rows, the lag dropped) | — |
@@ -464,7 +464,7 @@ writes are MEASURED and classified ([static map](static-map.md),
   the VBI's RTCLOK, attract state, timers and controller shadows, and the keyboard's CH, CH1,
   KEYDEL, SSFLAG and SRTIMR. It counts each main-code instruction's guest-memory lines against a model of its
   touches. A guest instruction that touches the footprint twice fails generation, with one
-  exception below. A host monitor checks every access (SWOTL `docs/irq-plan.md`).
+  exception below. The host monitor checks every access the run makes (below).
 - **Masked shifts.** MEASURED by `make gen`: 770 main-code instructions touch the footprint
   once. Six touch it twice: `LSR $12`/`ROR $13`/`ROR $14`, twice, at `$376A–$3774`, shifting
   RTCLOK, which the runtime's VBI advances. A 68000 has no byte shift of memory, so the load,
@@ -495,6 +495,61 @@ at the reference's recorded points.
   - An OS entry gets only the flags live at its site (T6), so the stub carries the others as
     not passed until the ROM writes them. MEASURED on every tape: the ROM writes each before
     it reads it; SETVBV's PHP and PLP move them through the stack unread.
+
+**The host monitor** (`tests/m68k_host.py`, every run of `make test-host` and of the stress run)
+checks the proof and the frame rule on the accesses the program makes, as SWOTL's
+`docs/irq-plan.md` I3 does. The footprint is the proof's (`translator/irq.py` `footprint`); a
+memory hook sees each 68000 access to guest memory, and a code hook each 68000 instruction. The
+boot image's code runs before the game's image is loaded, so no game handler can come in it, and
+its touches are of the runtime's own interrupt writes alone (`RUNTIME_WRITES`). A loud stop
+names the guest instruction when:
+- **a touch is split:** in main code (no interrupt being delivered), a guest instruction's
+  lowering, from its label to the next label and the support routines it calls, touches the
+  footprint, and then again after a 68000 instruction boundary at which INTENA's master bit is
+  set: an interrupt could come between them;
+- **a handler stores outside the footprint:** a 68000 store inside a delivered handler reaches a
+  guest RAM byte outside the footprint and page one;
+- **dead stack is read:** when an interrupt returns, page one at and below the interrupted S
+  (`$0100`–`$0100+S`) is dead, since the delivery does not write the frame exactly; a 68000
+  store revives a byte, and a 68000 read of a dead byte stops.
+
+The run reports how many touches, handler stores and page-one reads it checked; zero of any
+fails. Plants, each of which must stop: `monitor-split` (the footprint all of RAM, so an indirect
+instruction's pointer read and its access are two touches), `monitor-store` (the DLI counter
+`$02A8` out of the footprint) and `monitor-dead` (the dead range one byte higher, over the top of
+the interrupted stack).
+
+**The stress run** (`tests/m68k_host.py --stress SEED`, `make test-stress`) delivers each NMI the
+reference takes in translated code at a 68000 instruction boundary drawn after its recorded
+point, as production's VERTB and copper interrupts come between any two 68000 instructions:
+- At the recorded visit's label it draws k from 0 to 63 and delivers after k more 68000
+  instructions, or earlier, before the first instruction that is a cut: one with a memory
+  operand other than through `a4` (the stack), `a7` (the native stack), the PC or an absolute
+  address of the runtime's (G_V, G_D, G_I); a write of `rt_intena`; a runtime entry; or a label
+  the next event's hook watches.
+- Up to the cut the moved delivery is equivalent to the recorded one: the code between makes no
+  access a handler can see or change, other than the registers, the CCR and the state bytes,
+  which the delivery saves (above), and pushes and pulls through `a4`, whose page-one bytes the
+  frame rule covers. So the run must match the reference as the sync run does, every event,
+  chip access and state, under the monitor.
+- The harness's delivery saves the whole CPU context and the state bytes, as the production
+  delivery saves every register, the SR and G_V, G_D and G_I (`rt_level3`). It pushes the frame
+  as the sync run does.
+- IRQs and the NMIs the reference takes in the ROM stay at their recorded points.
+- It reports how many NMIs moved, by how many instructions, and how many came inside a guest
+  instruction's lowering (not at a label); zero moved or zero inside fails.
+- Plant `stress-temps`: after each delivery the scratch registers (d6, d7, a0, a1, T4) are
+  clobbered. At a label they are dead, so the sync run passes with it; the stress run must
+  fail.
+
+MEASURED (`make test-host`, `make test-stress`, every tape): the monitor checked 10,095,653
+footprint touches, 605,074 handler stores and 12,572,146 page-one reads, with none stopping.
+The stress run moved 317,194 NMIs with seed 1 and 317,220 with seed 2, by 1.8 68000
+instructions on average (a cut comes soon: most guest instructions reach memory), 84,997 and
+84,870 of them inside a guest instruction's lowering, and every tape matched the reference.
+`stress-temps` failed the stress run (an unmapped write, a0 or a1 clobbered while live) and
+passed the sync run. The four monitor
+and stress plants are caught by `make test-host`'s plants.
 
 ### T14 Undocumented opcodes and BRK (decided)
 
@@ -854,7 +909,8 @@ beyond the traced targets.
 | `make gen-check` | G1: headers, digests and byte-identical regeneration; G2: the register and CPU-directive lint of the generated text and the guest-name lint of hand-written code; with the generation and guardrail plants | — |
 | `make test-m68k` | each lowered instruction in test mode (forms, boundary, every decimal ADC/SBC immediate, masked shifts) and the images' short blocks; every exit through a stub, the live flags compared; with the lowering plants (`tests/m68k_sabotage.py`, lesson 41) | the host 6502 core, against the host 68000 core (`make test-m68k-core`) |
 | `make test-blocks` | the generated program as emitted (`tests/m68k_blocks.py`), from every executed leader to the next leader or runtime entry, random states on the image's memory; the call and return protocol, the dispatch chains, the marks, the guest clock's count and its reads' offsets (T16); with the program plants | the same |
-| `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
+| `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host monitor (T13); the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed, the monitor's three) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
+| `make test-stress` | the stress run (T13): every tape as `make test-host` runs it, with each NMI in translated code moved to a drawn 68000 instruction boundary before the next cut, under the monitor, seeds 1 and 2; the plant `stress-temps` fails it and passes the sync run | the same |
 | `make test-os` | the runtime's OS VBI services built for the host (`tests/os_diff.py`): random cases derived from every tape's named states, through the ROM and through the service on the same memory; RAM, chip accesses, the outcome, registers and flags; every ROM instruction of the VBI and SETVBV run; with its plants ([runtime](runtime.md)) | AltirraOS on the host 6502 core |
 | `make test-pace` | the pacing rows and the guest clock (`tests/pace_diff.py`, `tools/pace_check.sh`): each row on the host 68000 core against the translated loop it replaces, from the boot tape's play state, with the runtime's own entries and `clock.cpp` built for the host behind both; `pace_alley` over X and the clock at random (the `$66BA` calls with their X and clock, A, X, the clock, S and memory), `pace_room` for every A, the hooks and the wait entries; the clock's functions against their definitions (the exact time scale, VCOUNT, RANDOM against the polynomial's bit recurrence, WSYNC, the wait's policy, the unpaced rule, the deferred VBI); with plants in the runtime's text, the rows and `clock.cpp`. `make test-blocks` and `make test-host` run the program without the rows, their translated loops in place ([runtime](runtime.md), "Pacing") | the translated loops; the polynomial's recurrence; the formulas of T16 |
 | `make test-amiga` | the Amiga build on the FS-UAE A500 model: the link audit, the ATR refused unless it is the pinned one, the quit from the VBI, and the translated boot from the boot record's entry to `$932D`, with the RAM and registers at both states, then RTCLOK advancing once per vertical blank, each with its controls ([runtime](runtime.md)) | atari800's boot-loader and game-entry dumps |

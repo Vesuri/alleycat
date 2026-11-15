@@ -8,14 +8,26 @@
 #     loader, SIOV and the mover), the others from game-entry. Each must end "host: clean":
 #     every event compared, every chip access replayed, zero unclassified instructions, the
 #     host's coverage equal to the reference's.
+#     The host monitor checks every run (T13).
 #  3. The host plants of tests/m68k_sabotage.py on the boot tape from game-entry: a one-flag
-#     plant and the controls must diverge.
+#     plant, the controls and the monitor's and the stress run's plants must diverge.
+# With --stress (make test-stress), step 2 is the stress run instead (T13): every tape with
+# seeds 1 and 2, each NMI in translated code moved to a drawn 68000 instruction boundary, and
+# step 3 the control: the stress-temps plant fails the stress run on the boot tape from
+# game-entry and passes its sync run.
 # Reads the map's image captures (tools/map.sh), which it makes first if they are missing.
-# usage: host.sh [OUTDIR [MAPDIR]]   (defaults tmp/host, tmp/map)
+# usage: host.sh [--stress] [OUTDIR [MAPDIR]]   (defaults tmp/host or tmp/stress, tmp/map)
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="${1:-$root/tmp/host}"
+stress=0
+if [ "${1:-}" = "--stress" ]; then
+	stress=1
+	shift
+fi
+def="$root/tmp/host"
+[ $stress -eq 1 ] && def="$root/tmp/stress"
+out="${1:-$def}"
 map="${2:-$root/tmp/map}"
 cd "$root" || exit 3
 mkdir -p "$out"
@@ -58,6 +70,52 @@ for name in $names; do
 	shift
 done
 [ $fail -eq 0 ] || { echo "host: $pass passed, $fail failed"; exit 1; }
+
+# 2s. the stress runs, in parallel, and the control
+if [ $stress -eq 1 ]; then
+	runs=""
+	pids=""
+	for name in $names; do
+		start=game-entry
+		[ "$name" = boot ] && start=boot-loader
+		for seed in 1 2; do
+			python3 tests/m68k_host.py "$img" "$out/ref/$name" --start "$start" \
+				--stress $seed --tmp "$out/work-$name-$seed" > "$out/$name-$seed.txt" 2>&1 &
+			runs="$runs $name-$seed"
+			pids="$pids $!"
+		done
+	done
+	set -- $pids
+	for run in $runs; do
+		wait "$1"
+		rc=$?
+		shift
+		grep -e FAIL -e 'stress (seed' "$out/$run.txt"
+		if [ $rc -eq 0 ] && [ "$(tail -1 "$out/$run.txt")" = "host: clean" ]; then
+			ok "$run: $(grep 'stress (seed' "$out/$run.txt" | sed 's/^host: //')"
+		else
+			bad "$run (see $out/$run.txt)"
+		fi
+	done
+	python3 tests/m68k_host.py "$img" "$out/ref/boot" --start game-entry --stress 1 \
+		--plant stress-temps --tmp "$out/work-plant" > "$out/plant-stress.txt" 2>&1
+	if grep -q '^host: FAIL' "$out/plant-stress.txt"; then
+		ok "control: stress-temps fails the stress run ($(grep -m1 '^host: FAIL' \
+			"$out/plant-stress.txt" | sed 's/^host: FAIL //'))"
+	else
+		bad "control: stress-temps passes the stress run (see $out/plant-stress.txt)"
+	fi
+	python3 tests/m68k_host.py "$img" "$out/ref/boot" --start game-entry \
+		--plant stress-temps --tmp "$out/work-plant" > "$out/plant-sync.txt" 2>&1
+	if [ "$(tail -1 "$out/plant-sync.txt")" = "host: clean" ]; then
+		ok "control: stress-temps passes the sync run"
+	else
+		bad "control: stress-temps fails the sync run (see $out/plant-sync.txt)"
+	fi
+	echo "host: $pass passed, $fail failed"
+	[ $fail -eq 0 ]
+	exit
+fi
 
 # 2. the host runs, in parallel
 pids=""

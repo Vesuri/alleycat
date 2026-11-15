@@ -189,6 +189,12 @@ def php_read():
 real_host_init = H.Host.__init__
 
 
+def host_plant(name: str):
+    """A monitor or stress plant of the host run (T13), by Host's plant argument."""
+    return patched(H.Host, "__init__",
+                   lambda self, *a, **k: real_host_init(self, *a, **dict(k, plant=name)))
+
+
 @contextlib.contextmanager
 def patched(target, name, value):
     old = getattr(target, name)
@@ -242,6 +248,14 @@ PLANTS = [
      contextlib.nullcontext),
     ("taint-php", "host", "a PHP counted as reading the flags the OS is not passed (T6, T8)",
      php_read),
+    ("monitor-split", "host", "the monitor's footprint all of RAM: an indirect instruction's "
+     "pointer read and access are two touches (T13)", lambda: host_plant("monitor-split")),
+    ("monitor-store", "host", "the DLI counter $02A8 left out of the monitor's footprint (T13)",
+     lambda: host_plant("monitor-store")),
+    ("monitor-dead", "host", "the monitor's dead stack one byte over the interrupted S (T13)",
+     lambda: host_plant("monitor-dead")),
+    ("stress-temps", "host-stress", "the stress run's delivery clobbers the T4 scratch "
+     "registers (T13)", lambda: host_plant("stress-temps")),
 ]
 
 CHECK_PLANTS = ("body-edit", "stale-inputs", "xy-word-write", "xy-moveq", "cpu-directive")
@@ -270,9 +284,11 @@ def run_check(kind: str, capdir: Path, survey: Path, tmp: Path) -> tuple[bool, s
     elif kind == "program":
         rc, out = quiet(B.main, [str(capdir), str(survey), "--per", "2", "--limit", "800",
                                  "--tmp", str(tmp / "blocks")])
-    elif kind in ("host", "host-late"):
+    elif kind in ("host", "host-late", "host-stress"):
         rc, out = quiet(H.main, [str(capdir), str(HOST_REF), "--start", "game-entry", "--tmp",
-                                 str(tmp / "host")] + (["--late"] if kind == "host-late" else []))
+                                 str(tmp / "host")] + {"host-late": ["--late"],
+                                                       "host-stress": ["--stress", "1"]}.get(
+                                                           kind, []))
         lines = [ln for ln in out.splitlines() if ln.startswith("host: FAIL")]
         return rc != 0 and bool(lines), lines[0] if lines else (out.splitlines() or [""])[-1]
     elif kind == "gen":
@@ -327,7 +343,8 @@ def main(argv=None) -> int:
     global HOST_REF
     HOST_REF = a.host_ref
     group = {"forms": "lowering", "bcd": "lowering", "blocks": "lowering",
-             "program": "program", "gen": "gen", "host": "host", "host-late": "host"}
+             "program": "program", "gen": "gen", "host": "host", "host-late": "host",
+             "host-stress": "host"}
     caught = total = 0
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
