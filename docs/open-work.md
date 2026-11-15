@@ -32,25 +32,18 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     handlers run as band generators outside any interrupt, lazily (at collision accesses,
     NMIEN and the VBI); their timed writes append steps from assembly; a per-DLI cache replays a
     DLI whose logged reads are unchanged (T17 point 5); a handler the translator cannot evaluate
-    keeps the copper interrupt. MEASURED (FS-UAE profiles of 20 alley fields at play+60, the
-    same run built with and without the cache): all 25 DLIs a frame replay, and the DLIs cost
-    about 79,000 A500 cycles a frame against about 272,000 without the cache. The VBI then
-    comes every field instead of every 2.5, and the runtime fills the field: the DLIs (the
-    replay about 1,300 cycles a DLI, `dliEvalTo` about 900, `presentDliBegin` about 700), the
-    collision walk about 20,000 a frame, the OS's VBI about 8,000. Main code gets about 1,500
-    cycles a frame (1%; without the cache about 19,000 in a frame of 2.5 fields).
-    - Cut the DLI path's cost per DLI and the walk's; build the read sets and main code's keeps
-      into them (T17 point 4).
-    - Accept: `make test-present` and `tests/dli_timing.py` as now, from generated steps; the
-      alley's profile on the A500 shows main code running; item 22's tapes reach their
-      milestones.
+    keeps the copper interrupt. Their cost on the A500 is item 25's.
+    - Build the read sets and main code's keeps into them (T17 point 4).
+    - Accept: `make test-present` and `tests/dli_timing.py` as now, from generated steps; on the
+      A500 the alley's bands from the keeps, where main code stores into the read set during
+      the frame.
 22. **Input and the remaining OS services.** Built: the joystick, the trigger and CONSOL
     into PORTA, TRIG0 and CONSOL; the keyboard through POKEY's IRQ and the OS's handler to CH
     (`make test-os`); the OS VBI's attract colours; the pacing rates in the report (`make
     test-pace`); `tools/a500_tape.py` for input scripts on the A500 ([runtime](runtime.md),
     "Input"). MEASURED on the A500: the input reaches the registers (TRIG0 0 and PORTA `$F7`
-    with the fire button and the stick right), but with DLIs by copper interrupt no main code
-    runs in the alley, and the title's main code misses a trigger held 4 frames: item 28 first.
+    with the fire button and the stick right), but the alley's DLIs leave main code about 1% of
+    the A500 (item 25), and the title's main code misses a trigger held 4 frames.
     - Accept: the keys tape (play, pause, attract-colours, resume) and the joystick tape (play,
       cat-right within 300 frames of play, missed without the stick) reach the same milestones
       as on the reference, as `make test-input`.
@@ -86,8 +79,17 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         C calls (one per scanline while main code stores into PM memory) and the frame walk,
         which tests no line on the title, but builds the frame's registers by line for the
         pairs whose objects share rows; with the DLIs' timing it comes at the 512th;
-      - the DLIs' recording: MEASURED by an FS-UAE instruction profile of 38 fields of the
-        title's first conversions, `presentDliStep` 7.1%, `presentDliBegin` 4.9% and
+      - the DLIs ([translator design](translator-design.md) T17): MEASURED by FS-UAE profiles
+        of 20 alley fields at play+60, the same run built with and without the cache
+        (`DLI_CACHE_OFF`), all 25 DLIs a frame replay and cost about 79,000 A500 cycles a frame
+        against about 272,000 without the cache. The VBI then comes every field instead of
+        every 2.5, and the runtime fills the field: the DLIs (the replay about 1,300 cycles a
+        DLI, `dliEvalTo` about 900, `presentDliBegin` about 700), the collision walk about
+        20,000 a frame, the OS's VBI about 8,000. Main code gets about 1,500 cycles a frame (1%;
+        without the cache about 19,000 in a frame of 2.5 fields). Cut the DLI path's cost per
+        DLI and the walk's until the alley's profile shows main code running, which item 22's
+        tapes need on the A500. On the title, by an instruction profile of 38 fields of its
+        first conversions: `presentDliStep` 7.1%, `presentDliBegin` 4.9% and
         `rt_present_dli_wx` 2.2% of the cycles;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
