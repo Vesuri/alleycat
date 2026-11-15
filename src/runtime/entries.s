@@ -156,7 +156,7 @@
 	xdef	rt_hle_pace_alley,rt_hle_pace_room
 	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title
 	xdef	g_inVbi,g_inDli,g_vbiLate
-	xdef	rt_pm_store
+	xdef	rt_pm_store,rt_pm_store_ccr,rt_cpu_frames
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
@@ -675,13 +675,21 @@ rt_dli_eval_call:
 ; entered as from the interrupt, returns here; on the way back to guest code (user mode) the VBI
 ; and the DLI that came meanwhile (rt_irq_owed) are enabled again, with the CPU's mask up to the
 ; RTE, so that they come at the guest's next instruction with its registers.
+; The frame for exec's RTE is the CPU's: on a 68010 or later (rt_cpu_frames) a format word
+; under the PC, format 0 with the vector's offset, as an interrupt's own.
 rt_level1:
-	pea	rt_level12(pc)
+	tst.b	rt_cpu_frames
+	beq.s	.f
+	move.w	#$0064,-(a7)
+.f:	pea	rt_level12(pc)
 	move.w	sr,-(a7)
 	move.l	rt_os_level1,-(a7)
 	rts
 rt_level2:
-	pea	rt_level12(pc)
+	tst.b	rt_cpu_frames
+	beq.s	.f
+	move.w	#$0068,-(a7)
+.f:	pea	rt_level12(pc)
 	move.w	sr,-(a7)
 	move.l	rt_os_level2,-(a7)
 	rts
@@ -1338,7 +1346,11 @@ antic_w_nmien:
 ; the kept rows [rt_coll_klo, rt_coll_khi), and the count (CollideStats.late). The VBI is masked
 ; around it, as the VBI ends the frame (collideFrame). tests/pm_store_diff.py runs it on the host
 ; 68000 core against collideKeep's rule.
+; Its first instruction saves the CCR by MOVE from SR, which a 68000 runs in user mode; on a
+; 68010 or later, where that is privileged, cpuAdapt (Takeover.cpp) rewrites it to MOVE from CCR
+; before the guest runs (rt_pm_store_ccr).
 rt_pm_store:
+rt_pm_store_ccr:
 	move.w	sr,-(a7)
 	cmpi.w	#$a300,d6
 	bcs.w	.out
@@ -1717,6 +1729,8 @@ rt_dli_vbi:	ds.b	1
 rt_irq_frame:	ds.l	1		; a7 at the interrupt's entry: its exception frame
 rt_os_level1:	ds.l	1		; exec's level-1 and level-2 autovectors (Takeover.cpp)
 rt_os_level2:	ds.l	1
+rt_cpu_frames:	ds.b	1		; 1 on a 68010 or later: exception frames have a format word
+	even
 rt_irq_owed:	ds.w	1		; INTENA's VERTB and COPER, owed to guest code (rt_level12)
 rt_vbi_regs:	ds.l	1		; a7 after the VBI's delivery saved the registers
 g_vbiLate:	ds.l	1		; VBIs in the presenter's conversions: their frames dropped

@@ -282,6 +282,8 @@ int main()
             out(" is no translated entry");
             flush();
             rc = 10;
+        } else if (const char* cpu = cpuAdapt()) {
+            rc = fail(cpu);
         } else if (!takeover()) {
             handBack();
             rc = fail("graphics.library does not open");

@@ -16,6 +16,8 @@ extern uint32_t g_keyIrqs;
 // VBIs that preempted the presenter's conversions, whose frames were dropped (entries.s).
 extern "C" uint32_t g_vbiLate;
 
+// Adapts the runtime to a 68010 or later CPU (Takeover.cpp); 0, or why it cannot run.
+const char* cpuAdapt();
 // Opens graphics.library, saves the OS display and interrupt state, and takes the display, the
 // level-3 autovector (entries.s's rt_level3) and the scheduler. False if graphics.library does not open.
 bool takeover();

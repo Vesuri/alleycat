@@ -832,6 +832,16 @@ level-3 handler would not do: the delivery needs the interrupt's own frame and e
 It also wraps the level-1 and level-2 autovectors (`rt_level1`, `rt_level2`): exec's handler
 runs as from the interrupt, and returns into `rt_level12`, which on the way back to guest code
 (user mode) turns on the VBI and DLI owed meanwhile, with the CPU's mask up until the `rte`.
+The frame exec's `rte` pops is the CPU's: on a 68010 or later a format word (format 0, the
+vector's offset) goes under the PC.
+
+Before the takeover, on a 68010 or later, `cpuAdapt` adapts the runtime to the CPU, whose MOVE
+from SR is privileged in user mode. `rt_pm_store`, which main code calls, saves the CCR with it
+on a 68000; `cpuAdapt` rewrites that instruction to MOVE from CCR ($40E7 to $42E7), clears the
+caches, and sets `rt_cpu_frames` for the format word. Any other first instruction refuses the
+run (error 20). The image itself stays 68000 code for the link audit. MEASURED on the
+`a1200-030` setup: the 3,000 vertical blanks of `QUITAFTER=3000` run and quit with rc 0, the
+supervisor stack the same at each VBI.
 PORTS stays on exec's chain: FS-UAE's host filesystem needs it (AmigaXDev's hardware reference).
 The presenter's display starts after the takeover (`displayStart`): the copper on a blank list
 (no planes, every sprite at an empty block), copper, bitplane and sprite DMA, the copper

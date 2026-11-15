@@ -29,6 +29,8 @@ extern "C" void rt_level2();
 extern "C" void* rt_os_level1;
 extern "C" void* rt_os_level2;
 extern "C" uint16_t rt_irq_owed;
+extern "C" uint8_t rt_cpu_frames;
+extern "C" uint16_t rt_pm_store_ccr[];
 
 static struct View* s_savedView = 0;
 static uint32_t* s_osCopperList = 0;
@@ -47,6 +49,21 @@ static void** level3Vector()
     if (SysBase->AttnFlags & AFF_68010)
         vbr = (uint8_t*)AmigaHardware::getVBR();
     return (void**)(vbr + 0x6C);
+}
+
+// The runtime's two differences between the 68000 and later CPUs (entries.s): exception frames
+// with a format word (rt_level1, rt_level2), and MOVE from SR privileged in user mode, where
+// rt_pm_store saves the CCR. Before the guest runs; 0, or why the runtime cannot run.
+const char* cpuAdapt()
+{
+    if (!(SysBase->AttnFlags & AFF_68010))
+        return 0;
+    if (rt_pm_store_ccr[0] != 0x40E7)               // move.w sr,-(a7)
+        return "rt_pm_store does not begin with MOVE from SR";
+    rt_pm_store_ccr[0] = 0x42E7;                      // move.w ccr,-(a7)
+    CacheClearU();
+    rt_cpu_frames = 1;
+    return 0;
 }
 
 bool takeover()
