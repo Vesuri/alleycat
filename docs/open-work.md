@@ -20,6 +20,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     this needs dual playfield, PF0 and PF1 in the front playfield, with its own plane encoding.
     - Accept: a fishbowl frame's players, missiles and playfield match atari800 in
       `make test-present`, with a control that the priority reversed fails.
+29. **A double-width player and a missile on one line.** A double-width player 2 or 3 shows its
+    right half on sprite 4 or 6, missile 0's or 2's ([runtime](runtime.md), "The presenter"), so
+    a line with both stops the presenter. No tape shows one. MEASURED on the A500 in play: the
+    stop at vertical blank `$2571`, in the alley or a room (the report's passes: alley `$26D16`,
+    room `$4EFB`); which player and missile is not recorded.
+    - Find the scene and add a tape that reaches it, then place the missile on another sprite
+      (a free one on that line, or merged into a sprite whose 16 pixels cover it in the same
+      colour).
+    - Accept: that tape's frames match atari800 in `make test-present`, with a plant that drops
+      the missile failing.
 27. **The love screen's scrolling.** Its VBI (`$40C3`, `$4146`) writes HSCROL and VSCROL, and
     its display list scrolls vertically: the presenter stops on VSCROL, and
     `tests/dli_timing.py` leaves those frames out (random-121: 28,556 DLIs), since atari800
