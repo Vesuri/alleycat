@@ -78,7 +78,8 @@ Kickstart 3.1, which boots directory drives.
   `ALLEYCAT_ATR` names another file, or `none` for no disk (the controls).
 - `dh0` boots it. Its startup-sequence is `FAILAT 21`, `cd dh1:`, `AlleyCat >out.txt` with
   `ALLEYCAT_ARGS` as the arguments (`QUITAFTER=n`, [runtime](runtime.md)), then an echo of
-  `$RC` into `dh1/quit.txt`.
+  `$RC` into `dh1/quit.txt`. After a nonzero code it types `out.txt` in the shell's window, so a
+  stop or a refusal shows its record on screen.
   - `cd dh1:` and the bare name stay on separate lines: the gdb stub's trigger matches the
     name the shell runs.
   - `FAILAT 21` lets the echo run after a failed load or a nonzero code.
