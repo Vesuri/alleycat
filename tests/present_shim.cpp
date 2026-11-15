@@ -14,6 +14,7 @@ uint8_t rt_chip_latch[0x50];
 alignas(4) static uint8_t s_guest[0x10000];     // long-aligned, as AllocMem gives it (collide.cpp)
 uint8_t* rt_guest = s_guest;
 extern "C" uint8_t rt_dirty[0x2000];
+extern "C" uint8_t rt_pm_dirty;
 alignas(4) uint8_t rt_dirty[0x2000];
 
 static uint8_t s_planes[3 * kPresentPlane];
@@ -39,8 +40,13 @@ void present_init()
         g_present.spritesChip[i] = present_sprites_chip[i];
     }
 }
+// rt_pm_store's marks (entries.s), as main code's stores would leave them: a PM page whose bytes
+// changed, every page for a frame from scratch
 void present_memory(const uint8_t* ram, int markAll)
 {
+    for (int page = 3; page < 8; page++)
+        if (markAll || memcmp(s_guest + 0xA000 + 256 * page, ram + 0xA000 + 256 * page, 256))
+            rt_pm_dirty = (uint8_t)(rt_pm_dirty | (1 << page));
     memcpy(s_guest, ram, sizeof s_guest);
     if (markAll)
         memset(rt_dirty, 0xFF, sizeof rt_dirty);

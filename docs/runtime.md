@@ -329,7 +329,11 @@ PresentInput.at after them. A DLI whose handler is the entry's and whose logged 
 their byte in guest memory replays the entry instead of running (`rt_dli_replay`, entries.s:
 the steps, the registers their writes leave into the latch and the input's registers, the noted
 steps, then the logged stores). Otherwise it runs and its log and steps replace the entry; a run
-whose steps do not fit leaves none. The report's `replayed` counts the replays. Built with
+whose steps do not fit leaves none. The DLIs due at an access replay in one loop in entries.s
+(`rt_dli_run`, before `dliEvalTo`'s own): it checks once, at the first due DLI, what no replay
+changes (the bound, the top taken, the jump registers against the input's, the label), and per
+DLI its line, NMIEN, VDSLST, the room and the entry's handler; the first that fails leaves the
+rest to `dliEvalTo`. The report's `replayed` counts the replays. Built with
 `make DLI_CACHE=-DDLI_CACHE_CHECK` (after removing `obj/dlieval.o`, `obj/entries.o` and
 `obj/main.o`), every replay is undone and checked against the handler's run from the same state:
 the steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores.
@@ -463,7 +467,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   edge is not shown. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
   from Amiga line 44 to 284; the lines last written are cleared at the next build into that
   list. A sprite's new HSTART takes effect by a copper MOVE to SPRxPOS at the first line it
-  shows there. Loud stops: double-line resolution, another PMBASE, another PRIOR with an object
+  shows there. A list's sprites are kept, not built (the report's `sprites-kept`), while what
+  they come from is the last build's into that list: the top's and the bands' DMACTL, GRACTL,
+  PRIOR, PMBASE and the players' and missiles' segments, and no PM page marked since
+  (`rt_pm_dirty`: `rt_pm_store` sets a page's bit, SIOV all). Loud stops: double-line resolution, another PMBASE, another PRIOR with an object
   on show (the fishbowl's `$18`: item 18), a double-width player 0 or 1, a quad-width player, a double-width player and a
   missile on one line, more SPRxPOS moves than 128.
 - **When a write takes effect**, as atari800 draws it: it draws a scanline once the CPU reaches
@@ -525,7 +532,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    (`frame.bin`): each pixel's colour byte and its 12-bit colour, and the copper's DLI lines.
    Then the marks: a frame with none builds nothing, and a marked screen byte or glyph converts
    its slots again and equals a fresh build. Then the colours: every colour register changed
-   builds the copper list alone and equals a fresh build. `pm-121-all`'s frame, on the love
+   builds the copper list alone and equals a fresh build. Then PM memory: the players' bytes
+   changed and marked rebuild the sprites, which equal a fresh build and, with the players'
+   DMA on, differ from the frame's before. `pm-121-all`'s frame, on the love
    screen (VSCROL), is built with the sprites alone (`presentSpritesFor`) and compared on the
    pixels `pm.bin` says a player or missile covers. Each state then again with the A500's
    steps, which must not stop; their colour bytes and objects that differ from atari800's are
@@ -536,10 +545,13 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    on the host 68000 core against the cache's contract (T17 point 5): a read that differs or
    steps that do not fit change nothing, else the steps, the latch, the registers, the noted
    steps with their overflow, the cycles and the stores; with ten plants.
-6. Twenty-three plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+   `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the
+   input, the latch, guest memory and the counts, with eleven plants.
+6. Twenty-five plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, a skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
-   width's right half, main code's cycle rule; for the timing model, WSYNC's cycle, the refresh,
+   width's right half, main code's cycle rule, the kept sprites' moves, the keep without the PM
+   marks; for the timing model, WSYNC's cycle, the refresh,
    the players' DMA, the LMS fetch, mode 2's early DMA, HSCROL's load, WSYNC's release, the draw
    cycle; for HSCROL, the screen byte, the delay, the edge mask. No test frame has a DLI's
    display-list jump, so a jump's line (from the next line) is unexercised.

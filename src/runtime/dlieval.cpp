@@ -25,6 +25,8 @@ extern "C" uint32_t rt_dli_eval_call(const void* label, uint32_t s, void* log);
 // a cached DLI (a CacheEntry) replayed when its reads find their bytes and its steps fit
 // (entries.s): 1, else 0
 extern "C" int rt_dli_replay(const void* e, PresentInput* c);
+// the frame's next DLIs while each replays (entries.s): dliEvalTo's loop for them
+extern "C" void rt_dli_run(int line, int cycle);
 // each handler: its guest address and its log bound (0: not cacheable), translator/emit.py
 struct DliEvalRow {
     uint16_t handler, bound;
@@ -75,16 +77,34 @@ static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nstores)
                   offsetof(CacheEntry, step) == 212 && offsetof(CacheEntry, write) == 404 &&
                   offsetof(CacheEntry, noted) == 500,
               "rt_dli_replay's offsets (entries.s CE_*)");
-CacheEntry s_cache[kPresentMaxDli];
 LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
 
-uint8_t s_line[kPresentMaxDli];         // the frame's DLI scanlines
-uint8_t s_n = 0;                        // their count
-uint8_t s_next = 0;                     // the next to evaluate
-// VDSLST's handler the last DLI found, its label (0: not in dli_eval_table) and its log bound
-uint16_t s_handler = 0;
-const void* s_label = 0;
-uint16_t s_bound = 0;
+}  // namespace
+
+// The frame's DLIs as dliEvalTo and entries.s's rt_dli_run step through them (DR_* there)
+struct DliState {
+    uint8_t next;                       // the next to evaluate
+    uint8_t n;                          // their count
+    // VDSLST's handler the last DLI found, its label (0: not in dli_eval_table) and its log bound
+    uint16_t handler;
+    const void* label;
+    uint16_t bound;
+    uint8_t line[kPresentMaxDli];       // the frame's DLI scanlines
+};
+static_assert(offsetof(DliState, n) == 1 && offsetof(DliState, handler) == 2 &&
+                  offsetof(DliState, label) == 4 && offsetof(DliState, bound) == 8 &&
+                  offsetof(DliState, line) == 10,
+              "rt_dli_run's offsets (entries.s DR_*)");
+static_assert(sizeof(CacheEntry) == 548, "rt_dli_run's CE_SIZE");
+extern "C" {
+DliState rt_dli_state = {};
+CacheEntry rt_dli_cache[kPresentMaxDli];
+}
+
+namespace {
+
+DliState& st = rt_dli_state;
+CacheEntry* const s_cache = rt_dli_cache;
 
 const DliEvalRow* row(uint16_t handler)
 {
@@ -152,7 +172,7 @@ void run(const void* label, CacheEntry* e)
     int n = 0;
     for (uint32_t b = 0; b < bytes; b += sizeof(LogEntry))
         n++;
-    if ((uint8_t*)end < (uint8_t*)s_log || n > s_bound || n * (int)sizeof(LogEntry) != (int)bytes)
+    if ((uint8_t*)end < (uint8_t*)s_log || n > st.bound || n * (int)sizeof(LogEntry) != (int)bytes)
         rt_stop_service("the DLIs: a handler's log passed its bound");
     e->label = fill(*e, n, first) ? label : 0;
 }
@@ -271,40 +291,45 @@ void dliEvalBegin(int list)
     const uint8_t* lines;
     int n = presentListDlis(list, lines);
     for (int k = 0; k < n; k++)
-        s_line[k] = lines[k];
-    s_n = (uint8_t)n;
-    s_next = 0;
+        st.line[k] = lines[k];
+    st.n = (uint8_t)n;
+    st.next = 0;
 }
 
 // The DLIs before an access at cycle `cycle` of scanline `line`: a DLI's handler starts at
 // kPresentDliX0 of its scanline.
 void dliEvalTo(int line, int cycle)
 {
-    while (s_next < s_n) {
-        int L = s_line[s_next];
+    for (;;) {
+#if !defined(DLI_CACHE_OFF) && !defined(DLI_CACHE_CHECK)
+        rt_dli_run(line, cycle);        // the DLIs that replay, in assembly; the rest here
+#endif
+        if (st.next >= st.n)
+            return;
+        int L = st.line[st.next];
         if (L > line || (L == line && cycle < kPresentDliX0))
             return;
-        uint8_t k = s_next++;
+        uint8_t k = st.next++;
         if (!(rt_chip_latch[kNmien] & 0x80))
             continue;                   // no DLI
         uint16_t v = guestRead16(kVdslst);
-        if (v != s_handler || !s_label) {
-            s_handler = v;
-            s_label = 0;
+        if (v != st.handler || !st.label) {
+            st.handler = v;
+            st.label = 0;
             const DliEvalRow* r = row(v);
             if (!r)
                 continue;               // its copper interrupt runs it
             if (r->bound > kDliLogMax)
                 rt_stop_service("the DLIs: a handler's log bound passes the runtime's log");
-            s_label = guestLabel(v, kImageGame);
-            if (!s_label)
+            st.label = guestLabel(v, kImageGame);
+            if (!st.label)
                 rt_stop_service("the DLIs: VDSLST is no translated handler");
-            s_bound = r->bound;
+            st.bound = r->bound;
         }
-        const void* label = s_label;
+        const void* label = st.label;
         rt_present_top();
         PresentInput& c = presentCollecting();
-        CacheEntry* e = s_bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
+        CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
         presentDliBegin(kPresentDliX0);
         if (e && e->label == label && replay(label, *e))
             g_dliReplayed++;

@@ -45,7 +45,8 @@
 	xdef	gtia_w_sizep2_t
 	xdef	gtia_w_sizep3_t
 	xdef	rt_chip_wx_t
-	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay
+	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay,rt_dli_run
+	xref	rt_dli_state,rt_dli_cache,g_dliReplayed,g_dliEvaluated
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -166,6 +167,7 @@
 	xref	rt_dli_nmien
 	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
 	xref	rt_coll_dirty
+	xref	rt_pm_dirty
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -935,6 +937,10 @@ PI_NNOTED	equ	$1c6a
 PI_NOTEDOVER	equ	$1c6b
 PI_NOTED	equ	$1c6c
 PI_NOTEDMAX	equ	64
+PI_DLI		equ	$a0		; PresentDli: first.w, n.w, x0.b (6 bytes)
+PI_TOPTAKEN	equ	$1965
+PI_SHOWN	equ	$1969
+PI_X0		equ	32		; kPresentDliX0
 PI_MAXDLI	equ	32
 PI_STEPS	equ	1536
 ;; dli_record: as present.cpp's rt_present_dli_w. The write's end is a5 - rt_dli_a5 - d6.w; it
@@ -1059,6 +1065,12 @@ rt_dli_replay:
 	movem.l	d2-d3/a2-a4,-(a7)
 	movea.l	24(a7),a0		; e (after the return and 5 registers)
 	movea.l	28(a7),a1		; c
+	bsr.s	dli_replay
+	movem.l	(a7)+,d2-d3/a2-a4
+	rts
+; The replay itself, for rt_dli_replay and rt_dli_run: a0 the entry, a1 the input, kept; d0 1 or
+; 0 as rt_dli_replay's; d1-d3 and a2-a4 changed.
+dli_replay:
 	moveq	#0,d1
 	move.b	CE_NREADS(a0),d1
 	beq.s	.fits
@@ -1137,10 +1149,135 @@ rt_dli_replay:
 	move.b	(a3)+,(a4)
 	dbra	d1,.s
 .done:	moveq	#1,d0
-	movem.l	(a7)+,d2-d3/a2-a4
 	rts
 .miss:	moveq	#0,d0
-	movem.l	(a7)+,d2-d3/a2-a4
+	rts
+
+;; rt_dli_run(line, cycle): the frame's next DLIs before an access at `cycle` of scanline `line`,
+; while each replays from the cache: dlieval.cpp's dliEvalTo for a DLI that its loop would replay,
+; without its calls (docs/runtime.md, "The cache"). A DLI with NMIEN's DLIs off is passed. It
+; returns at the first DLI not due, or one that needs dliEvalTo: VDSLST not the handler the frame
+; found (or none evaluable), the frame's top not taken, a handler not cacheable, the input's DLIs
+; full, a jump register (present.cpp's kJumpRegs) that differs from the input's, an entry of
+; another handler, a read that differs, or steps that do not fit. Such a DLI is left as it was,
+; but for its PresentDli begun (its first step and x0), the input's cycles 0 and the display
+; shown, which presentDliBegin then makes again. A DLI replayed: presentDliBegin's entry, the
+; replay (dli_replay), rt_present_dli's count, g_dliReplayed and g_dliEvaluated counted.
+; dlieval.cpp's rt_dli_state at the offsets it checks (DR_*); its rt_dli_cache by CE_SIZE.
+DR_NEXT		equ	0
+DR_N		equ	1
+DR_HANDLER	equ	2
+DR_LABEL	equ	4
+DR_BOUND	equ	8
+DR_LINE		equ	10
+CE_SIZE		equ	548
+rt_dli_run:
+	movem.l	d2-d7/a2-a6,-(a7)
+	movem.l	48(a7),d6-d7		; line, cycle (after the return and 11 registers)
+	lea	rt_dli_state,a5
+	movea.l	rt_present_cur,a1
+	moveq	#0,d4
+	move.b	DR_NEXT(a5),d4
+	moveq	#0,d5			; the invariants not yet checked
+	move.w	d4,d0
+	mulu	#CE_SIZE,d0
+	lea	rt_dli_cache,a6
+	adda.l	d0,a6			; the next DLI's entry
+	moveq	#0,d3
+	move.b	PI_DLIS(a1),d3
+	move.w	d3,d0
+	add.w	d0,d0
+	add.w	d3,d0
+	add.w	d0,d0			; dlis * 6
+	lea	PI_DLI(a1),a4
+	adda.w	d0,a4			; the input's next PresentDli
+.loop:	cmp.b	DR_N(a5),d4
+	bhs.w	.out
+	moveq	#0,d0
+	move.b	DR_LINE(a5,d4.w),d0
+	cmp.l	d6,d0
+	bgt.w	.out			; its line after the access's
+	bne.s	.due
+	moveq	#PI_X0,d0
+	cmp.l	d0,d7
+	blt.w	.out			; its line, the access before the DLI's start
+.due:	tst.b	rt_chip_latch+$4e
+	bpl.w	.next			; NMIEN: no DLI
+	tst.l	d5
+	beq.s	.check
+.ready:
+	movea.l	rt_guest,a2		; VDSLST (a replay's store may reach it)
+	move.b	$201(a2),d0
+	lsl.w	#8,d0
+	move.b	$200(a2),d0
+	cmp.w	DR_HANDLER(a5),d0
+	bne.w	.out
+	cmp.b	#PI_MAXDLI,d3
+	bhs.w	.out
+	cmp.l	(a6),d5			; the entry's handler
+	bne.w	.out
+	; presentDliBegin: the display shown, the DLI's first step and x0, the input's cycles 0
+	move.b	#1,PI_SHOWN(a1)
+	move.w	PI_NSTEPS(a1),d2
+	move.w	d2,(a4)
+	clr.w	2(a4)
+	move.b	#PI_X0,4(a4)
+	clr.w	PI_AT(a1)
+	movea.l	a6,a0
+	movem.l	d2-d3/a4,-(a7)	; dli_replay changes them
+	bsr.w	dli_replay
+	movem.l	(a7)+,d2-d3/a4
+	tst.l	d0
+	beq.w	.out			; dliEvalTo runs it
+	; rt_present_dli: the DLI's steps counted, one more DLI
+	move.w	PI_NSTEPS(a1),d0
+	sub.w	d2,d0
+	move.w	d0,2(a4)
+	addq.b	#1,d3
+	move.b	d3,PI_DLIS(a1)
+	addq.l	#6,a4
+	addq.l	#1,g_dliReplayed
+	addq.l	#1,g_dliEvaluated
+.next:	addq.b	#1,d4
+	lea	CE_SIZE(a6),a6
+	bra.w	.loop
+.check:
+	; what no replay changes, checked at the first due DLI: the bound, the top, the jump registers
+	; as presentDliBegin compares them ($12-$1D, DMACTL-CHACTL, HSCROL-VSCROL, PMBASE, CHBASE),
+	; which a replay's writes leave equal (each goes to the latch and the input's registers), and
+	; the label
+	tst.w	DR_BOUND(a5)
+	beq.w	.out
+	tst.b	PI_TOPTAKEN(a1)
+	beq.w	.out
+	lea	rt_chip_latch,a2
+	lea	PI_REGS(a1),a3
+	move.l	$12(a2),d0
+	cmp.l	$12(a3),d0
+	bne.w	.out
+	move.l	$16(a2),d0
+	cmp.l	$16(a3),d0
+	bne.w	.out
+	move.l	$1a(a2),d0
+	cmp.l	$1a(a3),d0
+	bne.w	.out
+	move.w	$40(a2),d0
+	cmp.w	$40(a3),d0
+	bne.w	.out
+	move.w	$44(a2),d0
+	cmp.w	$44(a3),d0
+	bne.w	.out
+	move.b	$47(a2),d0
+	cmp.b	$47(a3),d0
+	bne.w	.out
+	move.b	$49(a2),d0
+	cmp.b	$49(a3),d0
+	bne.w	.out
+	move.l	DR_LABEL(a5),d5
+	beq.w	.out
+	bra.w	.ready
+.out:	move.b	d4,DR_NEXT(a5)
+	movem.l	(a7)+,d2-d7/a2-a6
 	rts
 
 ; A DLI's indexed chip store (STA abs,X or abs,Y: 5 cycles): d6.w the address, d6's upper word
@@ -1212,6 +1349,7 @@ rt_pm_store:
 	move.w	d6,d0
 	lsr.w	#8,d0
 	bset	d0,rt_coll_dirty	; the page's bit, 3-7 for $A3-$A7: its rows are found again
+	bset	d0,rt_pm_dirty	; and the presenter's: the sprites built again (present.cpp)
 	move.b	g_inVbi,d0
 	or.b	g_inDli,d0
 	bne.w	.c			; in a handler: C stops

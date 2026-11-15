@@ -387,6 +387,7 @@ struct PresentStats {
     uint16_t positions;         // its SPRxPOS moves in the display
     uint16_t lineMoves;         // the most MOVEs after one WAIT in the display, in its copper list
     uint16_t steps, bands;      // its DLI steps, and the register changes they placed
+    uint32_t spritesKept;       // the builds whose sprite blocks stayed (their inputs unchanged)
 };
 extern PresentStats g_presentStats;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
@@ -442,6 +443,9 @@ void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value);
 // An HPOS or SIZE write by the deferred VBI: the frame's top, if a DLI has taken it already
 // (else the latch is taken at the delivery's end).
 void presentPmVbi(uint8_t reg, uint8_t value);
+// The runtime wrote guest memory that may be PM memory (SIOV): every page's sprites built again
+// (rt_pm_dirty, which rt_pm_store marks for main code's stores)
+void presentPmMemory();
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
 // The sprites alone into copper list `list` and its sprite blocks, with the walk's lines as

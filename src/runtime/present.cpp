@@ -84,6 +84,12 @@ static_assert(offsetof(PresentInput, dlis) == 0x1964, "PI_DLIS");
 static_assert(offsetof(PresentInput, nnoted) == 0x1C6A, "PI_NNOTED");
 static_assert(offsetof(PresentInput, notedOver) == 0x1C6B, "PI_NOTEDOVER");
 static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 64, "PI_NOTED");
+static_assert(offsetof(PresentInput, dli) == 0xA0 && sizeof(PresentDli) == 6 &&
+                  offsetof(PresentDli, n) == 2 && offsetof(PresentDli, x0) == 4,
+              "PI_DLI");
+static_assert(offsetof(PresentInput, topTaken) == 0x1965, "PI_TOPTAKEN");
+static_assert(offsetof(PresentInput, shown) == 0x1969, "PI_SHOWN");
+static_assert(kPresentDliX0 == 32, "rt_dli_run's DLI start");
 static_assert(sizeof(PresentStep) == 4 && kPresentMaxDli == 32 && kPresentDliSteps == 1536,
               "dli_record's sizes");
 PresentStats g_presentStats = {};
@@ -1011,8 +1017,108 @@ const char* pmSegments(const PresentInput& in, const Band* bands, uint16_t nband
 }
 
 // The colour index of a sprite's colour 1, 2 or 3 (runtime.h, kPresentColours)
-const uint8_t kSpriteColour[kPresentSprites][3] = {
+constexpr uint8_t kSpriteColour[kPresentSprites][3] = {
     {6, 7, 0}, {6, 7, 0}, {8, 9, 0}, {8, 9, 0}, {10, 11, 12}, {10, 11, 12}, {13, 14, 15}, {13, 14, 15}};
+
+// The first scanline from s before stop whose players' (pl) or missiles' (mi) PM bytes are not
+// all 0, else stop: a loop of its own, its few values in registers.
+__attribute__((noinline)) int pmScan(int s, int stop, bool pl, bool mi)
+{
+    const uint8_t* pm = rt_guest + 0xA000 + s;
+    const uint8_t* end = rt_guest + 0xA000 + stop;
+    if (pl && mi) {
+        for (; pm < end; pm++)
+            if (pm[0x300] | pm[0x400] | pm[0x500] | pm[0x600] | pm[0x700])
+                break;
+    } else if (pl) {
+        for (; pm < end; pm++)
+            if (pm[0x400] | pm[0x500] | pm[0x600] | pm[0x700])
+                break;
+    } else {
+        for (; pm < end; pm++)
+            if (pm[0x300])
+                break;
+    }
+    return s + (int)(pm - (rt_guest + 0xA000 + s));
+}
+
+// 1 << n, and kSpriteColour's bits in s_care (a variable shift costs the 68000 2 cycles a bit)
+const uint32_t kBit32[32] = {
+    1UL << 0, 1UL << 1, 1UL << 2, 1UL << 3, 1UL << 4, 1UL << 5, 1UL << 6, 1UL << 7,
+    1UL << 8, 1UL << 9, 1UL << 10, 1UL << 11, 1UL << 12, 1UL << 13, 1UL << 14, 1UL << 15,
+    1UL << 16, 1UL << 17, 1UL << 18, 1UL << 19, 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23,
+    1UL << 24, 1UL << 25, 1UL << 26, 1UL << 27, 1UL << 28, 1UL << 29, 1UL << 30, 1UL << 31};
+constexpr uint16_t kSpriteCare[kPresentSprites][3] = {
+    {1u << 6, 1u << 7, 1u << 0}, {1u << 6, 1u << 7, 1u << 0}, {1u << 8, 1u << 9, 1u << 0},
+    {1u << 8, 1u << 9, 1u << 0}, {1u << 10, 1u << 11, 1u << 12}, {1u << 10, 1u << 11, 1u << 12},
+    {1u << 13, 1u << 14, 1u << 15}, {1u << 13, 1u << 14, 1u << 15}};
+constexpr bool careIsColour()
+{
+    for (int sp = 0; sp < kPresentSprites; sp++)
+        for (int c = 0; c < 3; c++)
+            if (kSpriteCare[sp][c] != (1u << kSpriteColour[sp][c]))
+                return false;
+    return true;
+}
+static_assert(careIsColour(), "kSpriteCare is kSpriteColour's bits");
+
+// ---- the sprites a list already holds ------------------------------------------------------
+// A list's sprite blocks are built again only when what they come from changed since that list's
+// last build: PM memory (a page rt_pm_store marked, entries.s), the HPOS and SIZE values by line
+// (s_spr), and the registers by line that enable, check and place the objects (the top's and the
+// bands' DMACTL, GRACTL, PRIOR and PMBASE). Otherwise the blocks stay, and the moves (s_pos), the
+// colours shown (s_care) and the counts are that build's.
+const int kSprSig = 1024;
+struct SprKeep {
+    bool valid;
+    uint8_t pm;                     // the PM pages written since this list's build (bits 3-7)
+    uint16_t nsig;
+    uint8_t sig[kSprSig];
+    Pos pos[kMaxPos];
+    uint8_t npos;
+    uint16_t care, lines;
+};
+SprKeep s_sprKeep[kPresentLists];
+uint8_t s_sprSig[kSprSig];
+
+// What a list's sprites come from, but PM memory, into s_sprSig: its length, -1 if it does not fit.
+int sprSig(const PresentInput& in, const Band* bands, uint16_t nbands)
+{
+    static const uint8_t kRegs[4] = {kDmactl, kGractl, kPrior, kPmbase};
+    int n = 0;
+    for (int i = 0; i < 4; i++)
+        s_sprSig[n++] = in.top[kRegs[i]];
+    for (uint16_t b = 0; b < nbands; b++) {
+        uint8_t r = bands[b].reg;
+        if (r != kDmactl && r != kGractl && r != kPrior && r != kPmbase)
+            continue;
+        if (n + 3 > kSprSig)
+            return -1;
+        s_sprSig[n++] = bands[b].line;
+        s_sprSig[n++] = r;
+        s_sprSig[n++] = bands[b].value;
+    }
+    for (int r = 0; r < kPmRegs; r++) {
+        int k = s_spr.n[r];
+        if (n + 1 + 2 * k > kSprSig)
+            return -1;
+        s_sprSig[n++] = (uint8_t)k;
+        for (int j = 0; j < k; j++) {
+            s_sprSig[n++] = s_spr.seg[r][j].from;
+            s_sprSig[n++] = s_spr.seg[r][j].value;
+        }
+    }
+    return n;
+}
+
+}  // namespace
+
+extern "C" {
+uint8_t rt_pm_dirty = 0xF8;     // PM pages main code wrote (bits 3-7, $A3-$A7): rt_pm_store
+}
+void presentPmMemory() { rt_pm_dirty = 0xF8; }
+
+namespace {
 
 // The sprite blocks of copper list `list`, and the frame's SPRxPOS moves (s_pos), from the
 // frame's registers, bands, main code's HPOS and SIZE writes, and PM memory now.
@@ -1020,123 +1126,229 @@ const char* buildSprites(int list)
 {
     const PresentInput& in = *s_in;
     uint16_t* blocks = g_present.sprites[list];
+    const char* why = pmSegments(in, s_band, s_nband, s_spr);
+    if (why)
+        return why;
+    uint8_t written = rt_pm_dirty;
+    rt_pm_dirty = 0;
+    for (int l = 0; l < kPresentLists; l++)
+        s_sprKeep[l].pm = (uint8_t)(s_sprKeep[l].pm | written);
+    SprKeep& keep = s_sprKeep[list];
+    int nsig = sprSig(in, s_band, s_nband);
+    if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig) {
+        int i = 0;
+        while (i < nsig && s_sprSig[i] == keep.sig[i])
+            i++;
+        if (i == nsig) {
+            for (int k = 0; k < keep.npos; k++)
+                s_pos[k] = keep.pos[k];
+            s_npos = keep.npos;
+            s_care = keep.care;
+            g_presentStats.spriteLines = keep.lines;
+            g_presentStats.positions = s_npos;
+            g_presentStats.spritesKept++;
+            return 0;
+        }
+    }
+    keep.valid = false;
     for (int sp = 0; sp < kPresentSprites; sp++) {
         uint16_t* blk = blocks + sp * kPresentSpriteWords + 2;
         uint32_t* bits = s_sprLines[list][sp];
         for (int k = 0; k < 8; k++) {
             uint32_t b = bits[k];
-            for (int j = 0; b; j++, b >>= 1)
-                if (b & 1) {
-                    blk[2 * (32 * k + j)] = 0;
-                    blk[2 * (32 * k + j) + 1] = 0;
-                }
+            if (!b)
+                continue;
             bits[k] = 0;
+            // the lines with data, a byte of the mask at a time (an empty byte skipped whole)
+            uint16_t* row = blk + 2 * 32 * k;
+            for (; b; b >>= 8, row += 16) {
+                uint8_t y = (uint8_t)b;
+                if (!y)
+                    continue;
+                for (int j = 0; y; j += 2, y = (uint8_t)(y >> 1))
+                    if (y & 1) {
+                        row[j] = 0;
+                        row[j + 1] = 0;
+                    }
+            }
         }
     }
     s_npos = 0;
     s_care = (1u << kPresentPfColours) - 1;
     g_presentStats.spriteLines = 0;
-    const char* why = pmSegments(in, s_band, s_nband, s_spr);
-    if (why)
-        return why;
     uint16_t cur[kPresentSprites], first[kPresentSprites];
+    uint8_t colours[kPresentSprites] = {};     // each sprite's colours 1-3 shown, a bit each
+    uint16_t nlines = 0;
     for (int sp = 0; sp < kPresentSprites; sp++)
         cur[sp] = first[sp] = 0xFFFF;
+    // Per line only what changes there: the registers when a band takes effect, the HPOS and SIZE
+    // values (and the objects' positions and widths from them) when a segment starts, the five
+    // PM bytes always. Each loud stop is the one the line would meet, at the same line.
     uint8_t seg[kPmRegs] = {};
+    int nextSeg = kLast;            // the first line a register's next segment starts at
+    for (int r = 0; r < kPmRegs; r++)
+        if (s_spr.n[r] > 1 && s_spr.seg[r][1].from < nextSeg)
+            nextSeg = s_spr.seg[r][1].from;
+    bool stale = true;              // the objects' values below are from older segments
+    uint16_t ph[4], mh[4], mword[4][4];
+    uint8_t pmode[4];               // 0 normal or quad-size width, 1 double-width (2, 3), 2 a stop
     Cursor cu;
     cu.begin(in.top, s_band, s_nband);
     const uint8_t* regs = cu.regs;
+    bool pl = false, mi = false, priorOk = false;
+    bool regsNew = true;
     for (int s = kPresentFirst; s < kLast; s++) {
-        cu.to(s);
-        uint8_t dmactl = regs[kDmactl], gractl = regs[kGractl];
-        bool pl = (dmactl & 0x08) && (gractl & 0x02);
-        bool mi = (dmactl & 0x04) && (gractl & 0x01);
-        if (!pl && !mi)
+        if (cu.to(s) || regsNew) {
+            regsNew = false;
+            uint8_t dmactl = regs[kDmactl], gractl = regs[kGractl];
+            pl = (dmactl & 0x08) && (gractl & 0x02);
+            mi = (dmactl & 0x04) && (gractl & 0x01);
+            if (pl || mi) {
+                if (!(dmactl & 0x10))
+                    return "the presenter: double-line players and missiles (DMACTL bit 4)";
+                if ((regs[kPmbase] & 0xF8) != 0xA0)
+                    return "the presenter: a PMBASE other than $A0, whose memory the translator does not mark";
+            }
+            priorOk = (regs[kPrior] & 0x3F) == 0x11;
+        }
+        // to the next line with data before the next band's line (the registers hold till then)
+        int stop = cu.b < cu.end ? cu.b->line : kLast;
+        if (stop <= s)
+            stop = s + 1;
+        if (!pl && !mi) {
+            s = stop - 1;
             continue;
-        if (!(dmactl & 0x10))
-            return "the presenter: double-line players and missiles (DMACTL bit 4)";
-        if ((regs[kPmbase] & 0xF8) != 0xA0)
-            return "the presenter: a PMBASE other than $A0, whose memory the translator does not mark";
+        }
+        s = pmScan(s, stop, pl, mi);
+        if (s == stop) {
+            s = stop - 1;
+            continue;
+        }
         const uint8_t* pm = rt_guest + 0xA000 + s;
-        uint8_t g[4] = {0, 0, 0, 0}, m = 0;
+        uint8_t g0 = 0, g1 = 0, g2 = 0, g3 = 0, m = 0;
         if (pl) {
-            g[0] = pm[0x400];
-            g[1] = pm[0x500];
-            g[2] = pm[0x600];
-            g[3] = pm[0x700];
+            g0 = pm[0x400];
+            g1 = pm[0x500];
+            g2 = pm[0x600];
+            g3 = pm[0x700];
         }
         if (mi)
             m = pm[0x300];
-        if (!(g[0] | g[1] | g[2] | g[3] | m))
-            continue;
-        if ((regs[kPrior] & 0x3F) != 0x11)
+        if (!priorOk)
             return "the presenter: a PRIOR other than $11 with players or missiles on show";
-        for (int r = 0; r < kPmRegs; r++)
-            while (seg[r] + 1 < s_spr.n[r] && s_spr.seg[r][seg[r] + 1].from <= s)
-                seg[r]++;
-        // the objects on the line: (sprite, HSTART, colour 1-3, pixels)
-        struct Obj {
-            uint8_t sp, colour;
-            uint16_t h, word;
-        } obj[10];
-        int nobj = 0;
-        for (int n = 0; n < 4; n++) {
-            if (!g[n])
-                continue;
-            uint16_t h = (uint16_t)(2 * s_spr.seg[n][seg[n]].value + kHstart);
-            uint8_t size = s_spr.seg[8 + n][seg[8 + n]].value & 3;
-            uint8_t colour = (uint8_t)(1 + (n & 1));
-            if (size == 0 || size == 2) {
-                Obj o = {(uint8_t)n, colour, h, s_double[g[n]]};
-                obj[nobj++] = o;
-            } else if (size == 1 && n >= 2) {
-                Obj l = {(uint8_t)n, colour, h, s_quad[g[n] >> 4]};
-                Obj r = {(uint8_t)(n == 2 ? 4 : 6), 3, (uint16_t)(h + 16), s_quad[g[n] & 15]};
-                obj[nobj++] = l;
-                obj[nobj++] = r;
-            } else
-                return "the presenter: a double-width player 0 or 1, or a quad-width player";
-        }
-        static const uint8_t kWidth[4] = {1, 2, 1, 4};
-        for (int n = 0; n < 4; n++) {
-            uint8_t d = (uint8_t)((m >> (2 * n)) & 3);
-            if (!d)
-                continue;
-            int px = 2 * kWidth[(s_spr.seg[12][seg[12]].value >> (2 * n)) & 3];     // a bit's pixels
-            uint16_t ones = (uint16_t)((1u << px) - 1);
-            uint16_t word = (uint16_t)(((d & 2) ? ones << (16 - px) : 0) |
-                                       ((d & 1) ? ones << (16 - 2 * px) : 0));
-            Obj o = {(uint8_t)(4 + n), (uint8_t)(1 + (n & 1)),
-                     (uint16_t)(2 * s_spr.seg[4 + n][seg[4 + n]].value + kHstart), word};
-            obj[nobj++] = o;
-        }
-        uint8_t used = 0;
-        for (int i = 0; i < nobj; i++) {
-            const Obj& o = obj[i];
-            if (o.h >= kWindowStop || !o.word)    // right of the display window: not shown
-                continue;
-            if (used & (1 << o.sp))
-                return "the presenter: a double-width player and a missile on one line";
-            used = (uint8_t)(used | (1 << o.sp));
-            uint16_t* w = blocks + o.sp * kPresentSpriteWords + 2 + 2 * (s - kPresentFirst);
-            w[0] = (o.colour & 1) ? o.word : 0;
-            w[1] = (o.colour & 2) ? o.word : 0;
-            s_sprLines[list][o.sp][(s - kPresentFirst) >> 5] |= 1UL << ((s - kPresentFirst) & 31);
-            g_presentStats.spriteLines++;
-            s_care = (uint16_t)(s_care | (1u << kSpriteColour[o.sp][o.colour - 1]));
-            if (cur[o.sp] == 0xFFFF)
-                first[o.sp] = o.h;
-            else if (cur[o.sp] != o.h) {
-                if (s_npos == kMaxPos)
-                    return "the presenter: more sprite moves in a frame than it holds";
-                Pos& p = s_pos[s_npos++];
-                p.line = (uint8_t)s;
-                p.sprite = o.sp;
-                p.hstart = o.h;
+        if (s >= nextSeg) {
+            nextSeg = kLast;
+            for (int r = 0; r < kPmRegs; r++) {
+                while (seg[r] + 1 < s_spr.n[r] && s_spr.seg[r][seg[r] + 1].from <= s)
+                    seg[r]++;
+                if (seg[r] + 1 < s_spr.n[r] && s_spr.seg[r][seg[r] + 1].from < nextSeg)
+                    nextSeg = s_spr.seg[r][seg[r] + 1].from;
             }
-            cur[o.sp] = o.h;
+            stale = true;
         }
+        if (stale) {
+            stale = false;
+            static const uint8_t kWidth[4] = {1, 2, 1, 4};
+            uint8_t sizem = s_spr.seg[12][seg[12]].value;
+            for (int n = 0; n < 4; n++) {
+                ph[n] = (uint16_t)(2 * s_spr.seg[n][seg[n]].value + kHstart);
+                uint8_t size = s_spr.seg[8 + n][seg[8 + n]].value & 3;
+                pmode[n] = (size == 0 || size == 2) ? 0 : (size == 1 && n >= 2) ? 1 : 2;
+                mh[n] = (uint16_t)(2 * s_spr.seg[4 + n][seg[4 + n]].value + kHstart);
+                int px = 2 * kWidth[(sizem >> (2 * n)) & 3];     // a bit's pixels
+                uint16_t ones = (uint16_t)((1u << px) - 1);
+                for (int d = 0; d < 4; d++)
+                    mword[n][d] = (uint16_t)(((d & 2) ? ones << (16 - px) : 0) |
+                                             ((d & 1) ? ones << (16 - 2 * px) : 0));
+            }
+        }
+        // the objects on the line in order, players 0-3 (a double-width one's halves) and then
+        // missiles 0-3: each onto its sprite's words, unless right of the display window. What
+        // depends on the line alone is taken once: its words' offset, its bit in s_sprLines.
+        int row = s - kPresentFirst;
+        uint16_t* rowWords = blocks + 2 + 2 * row;
+        uint32_t* rowBits = &s_sprLines[list][0][row >> 5];
+        uint32_t bit = kBit32[row & 31];
+        uint8_t used = 0;
+        const char* bad = 0;
+        auto put = [&](int sp, int colour, uint16_t h, uint16_t word) {
+            if (h >= kWindowStop || !word)
+                return;
+            uint8_t b1 = (uint8_t)(1 << sp);
+            if (used & b1) {
+                bad = "the presenter: a double-width player and a missile on one line";
+                return;
+            }
+            used = (uint8_t)(used | b1);
+            uint16_t* w = rowWords + sp * kPresentSpriteWords;
+            w[0] = (colour & 1) ? word : 0;
+            w[1] = (colour & 2) ? word : 0;
+            rowBits[sp * 8] |= bit;
+            colours[sp] = (uint8_t)(colours[sp] | (1 << (colour - 1)));
+            nlines++;
+            uint16_t c = cur[sp];
+            if (c != h) {
+                if (c == 0xFFFF)
+                    first[sp] = h;
+                else {
+                    if (s_npos == kMaxPos) {
+                        bad = "the presenter: more sprite moves in a frame than it holds";
+                        return;
+                    }
+                    Pos& q = s_pos[s_npos++];
+                    q.line = (uint8_t)s;
+                    q.sprite = (uint8_t)sp;
+                    q.hstart = h;
+                }
+                cur[sp] = h;
+            }
+        };
+        // a stop for a player's width comes before any object of its line is placed
+        if ((g0 && pmode[0] == 2) || (g1 && pmode[1] == 2) || (g2 && pmode[2] == 2) ||
+            (g3 && pmode[3] == 2))
+            return "the presenter: a double-width player 0 or 1, or a quad-width player";
+        // a player's colour 1 or 2 (its sprite's pair: odd players colour 2)
+        static const uint8_t kPlayerColour[4] = {1, 2, 1, 2};
+        if (g0)
+            put(0, kPlayerColour[0], ph[0], s_double[g0]);
+        if (g1 && !bad)
+            put(1, kPlayerColour[1], ph[1], s_double[g1]);
+        if (g2 && !bad) {
+            if (pmode[2] == 0)
+                put(2, kPlayerColour[2], ph[2], s_double[g2]);
+            else {
+                put(2, kPlayerColour[2], ph[2], s_quad[g2 >> 4]);
+                if (!bad)
+                    put(4, 3, (uint16_t)(ph[2] + 16), s_quad[g2 & 15]);
+            }
+        }
+        if (g3 && !bad) {
+            if (pmode[3] == 0)
+                put(3, kPlayerColour[3], ph[3], s_double[g3]);
+            else {
+                put(3, kPlayerColour[3], ph[3], s_quad[g3 >> 4]);
+                if (!bad)
+                    put(6, 3, (uint16_t)(ph[3] + 16), s_quad[g3 & 15]);
+            }
+        }
+        if (m && !bad) {
+            if (m & 0x03)
+                put(4, 1, mh[0], mword[0][m & 3]);
+            if ((m & 0x0C) && !bad)
+                put(5, 2, mh[1], mword[1][(m >> 2) & 3]);
+            if ((m & 0x30) && !bad)
+                put(6, 1, mh[2], mword[2][(m >> 4) & 3]);
+            if ((m & 0xC0) && !bad)
+                put(7, 2, mh[3], mword[3][m >> 6]);
+        }
+        if (bad)
+            return bad;
     }
+    g_presentStats.spriteLines = nlines;
+    for (int sp = 0; sp < kPresentSprites; sp++)
+        for (int c = 0; c < 3; c++)
+            if (colours[sp] & (1 << c))
+                s_care = (uint16_t)(s_care | kSpriteCare[sp][c]);
     // each block's control words: from Amiga line kPresentTop to the display's end, at the
     // HSTART of its first line with data
     const uint16_t vstop = kPresentTop + kPresentLines;
@@ -1150,6 +1362,18 @@ const char* buildSprites(int list)
         blk[kPresentSpriteWords - 1] = 0;
     }
     g_presentStats.positions = s_npos;
+    if (nsig >= 0) {
+        for (int i = 0; i < nsig; i++)
+            keep.sig[i] = s_sprSig[i];
+        keep.nsig = (uint16_t)nsig;
+        for (int k = 0; k < s_npos; k++)
+            keep.pos[k] = s_pos[k];
+        keep.npos = s_npos;
+        keep.care = s_care;
+        keep.lines = g_presentStats.spriteLines;
+        keep.pm = 0;
+        keep.valid = true;
+    }
     return 0;
 }
 

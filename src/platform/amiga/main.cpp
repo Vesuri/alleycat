@@ -166,6 +166,8 @@ static void report(uint16_t kind)
     outHex(g_presentStats.recoloured, 6);
     out(" converted=");
     outHex(g_presentStats.converted, 6);
+    out(" sprites-kept=");
+    outHex(g_presentStats.spritesKept, 6);
     out(" dlis=");
     outHex(g_dliCount, 6);
     out(" evaluated=");

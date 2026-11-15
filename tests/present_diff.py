@@ -468,6 +468,7 @@ def main():
     pal = palette()
     failures = []
     total = 0
+    pm_changed = [0]
     trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0])
     for state in args[2:]:
         frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
@@ -511,6 +512,36 @@ def main():
         if why or conv1 != conv0 or lib.decode()[0] != before or lib.stats()[7] != same0 + 1:
             failures.append(f"{state}: a frame without marks converted {conv1 - conv0} slots "
                             f"or built a list")
+        # PM memory changed (the players' nonzero bytes of $A400-$A7FF, each to another nonzero
+        # byte, so that no object appears on a new line; marked by granule and by page): the
+        # sprites are built again, not kept, and equal those of the frame presented from
+        # scratch. With the players' DMA on (DMACTL bit 3, GRACTL bit 1) and a changed byte
+        # on a line the sprites show, they must differ from the frame's before
+        spr0 = lib.decode()[3]
+        pram = bytearray(ram)
+        for a in range(0xA400, 0xA800):
+            if pram[a]:
+                pram[a] = pram[a] ^ 0x0F or 0x1F
+        dma = inp.top[0x40] & 0x08 and inp.top[0x1D] & 0x02
+        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(pram))
+        lib.L.present_memory(buf, 0)
+        for a in range(0xA400, 0xA800):     # as main code's stores mark them (T9)
+            if pram[a] != ram[a]:
+                lib.L.present_mark(a)
+        why = lib.run(inp)
+        spr1 = lib.decode()[3]
+        why2 = lib.present(bytes(pram), inp, True)
+        if why or why2:
+            failures.append(f"{state}: the frame with PM memory changed stopped: {why or why2}")
+        elif spr1 != lib.decode()[3]:
+            failures.append(f"{state}: with PM memory changed, the sprites differ from those "
+                            f"presented from scratch")
+        elif spr1 != spr0:
+            pm_changed[0] += 1
+        elif dma and spr0 and any(pram[a] != ram[a] for a in range(0xA400 + 8, 0xA400 + 248)):
+            failures.append(f"{state}: PM memory changed on the lines player 0 shows, and the "
+                            f"sprites did not")
+        lib.present(ram, inp, True)
         # the colours alone: COLBK and COLPF0-3 changed in the top, the DLIs' latches and writes
         rinp = inp.recoloured()
         st0 = lib.stats()
@@ -573,7 +604,8 @@ def main():
                             f"and missiles differ, on {len(rs)} rows {rs[:12]}")
 
     nstates = len(args) - 2 + len(sprite_states)
-    print(f"present: {total} pixels compared over {nstates} frames")
+    print(f"present: {total} pixels compared over {nstates} frames; {pm_changed[0]} frames' "
+          f"sprites built again after PM memory changed")
     if failures:
         for f in failures:
             print("present:", f)

@@ -89,7 +89,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         DLI and the walk's until the alley's profile shows main code running, which item 22's
         tapes need on the A500. On the title, by an instruction profile of 38 fields of its
         first conversions: `presentDliStep` 7.1%, `presentDliBegin` 4.9% and
-        `rt_present_dli_wx` 2.2% of the cycles;
+        `rt_present_dli_wx` 2.2% of the cycles. Done: the DLIs due replay in one loop in
+        entries.s (`rt_dli_run`), MEASURED (`make profile`'s alley, the DLIs' self cycles over
+        those replayed) 2,870 cycles a replayed DLI before, 1,790 after; and a list's sprites are
+        kept while their sources are unchanged, `buildSprites` 387,000 cycles a call before and
+        44,000 after on the title (181,000 and 61,000 in the alley). With them the profiles give
+        a runtime of 128,000 cycles a field on the title (the presenter 51,000, the DLIs 36,000,
+        the OS's VBI 15,000) and 141,000 in the alley (the DLIs 69,000, the presenter 44,000),
+        and `make feasibility` the title at 216% of the A500 and the alley at 174%. Next in the
+        alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
+        bands, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup

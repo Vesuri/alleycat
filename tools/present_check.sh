@@ -13,7 +13,8 @@
 #  4. tests/dli_record_diff.py: entries.s's dli_record, the DLIs' timed entries that append their
 #     steps, on the host 68000 core against the library's rt_present_dli_w, and its plants;
 #     tests/dli_replay_diff.py: entries.s's rt_dli_replay, the DLIs' cache, against its contract
-#     (T17 point 5), and its plants.
+#     (T17 point 5), and its plants; tests/dli_run_diff.py: entries.s's rt_dli_run, the DLIs that
+#     replay in a run, against dliEvalTo's path, and its plants.
 #  5. The plants: present.cpp with one deliberate error each; each must fail somewhere.
 # usage: present_check.sh [OUTDIR]   (default tmp/present)
 set -u
@@ -112,6 +113,20 @@ for p in reads room copy latch regs noted-full noted-base at stores keep-d2; do
 	fi
 done
 
+if python3 tests/dli_run_diff.py > "$out/dli-run.log" 2>&1; then
+	ok "rt_dli_run against dliEvalTo's replay path ($(tail -1 "$out/dli-run.log" | sed 's/.*(//; s/)$//'))"
+else
+	tail -4 "$out/dli-run.log"; bad "rt_dli_run (see $out/dli-run.log)"
+fi
+for p in due nmien handler top bound full stale-dli jump first count entry; do
+	if python3 tests/dli_run_diff.py --cases 1500 --plant "$p" --expect-fail \
+		> "$out/dli-run-$p.log" 2>&1; then
+		ok "rt_dli_run plant $p fails ($(tail -1 "$out/dli-run-$p.log" | sed 's/.*(//; s/)$//'))"
+	else
+		bad "rt_dli_run plant $p (see $out/dli-run-$p.log)"
+	fi
+done
+
 # plant NAME OLD NEW: present.cpp with OLD (which must occur once) replaced by NEW must fail.
 plant() {
 	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib"
@@ -139,10 +154,12 @@ plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
 plant convert-first 'for (uint8_t i = 0; i < n && !s_abort; i++)' 'for (uint8_t i = 1; i < n && !s_abort; i++)'
 # players and missiles
 plant pm-hstart 'const int kHstart = 40;' 'const int kHstart = 42;'
-plant pm-colour 'uint8_t colour = (uint8_t)(1 + (n & 1));' 'uint8_t colour = (uint8_t)(2 - (n & 1));'
+plant pm-colour 'kPlayerColour[4] = {1, 2, 1, 2};' 'kPlayerColour[4] = {2, 1, 2, 1};'
 plant pm-fifth 'bool fifth = regs[kPrior] & 0x10;' 'bool fifth = false;'
 plant pm-missile-bits '((d & 2) ? ones << (16 - px) : 0)' '((d & 1) ? ones << (16 - px) : 0)'
-plant pm-double-half '(uint16_t)(h + 16), s_quad[g[n] & 15]' '(uint16_t)(h + 18), s_quad[g[n] & 15]'
+plant pm-double-half 'put(4, 3, (uint16_t)(ph[2] + 16), s_quad[g2 & 15]);' 'put(4, 3, (uint16_t)(ph[2] + 18), s_quad[g2 & 15]);'
+plant pm-kept-moves 's_npos = keep.npos;' 's_npos = 0;'
+plant pm-kept-dirty 'if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig) {' 'if (keep.valid && nsig == keep.nsig) {'
 plant pm-main-cycle 'if (cycle >= kDrawCycle)' 'if (cycle >= kDrawCycle + 100)'
 # the DLIs' timing and placement
 plant time-wsync 'kWsyncCycle = 106' 'kWsyncCycle = 105'

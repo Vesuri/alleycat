@@ -40,6 +40,9 @@ ENTRIES = REPO / "src/runtime/entries.s"
 
 LATCH, ENTRY, PI, GUEST = 0x20000, 0x21000, 0x22000, 0x30000
 CODE, STACK = 0x1000, 0x1F000
+# the cells and tables rt_dli_run reads (tests/dli_run_diff.py): rt_guest and rt_present_cur hold
+# GUEST and PI; the counters; dlieval.cpp's rt_dli_state and rt_dli_cache
+P_GUEST, P_CUR, C_REPLAYED, C_EVALUATED, STATE, CACHE = 0x24000, 0x24004, 0x24008, 0x2400C, 0x24100, 0x25000
 # present.cpp's PresentInput and dlieval.cpp's CacheEntry (their static_asserts hold the offsets)
 SIZE = 0x1C6C + 2 * 64
 O_REGS, O_STEP, O_NSTEPS, O_AT = 0x50, 0x160, 0x1960, 0x1962
@@ -59,8 +62,8 @@ PLANTS = {
     "noted-base": ("\tadd.w\td2,d3\n", "\tnop\n"),
     "at": ("\tmove.w\tCE_AT(a0),PI_AT(a1)\n", "\tnop\n\tnop\n\tnop\n"),
     "stores": ("\tmove.b\t(a3)+,(a4)\n", "\taddq.l\t#1,a3\n"),
-    "keep-d2": ("\tmoveq\t#1,d0\n\tmovem.l\t(a7)+,d2-d3/a2-a4\n",
-                "\tmoveq\t#1,d0\n\tmovem.l\t(a7)+,a2-a4\n\taddq.l\t#8,a7\n"),
+    "keep-d2": ("\tbsr.s\tdli_replay\n\tmovem.l\t(a7)+,d2-d3/a2-a4\n",
+                "\tbsr.s\tdli_replay\n\tmovem.l\t(a7)+,a2-a4\n\taddq.l\t#8,a7\n"),
 }
 
 
@@ -81,7 +84,10 @@ def program(plant: str | None, tmp: Path) -> tuple[bytes, int]:
     src = ENTRIES.read_text()
     pi = "".join(ln + "\n" for ln in src.splitlines()
                  if ln.startswith("PI_") and "\tequ\t" in ln)
-    head = f"rt_chip_latch\tequ\t${LATCH:x}\n{pi}"
+    head = (f"rt_chip_latch\tequ\t${LATCH:x}\nrt_guest\tequ\t${P_GUEST:x}\n"
+            f"rt_present_cur\tequ\t${P_CUR:x}\ng_dliReplayed\tequ\t${C_REPLAYED:x}\n"
+            f"g_dliEvaluated\tequ\t${C_EVALUATED:x}\nrt_dli_state\tequ\t${STATE:x}\n"
+            f"rt_dli_cache\tequ\t${CACHE:x}\n{pi}")
     text = (f"{head}\torg\t${CODE:x}\nstart:\tpea\t${PI:x}\n\tpea\t${ENTRY:x}\n"
             f"\tjsr\trt_dli_replay\n\taddq.l\t#8,a7\ndone:\tnop\n\tnop\n{replay_text(plant)}")
     code = M.assemble(text, tmp / "dli_replay.bin")
@@ -98,6 +104,68 @@ def w16(b: bytearray, o: int, v: int) -> None:
 
 def r16(b, o: int) -> int:
     return int.from_bytes(b[o:o + 2], "big")
+
+
+def make_entry(rng: random.Random, mem: bytearray, empty: bool, differ_p: float = 0.3) -> tuple:
+    """A random CacheEntry over guest memory mem: its bytes, and whether one read differs."""
+    e = bytearray(rng.getrandbits(8) for _ in range(E_SIZE))
+    nr = 0 if empty else rng.choice((1, rng.randrange(LOG + 1), LOG))
+    nst = 0 if empty else rng.choice((0, 0, 1, rng.randrange(STORES + 1)))
+    ns = 0 if empty else rng.choice((1, rng.randrange(CSTEPS + 1), CSTEPS))
+    nw = 0 if empty else rng.randrange(min(ns, 0x20) + 1)
+    nn = 0 if empty else rng.randrange(ns + 1)
+    e[E_NREADS], e[E_NSTORES], e[E_NSTEPS], e[E_NWRITES], e[E_NNOTED] = nr, nst, ns, nw, nn
+    w16(e, E_AT, rng.getrandbits(16))
+    reads = [rng.randrange(0x10000) for _ in range(nr)]
+    differ = nr and rng.random() < differ_p
+    bad_k = rng.randrange(nr) if differ else -1
+    for k, g in enumerate(reads):
+        e[E_RP + 4 * k:E_RP + 4 * k + 4] = (GUEST + g).to_bytes(4, "big")
+        e[E_RV + k] = mem[g] if k != bad_k else mem[g] ^ (1 << rng.randrange(8))
+    # a later read of a byte an earlier one compared: its byte, so only bad_k differs
+    for k, g in enumerate(reads):
+        if k != bad_k and reads.index(g) == bad_k:
+            e[E_RV + k] = e[E_RV + bad_k]
+    stores = [(rng.randrange(0x10000), rng.getrandbits(8)) for _ in range(nst)]
+    for k, (g, v) in enumerate(stores):
+        e[E_SP + 4 * k:E_SP + 4 * k + 4] = (GUEST + g).to_bytes(4, "big")
+        e[E_SV + k] = v
+    regs_w = rng.sample(range(0x50), nw)
+    for k, r in enumerate(regs_w):
+        e[E_WRITE + 2 * k], e[E_WRITE + 2 * k + 1] = r, rng.getrandbits(8)
+    rel = sorted(rng.sample(range(ns), nn)) if nn else []
+    for k, r in enumerate(rel):
+        e[E_NOTED + k] = r
+    return e, bool(differ)
+
+
+def model(mem: bytearray, latch: bytearray, inp: bytearray, e: bytes) -> int:
+    """The contract: entry e replayed into mem, latch and inp in place when every read finds its
+    byte and the steps fit; d0."""
+    nr, nst, ns, nw, nn = e[E_NREADS], e[E_NSTORES], e[E_NSTEPS], e[E_NWRITES], e[E_NNOTED]
+    hit = all(mem[int.from_bytes(e[E_RP + 4 * k:E_RP + 4 * k + 4], "big") - GUEST] == e[E_RV + k]
+              for k in range(nr))
+    nsteps = r16(inp, O_NSTEPS)
+    if not (hit and nsteps + ns <= STEPS):
+        return 0
+    inp[O_STEP + 4 * nsteps:O_STEP + 4 * (nsteps + ns)] = e[E_STEP:E_STEP + 4 * ns]
+    w16(inp, O_NSTEPS, nsteps + ns)
+    for k in range(nw):
+        r, v = e[E_WRITE + 2 * k], e[E_WRITE + 2 * k + 1]
+        latch[r] = v
+        inp[O_REGS + r] = v
+    nno = inp[O_NNOTED]
+    for k in range(nn):
+        if nno == NOTED:
+            inp[O_NOTEDOVER] = 1
+            break
+        w16(inp, O_NOTED + 2 * nno, nsteps + e[E_NOTED + k])
+        nno += 1
+    inp[O_NNOTED] = nno
+    inp[O_AT:O_AT + 2] = e[E_AT:E_AT + 2]
+    for k in range(nst):
+        mem[int.from_bytes(e[E_SP + 4 * k:E_SP + 4 * k + 4], "big") - GUEST] = e[E_SV + k]
+    return 1
 
 
 def main(argv=None) -> int:
@@ -131,60 +199,16 @@ def main(argv=None) -> int:
         inp[O_NNOTED] = nnoted
         inp[O_NOTEDOVER] = 0
         # the entry
-        e = bytearray(rng.getrandbits(8) for _ in range(E_SIZE))
         empty = rng.random() < 0.05
-        nr = 0 if empty else rng.choice((1, rng.randrange(LOG + 1), LOG))
-        nst = 0 if empty else rng.choice((0, 0, 1, rng.randrange(STORES + 1)))
-        ns = 0 if empty else rng.choice((1, rng.randrange(CSTEPS + 1), CSTEPS))
-        nw = 0 if empty else rng.randrange(min(ns, 0x20) + 1)
-        nn = 0 if empty else rng.randrange(ns + 1)
-        e[E_NREADS], e[E_NSTORES], e[E_NSTEPS], e[E_NWRITES], e[E_NNOTED] = nr, nst, ns, nw, nn
-        at = rng.getrandbits(16)
-        w16(e, E_AT, at)
-        reads = [rng.randrange(0x10000) for _ in range(nr)]
-        differ = nr and rng.random() < 0.3
-        bad_k = rng.randrange(nr) if differ else -1
-        for k, g in enumerate(reads):
-            e[E_RP + 4 * k:E_RP + 4 * k + 4] = (GUEST + g).to_bytes(4, "big")
-            e[E_RV + k] = mem[g] if k != bad_k else mem[g] ^ (1 << rng.randrange(8))
-        # a later read of a byte an earlier one compared: its byte, so only bad_k differs
-        for k, g in enumerate(reads):
-            if k != bad_k and reads.index(g) == bad_k:
-                e[E_RV + k] = e[E_RV + bad_k]
-        stores = [(rng.randrange(0x10000), rng.getrandbits(8)) for _ in range(nst)]
-        for k, (g, v) in enumerate(stores):
-            e[E_SP + 4 * k:E_SP + 4 * k + 4] = (GUEST + g).to_bytes(4, "big")
-            e[E_SV + k] = v
-        regs_w = rng.sample(range(0x50), nw)
-        for k, r in enumerate(regs_w):
-            e[E_WRITE + 2 * k], e[E_WRITE + 2 * k + 1] = r, rng.getrandbits(8)
-        rel = sorted(rng.sample(range(ns), nn)) if nn else []
-        for k, r in enumerate(rel):
-            e[E_NOTED + k] = r
+        e, differ = make_entry(rng, mem, empty)
+        nr, nst, ns = e[E_NREADS], e[E_NSTORES], e[E_NSTEPS]
+        nw, nn = e[E_NWRITES], e[E_NNOTED]
 
         # the contract
-        hit = all(mem[g] == e[E_RV + k] for k, g in enumerate(reads))
-        fits = nsteps + ns <= STEPS
         w_mem, w_latch, w_inp = bytearray(mem), bytearray(latch), bytearray(inp)
-        want_d0 = int(hit and fits)
-        if want_d0:
-            w_inp[O_STEP + 4 * nsteps:O_STEP + 4 * (nsteps + ns)] = e[E_STEP:E_STEP + 4 * ns]
-            w16(w_inp, O_NSTEPS, nsteps + ns)
-            for k in range(nw):
-                r, v = e[E_WRITE + 2 * k], e[E_WRITE + 2 * k + 1]
-                w_latch[r] = v
-                w_inp[O_REGS + r] = v
-            nno = nnoted
-            for r in rel:
-                if nno == NOTED:
-                    w_inp[O_NOTEDOVER] = 1
-                    break
-                w16(w_inp, O_NOTED + 2 * nno, nsteps + r)
-                nno += 1
-            w_inp[O_NNOTED] = nno
-            w16(w_inp, O_AT, at)
-            for g, v in stores:
-                w_mem[g] = v
+        want_d0 = model(w_mem, w_latch, w_inp, e)
+        hit = not differ
+        fits = nsteps + ns <= STEPS
 
         # the core
         c.write(GUEST, bytes(mem))
