@@ -107,7 +107,7 @@ const uint8_t kPmRegs = 0x0D;       // HPOSP0-3, HPOSM0-3, SIZEP0-3, SIZEM
 
 // Amiga custom registers, as copper MOVE targets
 const uint16_t kDiwstrt = 0x08E, kDiwstop = 0x090, kDdfstrt = 0x092, kDdfstop = 0x094;
-const uint16_t kBplcon0 = 0x100, kBplcon1 = 0x102, kBplcon2 = 0x104, kBpl1mod = 0x108,
+const uint16_t kBplcon0 = 0x100, kBplcon1 = 0x102, kBplcon2 = 0x104, kBplcon3 = 0x106, kBpl1mod = 0x108,
                kBpl2mod = 0x10A, kBpl1pth = 0x0E0, kColor00 = 0x180, kIntreq = 0x09C,
                kSpr0pth = 0x120, kSpr0pos = 0x140;
 // The colour registers of the colour indexes (runtime.h, kPresentColours)
@@ -1480,9 +1480,12 @@ const char* emitCopper(int list, bool on)
     MOVE(kDiwstop, ((kPresentTop + kPresentLines) & 0xFF) << 8 | (kWindowStop & 0xFF));
     MOVE(kDdfstrt, 0x0038);
     MOVE(kDdfstop, 0x00D8);
-    MOVE(kBplcon0, on ? 0x3200 : 0x0200);
+    // ECSENA, and BPLCON3's BRDRBLNK (PF2OF at its reset value): on ECS and AGA the border is
+    // black; the A500's OCS ignores both, and its border is COLOR00
+    MOVE(kBplcon0, on ? 0x3201 : 0x0201);
     MOVE(kBplcon1, 0);
     MOVE(kBplcon2, 0x0024);             // every sprite in front of the playfield
+    MOVE(kBplcon3, 0x0C20);
     MOVE(kBpl1mod, 0);
     MOVE(kBpl2mod, 0);
     for (int p = 0; p < 3; p++) {

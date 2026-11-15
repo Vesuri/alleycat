@@ -444,8 +444,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   the build. More is a stop.
 - **The display:** three lowres bitplanes, one 42-byte slot per Atari scanline 8–247 at Amiga
   line 44 + s − 8 covering frame x 24–359 (atari800's frame holds 0 outside it, MEASURED), a
-  modulo of 0, BPLCON0 `$3200`, the window from DIWSTRT `$81` to DIWSTOP `$..D1`. The colour indexes: 0 COLBK (the border
-  too), 1–4 COLPF0–3, 5 mode 2's foreground (COLPF2's hue, COLPF1's luminance), through
+  modulo of 0, BPLCON0 `$3201`, the window from DIWSTRT `$81` to DIWSTOP `$..D1`. The colour
+  indexes: 0 COLBK (the border too on the A500's OCS; ECSENA and BPLCON3's BRDRBLNK, `$0C20`,
+  blank it on ECS and AGA, O15), 1–4 COLPF0–3, 5 mode 2's foreground (COLPF2's hue, COLPF1's luminance), through
   `kAtariPalette` ([donor changes](donor-changes.md)).
 - **The walk** reads the display list from DLIST each frame (T9: display lists are not marked):
   modes 2, 4, 6, 7 and 8, blank lines, JMP and JVB. Each instruction's lines are converted again

@@ -29,11 +29,13 @@ ROW = WIDTH // 8            # a plane's bytes a line
 # the registers the presenter writes (custom chip offsets)
 DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP = 0x08E, 0x090, 0x092, 0x094
 BPLCON0, BPLCON1, BPLCON2, BPL1MOD, BPL2MOD = 0x100, 0x102, 0x104, 0x108, 0x10A
+BPLCON3 = 0x106             # BRDRBLNK for ECS and AGA; the A500's OCS, decoded here, ignores it
 BPLPT = 0x0E0
 COLOR00 = 0x180
 INTREQ = 0x09C
 SPRPT, SPRPOS = 0x120, 0x140
-KNOWN = {DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP, BPLCON0, BPLCON1, BPLCON2, BPL1MOD, BPL2MOD, INTREQ}
+KNOWN = {DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP, BPLCON0, BPLCON1, BPLCON2, BPLCON3, BPL1MOD, BPL2MOD,
+         INTREQ}
 KNOWN |= {BPLPT + i for i in range(24)} | {COLOR00 + 2 * i for i in range(32)}
 KNOWN |= {SPRPT + 2 * i for i in range(16)} | {SPRPOS + 8 * n for n in range(8)}
 SPRITE_FETCH = 25           # the Amiga line by which sprite DMA has read the first control words

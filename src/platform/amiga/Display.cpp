@@ -20,7 +20,7 @@ const uint32_t kCopperSize = kPresentCopperWords * 2;
 const uint32_t kSpritesSize = kPresentSprites * kPresentSpriteWords * 2;
 // the list shown until the first frame: no planes, a black border, every sprite at an empty
 // block (its control words 0)
-const int kBlankWords = 2 * 2 * kPresentSprites + 8;
+const int kBlankWords = 2 * 2 * kPresentSprites + 10;
 // the planes, the copper lists, each list's sprite blocks, the blank list and its empty block
 const uint32_t kChipSize = kPlanesSize + kPresentLists * (kCopperSize + kSpritesSize) +
                            kBlankWords * 2 + 4;
@@ -54,8 +54,10 @@ bool displayAlloc()
         *w++ = (uint16_t)(0x122 + 4 * sp);
         *w++ = (uint16_t)empty;
     }
-    const uint16_t tail[8] = {0x0100, 0x0200, 0x0180, 0x0000, 0xFFFF, 0xFFFE, 0xFFFF, 0xFFFE};
-    for (int i = 0; i < 8; i++)
+    // ECSENA and BRDRBLNK, as the presenter's lists (present.cpp, emitCopper)
+    const uint16_t tail[10] = {0x0100, 0x0201, 0x0106, 0x0C20, 0x0180, 0x0000,
+                               0xFFFF, 0xFFFE, 0xFFFF, 0xFFFE};
+    for (int i = 0; i < 10; i++)
         *w++ = tail[i];
     return true;
 }
