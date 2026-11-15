@@ -23,8 +23,13 @@ static const char* const kAtrName = "AlleyCat.atr";
 extern "C" int _start();
 
 // ---- output ------------------------------------------------------------------------------
+// Each line goes to Output(). When that is not the shell's window (the launchers send it to
+// out.txt) a refusal's or a stop's lines go to the shell's console as well ("*"), so that a
+// windowed run shows why it ended; a quit's report does not.
 static char s_line[256];
 static uint16_t s_len = 0;
+static bool s_show = true;
+static BPTR s_console = 0;
 
 static void out(const char* s)
 {
@@ -42,7 +47,14 @@ static void outHex(uint32_t v, int digits)
 static void flush()
 {
     s_line[s_len++] = '\n';
-    Write(Output(), s_line, s_len);
+    BPTR o = Output();
+    Write(o, s_line, s_len);
+    if (s_show && !(o && IsInteractive(o))) {
+        if (!s_console)
+            s_console = Open((CONST_STRPTR) "*", MODE_OLDFILE);
+        if (s_console)
+            Write(s_console, s_line, s_len);
+    }
     s_len = 0;
 }
 
@@ -296,6 +308,7 @@ int main()
             inputStop();
             audioStop();
             handBack();
+            s_show = kind != kStopQuit;
             report(kind);
             rc = kind == kStopQuit ? 0 : 10;
         }
@@ -305,6 +318,8 @@ int main()
     audioFree();
     if (rt_guest)
         FreeMem(rt_guest, 0x10000);
+    if (s_console)
+        Close(s_console);
     CloseLibrary((struct Library*)DOSBase);
     return rc;
 }

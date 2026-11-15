@@ -11,10 +11,10 @@
 # is "none" (no disk).
 #
 # dh0 boots: its startup-sequence enters dh1, runs the program with its output in dh1/out.txt
-# and ALLEYCAT_ARGS as its arguments, and writes its return code to dh1/quit.txt; after a
-# nonzero code it types the output in the shell's window, so that a stop or a refusal shows.
-# `cd dh1:` and the bare name stay on separate lines: the gdb stub's trigger matches the name
-# the shell runs. FAILAT 21 lets the script reach the echo after a failure.
+# and ALLEYCAT_ARGS as its arguments, and writes its return code to dh1/quit.txt (the program
+# shows a stop or a refusal in the shell's window itself: dh0 has no C: commands). `cd dh1:`
+# and the bare name stay on separate lines: the gdb stub's trigger matches the name the shell
+# runs. FAILAT 21 lets the script reach the echo after a failure.
 AMIGA_SETUP="${AMIGA_SETUP:-a500}"
 EXE="${ALLEYCAT_EXE:-out/AlleyCat}"
 ATR_NAME="$(awk '{print $2}' ../manifest/originals.sha256)"
@@ -31,8 +31,7 @@ DH1="$RUN/dh1"
 # The emulator and the Kickstart against their pins (manifest/amiga.tsv).
 bash ../tools/amiga_pins.sh run || exit 1
 mkdir -p "$DH0/s" "$DH1" "$RUN/state"
-printf 'failat 21\ncd dh1:\nAlleyCat >out.txt %s\nset code $RC\necho >quit.txt "rc $code"\nif $code gt 0 val\ntype out.txt\nendif\n' \
-	"${ALLEYCAT_ARGS:-}" > "$DH0/s/startup-sequence"
+printf 'failat 21\ncd dh1:\nAlleyCat >out.txt %s\necho >quit.txt "rc $RC"\n' "${ALLEYCAT_ARGS:-}" > "$DH0/s/startup-sequence"
 rm -f "$DH1/quit.txt" "$DH1/out.txt" "$DH1/AlleyCat.atr"
 cp -f "$EXE" "$DH1/AlleyCat"
 [ "$ATR" = none ] || cp -f "$ATR" "$DH1/AlleyCat.atr"
