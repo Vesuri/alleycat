@@ -58,8 +58,11 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Later: phases 7 and 8
 
-25. **Performance.** A deterministic cost meter and a fixed-work bench before any speed step.
-    Profile several heavy scenes, and change only the translator or HLE rows.
+25. **Performance.** The meter is built: `make profile`'s A500 scenes, deterministic to the
+    cycle at every PC, are the bench for runtime steps (judged by cycles a call), and
+    `RUNTIME=... make feasibility` weighs a screen with a profile's measured runtime
+    ([Amiga build](amiga-build.md), "Profiles").
+    Change only the runtime, the translator or HLE rows.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
       - the title and attract mode: 138.5% of the 68000 with the runtime estimate, the guest

@@ -9,7 +9,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
         contracts gen gen-check test-m68k test-blocks test-host test-stress test-os test-pace test-present test-collide amiga \
-        test-amiga test-sound
+        test-amiga test-sound profile
 
 all: inspect
 
@@ -162,6 +162,12 @@ test-collide: $(REFRUN) $(ATR)
 amiga: $(REFRUN) $(ATR)
 	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)
+
+# The A500's cycles by surface (main code, the DLIs, the collisions, the presenter, the OS VBI,
+# ...) in named scenes, by FS-UAE instruction profiles of the current build (tools/a500_profile.sh,
+# docs/amiga-build.md "Profiles"); reports and reductions in tmp/profile/.
+profile: amiga
+	bash tools/a500_profile.sh
 
 # POKEY on Paula: the dividers, the sweep and every tape's POKEY stream against atari800's own
 # sound engine, and the plants (tools/sound_check.sh, docs/runtime.md "The sound").

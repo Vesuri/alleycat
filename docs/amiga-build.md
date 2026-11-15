@@ -101,6 +101,37 @@ work directory is `FSUAE_RUN` (default `.run`), relative to `amiga/`.
 the game's ([runtime](runtime.md), "The boot check"); its dumps go to `$dumpdir`, by default
 `.run`. On the a500 setup the program loads into slow RAM.
 
+## Profiles
+
+`make profile` (`tools/a500_profile.sh`, `tools/a500_profile.py`) gives the A500's cycles by
+surface in named scenes of the current build: the instrument of item 25's speed steps.
+
+- **A scene** is an input script run on the A500 setup by `tools/a500_tape.py` to a state, then N
+  vertical blanks more, then a number of fields profiled by FS-UAE's `monitor profile` (every
+  instruction's cycles). `title` is title+120 for 20 fields, `convert` the title's first
+  conversions (title+0, 40 fields), `alley` play+60 for 20 fields with the stick right. The
+  scenes' START is held 70 frames, since the title misses a press of 4 (item 22).
+- **The surfaces.** Each instruction's cycles go to the innermost function of its call stack (the
+  stacks rebuilt by AmigaXDev's `amigaxdev.callprofile`) that a surface owns, by the runtime's
+  names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,
+  the waits, the interrupt delivery. Generated code that no surface owns is main code, under
+  the delivery the guest's VBI. The report lists the surfaces' cycles a field and the
+  functions by self cycles, with their entries a field.
+- **Deterministic.** The A500 model is cycle-exact and the input comes at vertical blanks.
+  MEASURED: two runs of the alley scene on one build gave the same cycles at every one of 2,144
+  PCs (`a500_profile.py same`). A scene is therefore the fixed-work bench for runtime steps, and
+  `a500_profile.py compare` gives a step's change by surface. The guest's work in a scene
+  changes when main code gets more time, so a step is judged by the changed surface's cycles a
+  call, not by the scene's total.
+- **The generated code's meter** is `make feasibility`: the reference's instruction counts times
+  the lowerings' static cycles, exact and layout-blind ([design](design.md), "Feasibility").
+  `RUNTIME="title=tmp/profile/base-title.pkl.gz alley=tmp/profile/base-alley.pkl.gz" make
+  feasibility` weighs those screens with the runtime a profile measured
+  (`tools/feasibility.py --runtime`): every surface but main code, the guest's VBI and the
+  waits, with the runtime calls' bodies, which the profile counts in main code, at their
+  inferred cost. The runtime's cycles a field are fixed, so the pass rate it gives is the pass
+  budget they leave over the cycles a pass.
+
 ## make test-amiga
 
 1. `tools/link_audit_check.sh`: a clean object passes the link audit, and each of seven plants

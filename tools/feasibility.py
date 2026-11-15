@@ -2,7 +2,7 @@
 """The feasibility checkpoint (docs/design.md, "Feasibility"): the 68000 cycles the port needs
 per second at the original's NTSC pass rate (O6), against the A500's.
 
-usage: feasibility.py BUDGETDIR CYCLES [--clock CAPDIR]
+usage: feasibility.py BUDGETDIR CYCLES [--clock CAPDIR] [--runtime SCREEN=PROFILE ...]
 
 BUDGETDIR is `make budget`'s output (tools/budget.sh): per NTSC tape, the game phase's profile
 (per screen, class and address of game code, the instructions run and the branches taken) and
@@ -34,15 +34,24 @@ class, the image's instructions decoded from the map's captures in CAPDIR) as th
 pacing takes it, and the static count's error against the busy cycles atari800 charged, with
 and without the taken branches' cycle. The per-frame percentiles are INFERRED: each frame's
 work instructions times its screen's mean cycles per instruction.
+
+--runtime SCREEN=PROFILE (repeatable) weighs the screen with the runtime MEASURED on the A500
+(tools/a500_profile.py, `make profile`): the profile's cycles a field on every surface but main
+code, the guest's VBI and the waits, in place of the INFERRED items but the runtime calls,
+whose bodies the profile counts in main code. The runtime's cycles a field are fixed, so main
+code gets what they and the interrupts leave: the pass rate is the budget over the cycles a
+pass, at most 100%.
 """
 import collections
 import csv
 import os
 import statistics
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import budget  # noqa: E402
+import a500_profile  # noqa: E402
 
 AMIGA = 7093790              # PAL A500 68000 clock
 AMIGA_HZ = 50
@@ -328,10 +337,54 @@ def clock_report(runs, out, capdir, cycles):
             100 * (t - ch) / ch if ch else 0))
 
 
+def measured(out, prof):
+    """The screens of PROF (screen -> A500 profile) weighed with the measured runtime."""
+    print()
+    print('## The measured runtime (--runtime: the A500 profiles named)')
+    print()
+    print('The runtime per 50 Hz frame MEASURED on the A500 (every surface but main code, the')
+    print("guest's VBI and the waits), the runtime calls at their INFERRED cost; all tapes.")
+    print()
+    print('%-7s %-28s %8s %8s %8s %7s %8s %8s %10s' % (
+        'screen', 'profile', 'measured', 'calls', 'rt/f', 'load', 'per-pass', 'budget',
+        'pass rate'))
+    res = {}
+    for scr, path in prof:
+        if ('all', scr) not in out:
+            raise CostError('--runtime %s: no %s frames in the budget' % (scr, scr))
+        s = out[('all', scr)][0]
+        m, surf = a500_profile.runtime_per_field(Path(path))
+        rt = sum(c for k, c in surf.items() if k not in a500_profile.NOT_RUNTIME)
+        rt_f = rt + s['rt']['call']
+        main_s = s['main'] * NTSC_HZ
+        intr_s = s['intr'] * AMIGA_HZ
+        rt_s = rt_f * AMIGA_HZ
+        load = (main_s + intr_s + rt_s) / AMIGA
+        bud = (AMIGA - intr_s - rt_s) / s['passes'] if s['passes'] else 0.0
+        rate = max(0.0, min(1.0, bud / s['per_pass'])) if s['per_pass'] else 1.0
+        res[scr] = dict(load=load, budget=bud, rate=rate, rt=rt_f)
+        print('%-7s %-28s %8.0f %8.0f %8.0f %6.1f%% %8.0f %8.0f %9.0f%%' % (
+            scr, '%s+%s' % (m['state'], m['after']), rt, s['rt']['call'], rt_f, 100 * load,
+            s['per_pass'], bud, 100 * rate))
+        print('%-7s   by surface: %s' % ('', ', '.join(
+            '%s %.0f' % (k, c) for k, c in sorted(surf.items(), key=lambda x: -x[1])
+            if k not in a500_profile.NOT_RUNTIME and c >= 1)))
+    return res
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
+    prof = []
+    while '--runtime' in argv:
+        i = argv.index('--runtime')
+        scr, _, path = argv[i + 1].partition('=')
+        if scr not in SCREENS or not path:
+            print('feasibility: --runtime takes SCREEN=PROFILE, SCREEN one of %s' % ', '.join(SCREENS))
+            return 2
+        prof.append((scr, path))
+        del argv[i:i + 2]
     capdir = None
     if '--clock' in argv:
         i = argv.index('--clock')
@@ -350,6 +403,8 @@ def main(argv):
         out = report(runs, rows)
         if capdir:
             clock_report(runs, out, capdir, argv[1])
+        if prof:
+            measured(out, prof)
     except CostError as e:
         print('feasibility: FAIL %s' % e)
         return 1
