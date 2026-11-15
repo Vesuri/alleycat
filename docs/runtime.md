@@ -174,6 +174,10 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM 
 - **CONSOL** reads the console keys (below, "Input"). **ALLPOT** reads `$FF`, MEASURED in the
   game on every tape (read once through a drawing routine's pointer).
 - **RANDOM, VCOUNT and WSYNC** read and move the guest clock (below, "Pacing").
+- **A read through a pointer** at `$E000–$E3FF` reads the OS character set from guest memory
+  (T8, O9); `rt_ind_r8` stops on any other ROM address. `tests/ind_read_diff.py` (`make
+  test-amiga`) runs the entry on the host 68000 core at every address from `$C000`, with five
+  plants.
 - **Every other entry is a loud stop**, named "not built yet". The game never reads the
   playfield collision registers (M0PF–P3PF). Only the OS reads the other read registers (the controllers, the keyboard, IRQST, NMIST), and the
   game never writes GRAFP0–3, GRAFM, VDELAY, the serial port's registers or PIA.

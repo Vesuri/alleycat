@@ -154,8 +154,9 @@ test-collide: $(REFRUN) $(ATR)
 	bash tools/collide_check.sh
 
 # The Amiga build (docs/amiga-build.md): amiga/out/AlleyCat, the runtime (docs/runtime.md)
-# linked with make gen's program and the link audit. test-amiga checks the audit and the
-# runtime's chip tables against their plants, builds, then on the A500 setup: the launch checks
+# linked with make gen's program and the link audit. test-amiga checks the audit, the
+# runtime's chip tables and rt_ind_r8 (tests/ind_read_diff.py) against their plants, builds,
+# then on the A500 setup: the launch checks
 # (a disk that is not the pinned ATR is refused with code 20; a plant returning 5, a truncated
 # executable, the quit from the VBI) and the boot check (the translated boot reaches $932D with
 # the reference's RAM, then RTCLOK advances once per vertical blank, with its controls). Work in tmp/link-audit/, tmp/amiga-quit/ and tmp/amiga-boot/.
@@ -180,6 +181,9 @@ test-amiga: $(REFRUN) $(ATR)
 	! python3 tools/runtime_entries_check.py --plant > /dev/null
 	! python3 tools/runtime_entries_check.py --plant-latch > /dev/null
 	! python3 tools/runtime_entries_check.py --plant-timed > /dev/null
+	python3 tests/ind_read_diff.py --tmp tmp
+	for p in font-top font-base unbiased no-chip no-stop; do \
+		python3 tests/ind_read_diff.py --tmp tmp --plant $$p --expect-fail > /dev/null || exit 1; done
 	bash tools/translate.sh gen
 	cd amiga && . ./env.sh && $(MAKE)
 	bash tools/amiga_quit.sh

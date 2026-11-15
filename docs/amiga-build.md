@@ -24,6 +24,7 @@ entry, and the game on from there with the VBI, the DLIs, the guest clock and th
 | `tools/amiga_quit.sh` | the launch checks |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check ([runtime](runtime.md)) |
 | `tools/runtime_entries_check.py` | the runtime's chip tables against `translator/chips.py` |
+| `tests/ind_read_diff.py` | `rt_ind_r8`, the read through a pointer at `$C000` and above, on the host 68000 core |
 | `manifest/amiga.tsv`, `tools/amiga_pins.sh` | the pinned toolchain, emulator and Kickstart, and their check |
 
 Everything under `src/` and `amiga/` is hand-written runtime code: `make gen-check`'s G2 lint
@@ -140,6 +141,9 @@ surface in named scenes of the current build: the instrument of item 25's speed 
    `-m68020`, `muls.l` and a scaled index.
 2. `tools/runtime_entries_check.py`: the runtime's chip tables and latches follow
    `translator/chips.py`; its plants, two entries swapped and a latch moved, fail.
+   `tests/ind_read_diff.py`: `rt_ind_r8` on the host 68000 core at every address from `$C000`:
+   the font from guest memory, the chip page to `rt_chip_rx`, any other ROM address a stop; its
+   five plants fail.
 3. `make gen`'s generation, then the build, with its link audit.
 4. `tools/amiga_quit.sh`: `run.sh` boots an executable headless and in warp, and `quit.txt`
    must give the expected code within 90 s (`QUIT_SECONDS`):

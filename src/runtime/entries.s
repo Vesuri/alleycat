@@ -776,12 +776,21 @@ stop_text4:	dc.b	"a read of a chip register that is write-only",0
 	even
 	section	.text,code
 
-; (zp),Y at $C000 and above (T8): the chip page goes to its register; ROM is not built yet.
+; (zp),Y at $C000 and above (T8): the chip page goes to its register; ROM data is the OS
+; character set only (O9), which the cold start put in guest memory at $E000-$E3FF; any other
+; ROM address stops.
 rt_ind_r8:
 	cmpi.w	#$d000,d6
 	bcs.s	.rom
 	cmpi.w	#$d800,d6
 	bcs.w	rt_chip_rx
+	cmpi.w	#$e000,d6
+	bcs.s	.rom
+	cmpi.w	#$e400,d6
+	bcc.s	.rom
+	eori.w	#$8000,d6
+	move.b	(0,a6,d6.w),d7
+	rts
 .rom:	move.w	d6,a0
 	lea	stop_text5,a1
 	bra.w	stop_access
