@@ -41,6 +41,7 @@ ENTRIES = REPO / "src/runtime/entries.s"
 VALID, SHADOW, LIST = 0x20000, 0x20800, 0x21000
 N, ROW, NEXT, KLO, KHI = 0x22000, 0x22002, 0x22004, 0x22008, 0x2200A
 INVBI, INDLI, STATS, GUESTP, INTENA, DIRTY = 0x2200C, 0x2200D, 0x22010, 0x22020, 0x22030, 0x22032
+MAINA4 = 0x22034
 GUEST = 0x40000
 CODE, STACK = 0x1000, 0x1F000
 
@@ -78,7 +79,7 @@ def program(plant: str | None, tmp: Path) -> tuple[bytes, dict]:
         ("rt_coll_n", N), ("rt_coll_row", ROW), ("rt_coll_next", NEXT), ("rt_coll_klo", KLO),
         ("rt_coll_khi", KHI), ("g_inVbi", INVBI), ("g_inDli", INDLI),
         ("g_collideStats", STATS), ("rt_guest", GUESTP), ("rt_intena", INTENA),
-        ("rt_coll_dirty", DIRTY)))
+        ("rt_coll_dirty", DIRTY), ("rt_main_a4", MAINA4)))
     src = (f"{head}\n\torg\t${CODE:x}\nstart:\tjsr\trt_pm_store\ndone:\tnop\n"
            f"{entry_text(plant)}rt_collide_store:\n\trts\n")
     code = M.assemble(src, tmp / "pm_store.bin")

@@ -36,7 +36,7 @@ Changing a decided contract needs a new measurement or proof, recorded here.
 | T14 | Undocumented opcodes and BRK | decided (MEASURED: LAX against the oracle, `make test-6502`) | — |
 | T15 | HLE | decided (G3) | — |
 | T16 | Pacing and the timing surfaces | decided (O10: option A, its three HLE rows, the lag dropped) | — |
-| T17 | DLIs on the copper | decided (O14; MEASURED: the read instant, `tools/dli_readtime.sh`) | `make test-present` |
+| T17 | DLIs on the copper | decided (O14; MEASURED: the read instant, `tools/dli_readtime.sh`; the repeats, `tools/dli_repeat.py`) | `make test-present`, `make test-blocks` |
 
 Secret Weapons of the Luftwaffe's decisions, and where each went:
 
@@ -735,6 +735,44 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      clock (T16). A pointer store that may reach the set stops at run time.
    - A generator's read for the DLI of line L gets the kept byte where that byte's first store
      in the frame came after L, else memory. `make test-present` holds the frames to atari800's.
+5. **The cache: a DLI whose reads are unchanged replays its steps.** Running and recording a
+   DLI's handler costs about 10,900 A500 cycles, and the alley runs 25 a frame (MEASURED: an
+   FS-UAE profile of 20 alley fields at play+60, built with `DLI_CACHE_OFF`); replayed, about
+   3,200 (the same run with the cache). Most DLIs repeat: of the A500 steps atari800's traces give,
+   68.6% of random-121's 63,195 DLIs and 77.7% of keys' 3,030 equal the steps of the previous
+   frame's DLI at the same index (MEASURED, `tools/dli_repeat.py`).
+   - **The log.** In a cacheable handler's code each memory access of an operand is logged
+     through `a2` (T4: a carrier no other code uses), 6 bytes an entry: the host address, the
+     byte, and 0 for a read or `$FF` for a store. A read is logged before its instruction with
+     the byte it reads, a store after it with the byte stored; a read-modify-write logs both.
+     The stack's pushes and pulls are not logged.
+   - **Cacheable.** An evaluable handler whose code is no other handler's, runs each instruction
+     at most once (no backward branch or jump, no JSR), reaches memory by constant and indexed
+     operands only (no pointer, no T12 form), touches the chips only by stores to the DLI_TIMED
+     registers by constant address (no indexed chip store, no RANDOM), and stores into no display
+     or PM memory (T9). The translator emits, with each evaluable handler, the log's bound (its
+     code's logged accesses), 0 for a handler not cacheable; a bound above the runtime's log
+     (`DLI_LOG_MAX`, 32) makes the handler not cacheable.
+   - **The entry.** The runtime keeps, for each DLI of the frame by its index in the display
+     list, the handler, its log, the steps it appended after `presentDliBegin`, and
+     PresentInput.at after them. A DLI whose handler is the entry's and whose entry's logged
+     reads all find their byte in guest memory replays it: the steps appended (their writes'
+     registers into the latch and the input's registers, the noted ones into the noted list),
+     PresentInput.at set, the logged stores made. Otherwise the handler runs and logs into the
+     entry. A DLI past `kPresentMaxDli`, or one whose steps meet the input's end, runs and leaves
+     no entry.
+   - **Why it is exact.** At `rt_dli_eval_call` the handler's registers, flags, D, I and `a5`
+     are constants, so its path, its stores, its timed writes and their counts are a function of
+     the bytes it reads. A read of a byte the handler stored earlier reads that store, itself
+     fixed by the reads before it. The bytes the handler pushes are below main code's S; a
+     replay does not write them, as the evaluation already writes them at no DLI's time.
+   - **Tested.** `make test-blocks` checks each cacheable handler block's log against the
+     accesses of the 6502 it runs, entry by entry, with a plant (a read not logged).
+     `make test-present` checks the replay (`rt_dli_replay`) on the host 68000 core against
+     this contract, with plants (`tests/dli_replay_diff.py`). On the A500, a build with
+     `DLI_CACHE_CHECK` runs the handler after each replay from the same state and compares the
+     steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores,
+     with a plant.
 
 ## IR and semantics
 

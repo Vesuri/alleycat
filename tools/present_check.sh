@@ -10,7 +10,11 @@
 #     frame, the marks and the colours alone), the love screen's (VSCROL) as sprites alone
 #     (--sprites); tests/dli_timing.py: every DLI of each run placed by the timing model as
 #     atari800 places it, and the A500's share; each must end "ok".
-#  4. The plants: present.cpp with one deliberate error each; each must fail somewhere.
+#  4. tests/dli_record_diff.py: entries.s's dli_record, the DLIs' timed entries that append their
+#     steps, on the host 68000 core against the library's rt_present_dli_w, and its plants;
+#     tests/dli_replay_diff.py: entries.s's rt_dli_replay, the DLIs' cache, against its contract
+#     (T17 point 5), and its plants.
+#  5. The plants: present.cpp with one deliberate error each; each must fail somewhere.
 # usage: present_check.sh [OUTDIR]   (default tmp/present)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -79,6 +83,34 @@ else
 	grep 'FAIL\|^present: [a-z-]*: ' "$out/diff.log" | head -12
 	bad "the host model against atari800 (see $out/diff.log)"
 fi
+
+if python3 tests/dli_record_diff.py build/present/libpresent.dylib > "$out/dli-record.log" 2>&1; then
+	ok "dli_record against rt_present_dli_w ($(tail -1 "$out/dli-record.log" | sed 's/.*(//; s/)$//'))"
+else
+	tail -4 "$out/dli-record.log"; bad "dli_record (see $out/dli-record.log)"
+fi
+for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-index note-full slow-count; do
+	if python3 tests/dli_record_diff.py build/present/libpresent.dylib --cases 1500 --plant "$p" \
+		--expect-fail > "$out/dli-record-$p.log" 2>&1; then
+		ok "dli_record plant $p fails ($(tail -1 "$out/dli-record-$p.log" | sed 's/.*(//; s/)$//'))"
+	else
+		bad "dli_record plant $p (see $out/dli-record-$p.log)"
+	fi
+done
+
+if python3 tests/dli_replay_diff.py > "$out/dli-replay.log" 2>&1; then
+	ok "rt_dli_replay against the cache's contract ($(tail -1 "$out/dli-replay.log" | sed 's/.*(//; s/)$//'))"
+else
+	tail -4 "$out/dli-replay.log"; bad "rt_dli_replay (see $out/dli-replay.log)"
+fi
+for p in reads room copy latch regs noted-full noted-base at stores keep-d2; do
+	if python3 tests/dli_replay_diff.py --cases 1500 --plant "$p" --expect-fail \
+		> "$out/dli-replay-$p.log" 2>&1; then
+		ok "rt_dli_replay plant $p fails ($(tail -1 "$out/dli-replay-$p.log" | sed 's/.*(//; s/)$//'))"
+	else
+		bad "rt_dli_replay plant $p (see $out/dli-replay-$p.log)"
+	fi
+done
 
 # plant NAME OLD NEW: present.cpp with OLD (which must occur once) replaced by NEW must fail.
 plant() {

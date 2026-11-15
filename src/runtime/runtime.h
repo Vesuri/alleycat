@@ -337,10 +337,11 @@ struct PresentDli {
 // cycles and the OS's dispatch (BIT NMIST, BPL, JMP (VDSLST)), 11 (docs/runtime.md, "The DLIs").
 const uint8_t kPresentDliX0 = 14 + 7 + 11;
 const int kPresentDliSteps = 1536;
+const int kPresentNoted = 64;
 // A frame's registers: the chip latch as the VBI's delivery left it, or before the frame's first
 // DLI when that comes first (a DLI preempts the deferred VBI and the presenter); the DLIs'
 // steps; and main code's HPOS and SIZE writes, in order. Two: the frame being collected
-// (g_presentCollect) and the one presented.
+// (rt_present_cur) and the one presented.
 struct PresentInput {
     uint8_t top[0x50];
     uint8_t regs[0x50];         // the latch as the top and the steps so far leave it (the jumps')
@@ -355,13 +356,21 @@ struct PresentInput {
     uint8_t stepOver;           // more than kPresentDliSteps: the presenter stops
     uint8_t shown;              // the display has begun: a DLI ran or main code wrote at its lines
     PresentPmWrite pm[kPresentPmWrites];
+    uint16_t frame;             // counts the inputs begun (presentRestart): the frame's identity
+    // the steps the collision model reads (collide.cpp, frameScan): the writes of HPOS and SIZE,
+    // and the writes and jumps of DMACTL, GRACTL and PMBASE, by index; past kPresentNoted it
+    // reads every step
+    uint8_t nnoted;
+    uint8_t notedOver;
+    uint16_t noted[kPresentNoted];
 };
 extern PresentInput g_presentIn[2];
-extern uint8_t g_presentCollect;
-// The frame being collected's input (a select, not an index: the 68000 has no 32-bit multiply)
+// The frame being collected's input: entries.s's dli_record appends its steps there, at the
+// offsets present.cpp checks.
+extern "C" PresentInput* rt_present_cur;
 inline PresentInput& presentCollecting()
 {
-    return g_presentCollect ? g_presentIn[1] : g_presentIn[0];
+    return *rt_present_cur;
 }
 struct PresentStats {
     uint32_t frames;            // frames presented
@@ -420,6 +429,13 @@ extern "C" void rt_present_dli_w(uint32_t end, uint32_t w);
 extern "C" void rt_present_dli_wx(uint32_t end, uint32_t addr);
 // The DLI's handler has returned.
 extern "C" void rt_present_dli();
+// The copper list requests a copper interrupt at each DLI's scanline for its handler (the
+// default, and the host checks'); false where the handlers run as band generators instead
+// (dlieval.cpp, docs/translator-design.md T17). The platform sets it before each build.
+extern bool g_presentDliIrq;
+// Copper list `list`'s DLI scanlines, as its build made them: their count, and lines[] (0 for
+// the blank list, -1).
+int presentListDlis(int list, const uint8_t*& lines);
 // A main-code HPOS or SIZE write (reg $00-$0C) into the frame being collected, by an
 // instruction that starts at machine cycle `cycle` of scanline `line`.
 void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value);
@@ -480,6 +496,25 @@ uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why);
 // At the vertical blank, before presentSwap: the rest of the frame collected; then the next
 // starts. Returns a loud stop's text, or 0.
 const char* collideFrame();
+// Called first at each access above and at collideFrame (line 262), with the access's scanline
+// and cycle: the platform's evaluation of the DLIs before it (dlieval.cpp, T17); 0 on the host.
+extern void (*g_collideBefore)(int line, int cycle);
+
+// ---- the DLIs as band generators (dlieval.cpp, docs/translator-design.md T17) ---------------
+// Whether DLI handler `handler` (a guest address) runs as its band generator.
+bool dliEvaluates(uint16_t handler);
+// Whether the collision model reads step s (PresentInput.noted).
+bool presentNoted(const PresentStep& s);
+// At the vertical blank: the new frame's DLIs, those of copper list `list` (-1: none).
+void dliEvalBegin(int list);
+// The DLIs before an access at cycle `cycle` of scanline `line` (262: all) are evaluated.
+void dliEvalTo(int line, int cycle);
+extern uint32_t g_dliEvaluated;
+// Of those, the DLIs replayed from the cache (T17 point 5), and with DLI_CACHE_CHECK the
+// replays checked against the handler's run and those that differed.
+extern uint32_t g_dliReplayed, g_dliChecked, g_dliCheckBad;
+// The scanline and cycle of the guest time at a5 - d6 in its NTSC frame (clock.cpp).
+void clockLine(uint32_t a5, uint16_t d6, int& line, int& cycle);
 // rt_pm_store's state (entries.s): the a5 at which guest time reaches the next scanline (0 after
 // a fold, which moves a5), and the last PM row ANTIC has fetched in the frame, -1 for none.
 extern "C" uint32_t rt_coll_next;

@@ -45,6 +45,7 @@ real_emit_mover = E.Mover
 real_atomic = Q.atomic
 real_timed = E.Program.timed
 real_dli_writes = E.Program.dli_writes
+real_log = L.Body.log
 
 
 def any_return_folds(x, preds, ins):
@@ -64,6 +65,13 @@ def late_dli_write(self, n, a, lines):
     return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
                    lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln)
             for ln in real_dli_writes(self, n, a, lines)]
+
+
+def unlogged_index(self, k, op, store):
+    """A cacheable DLI handler's indexed reads not logged (T17 point 5)."""
+    if k == "index" and not store and self.ctx.log:
+        return
+    real_log(self, k, op, store)
 
 
 def text_plant(fn):
@@ -224,6 +232,8 @@ PLANTS = [
      lambda: patched(E.Program, "timed", late_read)),
     ("dli-write", "program", "a DLI's timed write's count one cycle off (T16)",
      lambda: patched(E.Program, "dli_writes", late_dli_write)),
+    ("dli-log", "program", "a cacheable DLI handler's indexed reads not logged (T17 point 5)",
+     lambda: patched(L.Body, "log", unlogged_index)),
     ("no-mask", "gen", "the RTCLOK shifts lowered without the mask (T13)",
      lambda: patched(Q, "atomic", lambda prog, n="game": set())),
     ("one-flag", "host", "one executed game CLC before an ADC lowered as SEC",

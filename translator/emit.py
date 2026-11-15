@@ -35,6 +35,13 @@ ENTRY_D = {"boot": 0, "game": None}      # game: from the game-entry capture's P
 RUNTIME = ("rt_native_top", L.INTENA, chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
            chips.POINTER_W, L.PM_STORE, chips.INDEXED_WT) + L.STOPS
 STATE_BYTES = ("G_V", "G_D", "G_I")
+# T17 point 5: the runtime's log entries a DLI (dlieval.cpp kDliLogMax), the operand modes that
+# reach memory, and the instructions whose access the log knows
+DLI_LOG_MAX = 32
+MEMORY_MODES = ("zp", "zpx", "zpy", "abs", "abx", "aby")
+LOGGED_READS = ("LDA", "LDX", "LDY", "AND", "ORA", "EOR", "BIT", "CMP", "CPX", "CPY", "ADC",
+                "SBC")
+LOGGED_RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
 
 
 class EmitError(Exception):
@@ -104,6 +111,12 @@ class Program:
             if both:
                 raise EmitError(f"{n}: code both the VBI and a DLI run: "
                                 f"{', '.join(f'${x:04X}' for x in sorted(both)[:4])} (T16)")
+        # T17 point 5: each DLI handler's log bound (0: not cacheable), and the code that logs;
+        # the game image's only, as the runtime evaluates those (dli_eval_table)
+        self.dli_log = {n: self.dli_cacheable(n) if n == "game" else {} for n in image.IMAGES}
+        self.logged = {n: set().union(*[flow.closure(self.p[n], [h])
+                                        for h, b in self.dli_log[n].items() if b] or [set()])
+                       for n in image.IMAGES}
         self.atomic = {n: irq.atomic(self, n) for n in image.IMAGES}
         self.clock = {n: clock.Clock(self, n) for n in image.IMAGES}       # T16
         try:
@@ -204,7 +217,51 @@ class Program:
         c.operand_bytes = self.forms.operand.get((n, a))
         c.opcode_check = self.forms.opcode.get((n, a))
         c.atomic = a in self.atomic[n]
+        c.log = a in self.logged[n]
         return c
+
+    def dli_cacheable(self, n: str) -> dict[int, int]:
+        """T17 point 5: each DLI handler's log bound, its code's logged accesses, or 0 when it is
+        not cacheable: code another handler runs too or other code transfers into, an instruction that may run twice (a
+        backward branch or jump, a JSR), a pointer operand or a T12 form, a chip access other
+        than a store to a DLI_TIMED register by constant address, a store into display or PM
+        memory, or a bound above DLI_LOG_MAX."""
+        p, g = self.p[n], self.cfgs[n]
+        out = {}
+        for h in sorted(a for a, k in p.handlers.items() if k == "dli"):
+            code = flow.closure(p, [h])
+            others = set().union(*[flow.closure(p, [o]) for o in p.handlers if o != h] or [set()])
+            # entered only as the handler: no other instruction transfers into its code
+            into = any(t in code for a in g.insns if a not in code
+                       for t in p.flow_succ(a) + ([g.calls[a]] if a in g.calls else []))
+            bound, ok = 0, not (code & others) and not into
+            for a in sorted(code):
+                i = g.insns[a]
+                m, o = i.mnem, i.operand
+                if m in ("JSR", "BRK") or (m == "JMP" and i.mode != "abs") or \
+                        (m in BRANCHES or m == "JMP") and i.target is not None and i.target <= a:
+                    ok = False
+                if (n, a) in self.forms.operand or (n, a) in self.forms.opcode:
+                    ok = False
+                if i.mode in ("izx", "izy", "ind"):
+                    ok = False
+                if i.mode in MEMORY_MODES and m != "JMP":
+                    lo, hi = o, o + (0xFF if i.mode in ("abx", "aby") else 0)
+                    if i.mode in ("zpx", "zpy"):
+                        lo, hi = 0, 0xFF
+                    store = m in ("STA", "STX", "STY")
+                    if chips.meets(lo, hi, (chips.CHIP_PAGE,)):
+                        ok = ok and store and i.mode in ("abs", "zp") and \
+                            chips.entry(o, "w") in chips.DLI_TIMED
+                        continue
+                    if m not in LOGGED_READS and not store and m not in LOGGED_RMW:
+                        ok = False
+                    if store or m in LOGGED_RMW:
+                        if L.mark_range(lo, hi) or L.pm_range(lo, hi):
+                            ok = False
+                    bound += 2 if m in LOGGED_RMW else 1
+            out[h] = bound if ok and bound <= DLI_LOG_MAX else 0
+        return out
 
     def unit(self, n: str) -> Unit:
         g = self.cfgs[n]
@@ -476,6 +533,7 @@ class Program:
         out = ["; the assembly root (docs/translator-design.md T3)", ""]
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
+        out += ["\txdef\tdli_eval_table,dli_eval_count", ""]
         out += ["\tsection\t.text,code", "\tinclude\t\"support.s\""]
         out += [f"\tinclude\t\"{n}.s\"" for n in image.IMAGES]
         out += ["", "\tsection\t.bss,bss", "G_V:\tds.b\t1", "G_D:\tds.b\t1", "G_I:\tds.b\t1",
@@ -488,4 +546,33 @@ class Program:
                 out += [f"\tdc.w\t${a:04x},{IMAGE_ID[n]}", f"\tdc.l\t{lab}"]
                 n_rows += 1
         out += [f"dispatch_count:\tdc.w\t{n_rows}"]
+        # the DLI handlers that run as band generators (T17): their guest addresses, game image,
+        # and their log bounds (T17 point 5: 0, not cacheable)
+        ev = self.dli_evaluable(units)
+        logged = [h for h, b in self.dli_log["game"].items() if b]
+        if not set(logged) <= set(ev):
+            raise EmitError(f"game: a cacheable DLI handler is not evaluable: "
+                            f"{', '.join(f'${h:04X}' for h in sorted(set(logged) - set(ev)))}")
+        out += ["", "; the DLI handlers the runtime evaluates as band generators (T17), and the",
+                "; log bound of each (T17 point 5: 0, not cacheable)", "\teven",
+                "dli_eval_table:"]
+        out += [f"\tdc.w\t${a:04x},{self.dli_log['game'][a]}" for a in ev]
+        out += [f"dli_eval_count:\tdc.w\t{len(ev)}"]
+        return out
+
+    def dli_evaluable(self, units: dict[str, Unit]) -> list[int]:
+        """The game image's DLI handlers that can run outside their DLI (T17): no chip read in
+        their code but RANDOM's, which reads the guest clock. A handler that reads another chip
+        register keeps the copper interrupt's delivery."""
+        n = "game"
+        p, u = self.p[n], units[n]
+        reads = {e for e in chips.all_entries() if "_r_" in e} - {"pokey_r_random"}
+        reads |= {chips.INDEXED_R, chips.POINTER_R}
+        out = []
+        for h in sorted(a for a, k in p.handlers.items() if k == "dli"):
+            code = flow.closure(p, [h])
+            bad = [a for a in sorted(code) for ln in u.main.get(a, [])
+                   if split(ln)[0] == "jsr" and split(ln)[2] and split(ln)[2][0] in reads]
+            if not bad:
+                out.append(h)
         return out

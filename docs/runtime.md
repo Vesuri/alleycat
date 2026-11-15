@@ -306,18 +306,46 @@ on the handler's return to guest code the wrapper turns it on again (below, "Tak
 before the wrappers, a VBI in exec's level-2 handler folded the ROM's `a5` (`$FBCC30`) as a cycle count
 into guest time at the 20th vertical blank.
 
-**The DLIs.** The presenter's copper list requests a copper interrupt at each DLI's scanline
-(below). `rt_level3` then runs `rt_dli_service`. When NMIEN bit 7 is set, it finds VDSLST's
-handler in the dispatch table; a VDSLST that is no translated handler stops. Before the
-handler, the frame's registers are taken if the VBI's delivery has not taken them yet
-(`rt_present_top`), and after it, the latch is recorded for the presenter (`rt_present_dli`).
-Before the handler, too, the registers changed outside DLIs since the last become the DLI's
-jumps (`rt_present_dli_begin`), and `a5` is saved (`rt_dli_a5`): the handler counts its cycles
-from it (T16 point 8), and the delivery restores the interrupted `a5`. The handler starts as the
-OS's NMI dispatch leaves it (`BIT NMIST`, `$9F`, then `JMP (VDSLST)`): N set, V clear, Z from A
-AND `$9F`, I set, D and C as interrupted, `a4` 3 bytes down. RANDOM in a handler is at the
-delivery's guest time and the real time since, as in the deferred VBI; VCOUNT, and WSYNC other
-than by its timed entry, are loud stops.
+**The DLIs** (T17, `dlieval.cpp`). A DLI whose VDSLST handler the translator lists in
+`dli_eval_table` runs as its band generator, outside any interrupt: the presenter's copper list
+requests no copper interrupt for it (`g_presentDliIrq`). The frame's DLIs are those of the copper
+list the copper runs (`dliEvalBegin`, at the VBI); each is evaluated, in order, when the frame
+needs it: before a collision access at or after its scanline (`g_collideBefore`), before main
+code's NMIEN write that changes bit 7 (`antic_w_nmien`), and at the VBI for the rest. A DLI runs
+only if NMIEN enables DLIs when it is evaluated, with VDSLST's handler then; a VDSLST that is no
+translated handler stops. `rt_dli_eval_call` runs the handler with constants: A, X and Y 0, N
+set, V, D and C clear, Z set, I set, `a4` 3 bytes below main code's S as last seen
+(`rt_main_a4`: at the VBI and at main code's collision and PM accesses),
+`a5` 0 for its timed writes' count (T16 point 8), and `a2` the log. Around it, the frame's
+registers are taken if not yet (`rt_present_top`), the registers changed outside DLIs since the
+last become the DLI's jumps (`presentDliBegin`), and the DLI's steps are closed
+(`rt_present_dli`). RANDOM in a handler is on the guest clock; VCOUNT, and WSYNC other than by
+its timed entry, are loud stops.
+
+**The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
+(6 bytes: the host address, the byte, read or store). Each DLI of the frame, by its index, keeps
+its handler's last run: the log (up to 32 entries) and the steps it appended (up to 48), with
+PresentInput.at after them. A DLI whose handler is the entry's and whose logged reads all find
+their byte in guest memory replays the entry instead of running (`rt_dli_replay`, entries.s:
+the steps, the registers their writes leave into the latch and the input's registers, the noted
+steps, then the logged stores). Otherwise it runs and its log and steps replace the entry; a run
+whose steps do not fit leaves none. The report's `replayed` counts the replays. Built with
+`make DLI_CACHE=-DDLI_CACHE_CHECK` (after removing `obj/dlieval.o`, `obj/entries.o` and
+`obj/main.o`), every replay is undone and checked against the handler's run from the same state:
+the steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores.
+The report's `checked` and `differed` count them. `-DDLI_CACHE_PLANT` leaves each replay's
+PresentInput.at one cycle late, which must make them differ; `-DDLI_CACHE_OFF` runs every DLI,
+for a matched measurement. MEASURED (the check build on the A500, the alley to 600 frames after play): 14,300 replays
+checked, none differed; the plant, to 710 frames after play: 17,050 of 17,050 differed.
+
+**A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
+the copper list requests one at its scanline, and `rt_level3` runs `rt_dli_service`. When NMIEN
+bit 7 is set, it finds VDSLST's handler in the dispatch table. As for an evaluated DLI, the
+frame's registers are taken first, then the jumps, and the steps closed after; `a5` is saved
+(`rt_dli_a5`) for the handler's count, and the delivery restores the interrupted `a5`. The
+handler starts as the OS's NMI dispatch leaves it (`BIT NMIST`, `$9F`, then `JMP (VDSLST)`): N
+set, V clear, Z from A AND `$9F`, I set, D and C as interrupted, `a4` 3 bytes down. RANDOM in it
+is at the delivery's guest time and the real time since, as in the deferred VBI.
 
 **A stop from the VBI**, a quit or a service stop, cannot leave from inside the interrupt. The
 delivery puts `stop_vbi` in the frame's PC and returns into it, in user mode with the
@@ -502,7 +530,13 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    pixels `pm.bin` says a player or missile covers. Each state then again with the A500's
    steps, which must not stop; their colour bytes and objects that differ from atari800's are
    counted.
-5. Twenty-three plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+5. `tests/dli_record_diff.py`: entries.s's `dli_record` (the DLIs' timed entries, which append
+   their steps) on the host 68000 core against the library's `rt_present_dli_w`, the whole
+   PresentInput byte for byte, with twelve plants. `tests/dli_replay_diff.py`: `rt_dli_replay`
+   on the host 68000 core against the cache's contract (T17 point 5): a read that differs or
+   steps that do not fit change nothing, else the steps, the latch, the registers, the noted
+   steps with their overflow, the cycles and the stores; with ten plants.
+6. Twenty-three plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, a skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
    width's right half, main code's cycle rule; for the timing model, WSYNC's cycle, the refresh,
@@ -846,8 +880,11 @@ interrupt.
      columns, only those whose screen byte and the glyph rows it shows are equal in the two
      memories are compared, and the display lists must be equal.
 
-   Each must compare at least 90% of the frame with no difference, with the copper's DLI
-   requests on the reference's DLI lines, and the title with DLIs delivered. The title's
+   Each must compare at least 90% of the frame with no difference, with its DLIs on the
+   reference's DLI lines, and the title with DLIs delivered. The DLIs are the copper's requests,
+   or, where it requests none because the handlers are evaluated, the presented list's DLI
+   scanlines, which the probe dumps (`present-<name>-dlilines.bin`); a copper that requests any
+   must request them all. The title's
    decoded frame, sprites included, must also equal the A500's real video: the profile's
    screenshot (AmigaXDev's `amigaxdev.barto`), each lowres pixel 2 × 2 at the offset that matches
    best, every pixel equal, at least 90% of the frame's, with sprite pixels among them. Sprites
@@ -862,16 +899,17 @@ interrupt.
    - `random`: no RANDOM read;
    - `lag`: guest time three PAL frames further behind;
    - the presenter's `shift` (the title a pixel to the left), `colour` (one colour of the loading
-     screen changed), `dli` (the title's first DLI request dropped) and `sprite` (each sprite
+     screen changed), `dli` (the title's first DLI dropped) and `sprite` (each sprite
      pixel of the decoded title one to the right, against the real video).
 
 MEASURED: both states equal the reference outside the named ranges. At boot-loader only RTCLOK+2
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
 returns after 1 vertical blank, RTCLOK +1. The loading screen: 92,160 pixels, no difference. The
-title, at the 512th vertical blank after 290 DLIs: 86,134 pixels (93.5%), no difference, the
-copper's DLI requests at scanlines 75, 91, 119 and 209, as on the reference; 4,288 pixels were
+title, at the 498th vertical blank after 100 DLIs: 86,346 pixels (93.7%), no difference, its
+DLIs, evaluated, on the list's scanlines 75, 91, 119 and 209, as on the reference, with no
+copper request; 4,096 pixels were
 left out for the different screen memory. Its real video: 349,440 screenshot pixels at offset
 (26, 36), 344 of them the cat's sprite pixels (86 in the frame), no difference. At the quit,
-guest time was 18,639 cycles behind real time. VCOUNT and WSYNC are not reached, and the report does not count
+guest time was 2,170 cycles behind real time. VCOUNT and WSYNC are not reached, and the report does not count
 SETVBV calls; `make test-os` holds the deferred VBI's path.

@@ -21,9 +21,11 @@ through kAtariPalette (src/runtime/palette.h):
   the frame is built (present-title-ram.bin), and the reference's at present-title. The
   display lists must be the same.
 
-Each must compare at least 90% of the frame, with no difference, and the copper's DLI requests
-must be on the reference's DLI lines (none on the loading screen; the title's: [75, 91, 119,
-209], from irq.log). The title's playfield comparison leaves out the A500's own players and
+Each must compare at least 90% of the frame, with no difference, and the frame's DLIs must be on
+the reference's DLI lines (none on the loading screen; the title's: [75, 91, 119, 209], from
+irq.log): the copper's requests, or where it requests none (handlers evaluated as band
+generators, docs/translator-design.md T17) the list's DLI scanlines (present-<name>-dlilines.bin);
+a copper that requests any must request them all. The title's playfield comparison leaves out the A500's own players and
 missiles (the cat walks at the A500's pace); the decoded frame, sprites included, must equal the
 A500's real video instead: the screenshot of a one-field `monitor profile` FS-UAE takes right
 after the dumps (present-title-field.bin, read with AmigaXDev's amigaxdev.barto), which shows
@@ -335,10 +337,17 @@ def main():
                 if rgb[y][x] != pal[ref[y * W + x]]:
                     bad += 1
                     rows.add(y)
-        got_dli = [c + 8 for c in coper]
+        cop_dli = [c + 8 for c in coper]
+        nl = open(os.path.join(amigadir, f"present-{name}-dlicount.bin"), "rb").read()[0]
+        list_dli = list(open(os.path.join(amigadir, f"present-{name}-dlilines.bin"),
+                             "rb").read()[:min(nl, 32)])
+        if sab == "dli" and name == "title":
+            list_dli = list_dli[1:]
+        got_dli = cop_dli if cop_dli else list_dli
         r = recs[name]
         print(f"{name}: {n} pixels compared ({100 * n / (W * H):.1f}%), {bad} differ; the copper's "
-              f"DLI requests at {got_dli}, the reference's at {want_dli}; {r['frames']} frames "
+              f"DLI requests at {cop_dli}, the list's DLIs at {list_dli}, the reference's at "
+              f"{want_dli}; {r['frames']} frames "
               f"built, {r['dlis']} DLIs delivered, at {r['vblanks']} vertical blanks")
         if bad:
             print(f"amiga_present_check: FAIL {name}: {bad} pixels differ, on rows {sorted(rows)[:16]}")
@@ -346,8 +355,8 @@ def main():
         if n < 0.9 * W * H:
             print(f"amiga_present_check: FAIL {name}: only {n} pixels compared")
             fails += 1
-        if got_dli != want_dli:
-            print(f"amiga_present_check: FAIL {name}: the DLI requests are not the reference's")
+        if got_dli != want_dli or (cop_dli and cop_dli != list_dli):
+            print(f"amiga_present_check: FAIL {name}: the DLIs are not the reference's")
             fails += 1
         if name == "title" and r["dlis"] == 0:
             print("amiga_present_check: FAIL title: no DLI was delivered")

@@ -29,6 +29,11 @@ entry and at a DLI's timed write (translator/chips.py DLI_TIMED; rt_chip_wx_t's 
 upper word), a5 - d6 against the cycles the 6502 had run to the end of that instruction, on the
 same terms.
 
+The DLIs' cache (T17 point 5): in a cacheable handler's code, the log the 68000 writes through
+a2 against the accesses of the 6502's run, entry by entry: before each instruction that reads its
+memory operand, the address and the byte; after each that stores to it, the address and the byte
+stored; the chips' timed stores not logged.
+
 The return protocol (T10): a block that ends at a JSR's callee then returns through the
 native return address the jsr pushed, once with the right guest bytes in d7/d6, which must reach
 the return site's label, and once with a wrong byte, which must reach rt_stop_ret.
@@ -61,6 +66,10 @@ from translator.support import TEXT as SUPPORT  # noqa: E402
 LABEL = re.compile(r"^([bg])_([0-9A-F]{4})(_d2)?:")
 IMG = {"b": "boot", "g": "game"}
 NATIVE_TOP = D.STATE + 0x90      # rt_native_top: a long holding the native stack's top
+# the 6502's operand accesses, by mode and instruction (the DLI log's check, T17 point 5)
+MEMORY_MODES = ("zp", "zpx", "zpy", "abs", "abx", "aby")
+STORES = ("STA", "STX", "STY")
+RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
 SENTINELS = 4                    # native return sentinels (a PLA drop takes one, T10)
 STEPS = 400
 DISPATCH_RUNS = 32               # extra runs of each depth-2 RTS site's block
@@ -321,8 +330,9 @@ class Runner:
         c.w("d2", rng.getrandbits(16) << 16 | y)
         c.w("d3", (0x80 if p & 0x80 else 0) | rng.getrandbits(7))
         c.w("d4", 0 if p & 0x02 else rng.randrange(1, 256))
-        for r in ("d5", "d6", "d7", "a0", "a1", "a2", "a3", "a5"):
+        for r in ("d5", "d6", "d7", "a0", "a1", "a3", "a5"):
             c.w(r, rng.getrandbits(32) & ~1)
+        c.w("a2", D.DLILOG)
         c.w("a4", D.GUEST + 0x101 + s)
         c.w("a6", D.A6)
         sent = self.pg.stub_at["T_NRET"].to_bytes(4, "big") * SENTINELS
@@ -338,6 +348,8 @@ class Runner:
         r = X.Regs(a, a_, x, y, s, p)
         last = None
         self.ran = []
+        self.log = []                   # the accesses a logged block's 68000 must log
+        logged = pg.prog.logged[n]
         for k in range(STEPS):
             pc = r.pc
             if k:
@@ -359,8 +371,17 @@ class Runner:
                     return "self-write", r, last
             if i.mnem == "BRK":
                 return "brk", r, i
+            ea = None
+            if i.addr in logged and i.mode in MEMORY_MODES and i.mnem not in ("JMP", "JSR"):
+                ea = X.effective(None, i.mode, i.operand, r.x, r.y)
+                if chips.in_chips(ea):
+                    ea = None
+                elif i.mnem not in STORES:
+                    self.log.append((ea, o.memory()[ea], 0))
             if o.step(r) != X.A8_OK:
                 return "core", r, i
+            if ea is not None and i.mnem in STORES + RMW:
+                self.log.append((ea, o.memory()[ea], 0xFF))
             last = i
             self.ran.append((i.addr, (self.ran[-1][1] if self.ran else 0)
                              + K.base(i.mnem, i.mode)))
@@ -487,9 +508,32 @@ class Runner:
                              f"{stub or (lab and f'{lab[0]} ${lab[1]:04X}') or hex(at or 0)}")
         if not diffs and out not in ("code-write stop", "brk stop"):
             diffs = self.clock(n, a, (c.r("a5") - a5) & 0xFFFFFFFF, a5, last)
+        if not diffs:
+            diffs = self.dli_log()
         self.counts[out] += 1
         if diffs:
             self.fail(f"{name} -> {out}: " + "; ".join(diffs))
+
+    def dli_log(self) -> list[str]:
+        """T17 point 5: the log a2 holds against the 6502's accesses (run6502)."""
+        c = self.c
+        end = c.r("a2")
+        if end < D.DLILOG or (end - D.DLILOG) % 6 or end - D.DLILOG > 6 * 64:
+            return [f"a2 at ${end:X}, not in the log at ${D.DLILOG:X}"]
+        raw = c.read(D.DLILOG, end - D.DLILOG)
+        got = [(int.from_bytes(raw[k:k + 4], "big") - D.GUEST, raw[k + 4], raw[k + 5])
+               for k in range(0, len(raw), 6)]
+        if got != self.log:
+            k = next((k for k, (g, w) in enumerate(zip(got, self.log)) if g != w),
+                     min(len(got), len(self.log)))
+            show = lambda e: f"${e[0] & 0xFFFFFFFF:04X}={e[1]:02X}{'w' if e[2] else 'r'}" if e \
+                else "none"
+            return [f"the DLI log's entry {k}: 68000 "
+                    f"{show(got[k] if k < len(got) else None)}, core "
+                    f"{show(self.log[k] if k < len(self.log) else None)} "
+                    f"({len(got)} entries, core {len(self.log)})"]
+        self.counts["DLI log entries checked"] += len(got)
+        return []
 
     def clock(self, n: str, a: int, delta: int, a5: int, last) -> list[str]:
         """The guest clock over the block (T16): see the module's docstring."""
@@ -583,7 +627,10 @@ def main(argv=None) -> int:
     pg = Program(a.capdir, a.tmp)
     todo = blocks(pg, a.survey)
     if a.limit:
+        # a sample, and every block of the cacheable DLI handlers' code (T17 point 5)
+        logged = [x for x in todo if x[1] in pg.prog.logged[x[0]]]
         todo = todo[::max(1, len(todo) // a.limit)]
+        todo += [x for x in logged if x not in todo]
     run = Runner(pg, random.Random(a.seed))
     for n, addr in todo:
         for _ in range(a.per):
@@ -610,10 +657,11 @@ def main(argv=None) -> int:
     print(f"blocks: return protocol: {k['returns resumed']} resumed, "
           f"{k['return mismatches stopped']} mismatches stopped; "
           f"{k['display bytes marked']} display bytes marked, {k['PM bytes checked']} PM bytes "
-          f"with rt_pm_store first")
+          f"with rt_pm_store first; {k['DLI log entries checked']} DLI log entries checked")
     need = ("leader", "native return", "os entry", "returns resumed", "return mismatches stopped",
             "dispatched", "dispatcher stop", "clock: blocks counted",
-            "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked")
+            "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked",
+            "DLI log entries checked")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

@@ -831,6 +831,7 @@ class Host:
             self.c.e.write(sp, self.pg.stub_at["T_NRET"].to_bytes(4, "big"))
             self.ctx.append(Handler(sp, r.pc))
             self.set68(r.a, r.x, r.y, r.s, r.p)
+            self.c.w("a2", D.DLILOG)        # a cacheable DLI handler's log (T17 point 5)
             self.counts["handler entries"] += 1
             return ("68k", self.pg.host[("game", r.pc)], sp)
         raise HostError(f"the OS transfers to ${r.pc:04X} by opcode "

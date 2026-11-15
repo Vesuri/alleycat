@@ -1,0 +1,325 @@
+// The DLIs on the copper (docs/translator-design.md T17, docs/runtime.md "The DLIs"): a DLI
+// handler the translator lists in dli_eval_table runs as its band generator, outside any
+// interrupt, when the frame needs its steps: before a collision access at or after its scanline
+// (collide.cpp's g_collideBefore), before main code turns the DLIs on or off (NMIEN), and at the
+// vertical blank for the rest. The copper list then requests no copper interrupt for it
+// (g_presentDliIrq). The DLIs are those of the copper list the copper runs in the frame, as the
+// copper interrupts were; each runs if NMIEN enables DLIs when it is evaluated, with VDSLST's
+// handler then. A handler not in the table keeps the copper interrupt's delivery
+// (VbiDelivery.cpp, rt_dli_service).
+//
+// The cache (T17 point 5): a cacheable handler's code logs the bytes it reads and stores. Each
+// DLI of the frame, by its index, keeps its last run's log and steps; a DLI whose handler is the
+// same and whose logged reads find the same bytes replays them instead of running. Built with
+// DLI_CACHE_CHECK, every replay is checked against the handler's run (g_dliChecked,
+// g_dliCheckBad).
+
+#include <stddef.h>
+
+#include "runtime.h"
+
+extern "C" uint8_t rt_chip_latch[0x50];
+extern "C" uint32_t rt_main_a4;
+// returns the log's end in d0, as a long (a pointer would come back in a0)
+extern "C" uint32_t rt_dli_eval_call(const void* label, uint32_t s, void* log);
+// a cached DLI (a CacheEntry) replayed when its reads find their bytes and its steps fit
+// (entries.s): 1, else 0
+extern "C" int rt_dli_replay(const void* e, PresentInput* c);
+// each handler: its guest address and its log bound (0: not cacheable), translator/emit.py
+struct DliEvalRow {
+    uint16_t handler, bound;
+};
+extern "C" const DliEvalRow dli_eval_table[];
+extern "C" const uint16_t dli_eval_count;
+
+uint32_t g_dliEvaluated = 0;
+uint32_t g_dliReplayed = 0;
+uint32_t g_dliChecked = 0;
+uint32_t g_dliCheckBad = 0;
+
+namespace {
+
+const uint8_t kNmien = 0x4E;            // NMIEN's latch (chips.cpp)
+const uint16_t kVdslst = 0x0200;
+const int kDliLogMax = 32;              // translator/emit.py DLI_LOG_MAX
+const int kDliCacheSteps = 48;          // the steps an entry keeps; a DLI with more runs
+
+// A logged access, as the handler's code writes it through a2 (translator/lower.py, log).
+struct LogEntry {
+    uint8_t* p;
+    uint8_t v;
+    uint8_t store;                      // 0 a read, $FF a store
+};
+static_assert(sizeof(LogEntry) == 6, "the log's entries are the 6 bytes lower.py writes");
+const int kDliStores = 8;               // the stores an entry keeps; a DLI with more runs
+
+// A DLI's last run, as its replay needs it: the reads to compare, the stores to make, the steps
+// to append, the registers their writes leave and their noted steps.
+struct CacheEntry {
+    const void* label;                  // the handler's code, 0: no entry
+    uint8_t nreads, nstores, nsteps, nwrites, nnoted;
+    uint16_t at;                        // PresentInput.at after its steps
+    uint8_t* rp[kDliLogMax];
+    uint8_t rv[kDliLogMax];
+    uint8_t* sp[kDliStores];
+    uint8_t sv[kDliStores];
+    uint32_t step[kDliCacheSteps];      // PresentSteps, even: rt_dli_replay copies longs
+    uint8_t write[2 * kDliCacheSteps];  // register, value
+    uint8_t noted[kDliCacheSteps];      // indexes from the first step
+};
+static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nstores) == 5 &&
+                  offsetof(CacheEntry, nsteps) == 6 && offsetof(CacheEntry, nwrites) == 7 &&
+                  offsetof(CacheEntry, nnoted) == 8 && offsetof(CacheEntry, at) == 10 &&
+                  offsetof(CacheEntry, rp) == 12 && offsetof(CacheEntry, rv) == 140 &&
+                  offsetof(CacheEntry, sp) == 172 && offsetof(CacheEntry, sv) == 204 &&
+                  offsetof(CacheEntry, step) == 212 && offsetof(CacheEntry, write) == 404 &&
+                  offsetof(CacheEntry, noted) == 500,
+              "rt_dli_replay's offsets (entries.s CE_*)");
+CacheEntry s_cache[kPresentMaxDli];
+LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
+
+uint8_t s_line[kPresentMaxDli];         // the frame's DLI scanlines
+uint8_t s_n = 0;                        // their count
+uint8_t s_next = 0;                     // the next to evaluate
+// VDSLST's handler the last DLI found, its label (0: not in dli_eval_table) and its log bound
+uint16_t s_handler = 0;
+const void* s_label = 0;
+uint16_t s_bound = 0;
+
+const DliEvalRow* row(uint16_t handler)
+{
+    for (uint16_t i = 0; i < dli_eval_count; i++)
+        if (dli_eval_table[i].handler == handler)
+            return &dli_eval_table[i];
+    return 0;
+}
+
+// Entry e from a run's log (n entries) and the steps from `first`: false if it does not fit.
+bool fill(CacheEntry& e, int n, uint16_t first)
+{
+    const PresentInput& c = presentCollecting();
+    int ns = c.nsteps - first;
+    if (c.stepOver || ns > kDliCacheSteps)
+        return false;
+    uint8_t nr = 0, nst = 0;
+    for (int i = 0; i < n; i++) {
+        const LogEntry& l = s_log[i];
+        if (!l.store) {
+            e.rp[nr] = l.p;
+            e.rv[nr++] = l.v;
+        } else {
+            if (nst == kDliStores)
+                return false;
+            e.sp[nst] = l.p;
+            e.sv[nst++] = l.v;
+        }
+    }
+    // the registers the writes leave: each register once, at its last value
+    uint8_t nw = 0, nn = 0;
+    const PresentStep* st = &c.step[first];
+    for (int k = 0; k < ns; k++) {
+        e.step[k] = ((const uint32_t*)st)[k];
+        if (presentNoted(st[k]))
+            e.noted[nn++] = (uint8_t)k;
+        if (st[k].kind != kStepWrite)
+            continue;
+        int j = 0;
+        while (j < nw && e.write[2 * j] != st[k].reg)
+            j++;
+        e.write[2 * j] = st[k].reg;
+        e.write[2 * j + 1] = st[k].value;
+        if (j == nw)
+            nw++;
+    }
+    e.nreads = nr;
+    e.nstores = nst;
+    e.nsteps = (uint8_t)ns;
+    e.nwrites = nw;
+    e.nnoted = nn;
+    e.at = c.at;
+    return true;
+}
+
+// The handler's run, into entry e when it is cacheable (else 0) and its run fits.
+void run(const void* label, CacheEntry* e)
+{
+    uint16_t first = presentCollecting().nsteps;
+    LogEntry* end = (LogEntry*)rt_dli_eval_call(label, rt_main_a4 - 3, s_log);
+    if (!e)
+        return;
+    // the entries counted by their 6 bytes (no division: the link audit)
+    uint32_t bytes = (uint32_t)((uint8_t*)end - (uint8_t*)s_log);
+    int n = 0;
+    for (uint32_t b = 0; b < bytes; b += sizeof(LogEntry))
+        n++;
+    if ((uint8_t*)end < (uint8_t*)s_log || n > s_bound || n * (int)sizeof(LogEntry) != (int)bytes)
+        rt_stop_service("the DLIs: a handler's log passed its bound");
+    e->label = fill(*e, n, first) ? label : 0;
+}
+
+#ifdef DLI_CACHE_CHECK
+// The state a DLI's steps change, before and after.
+struct Snap {
+    uint16_t nsteps, at;
+    uint8_t nnoted, notedOver, stepOver;
+    uint8_t regs[0x50], latch[0x50];
+};
+void take(Snap& s)
+{
+    const PresentInput& c = presentCollecting();
+    s.nsteps = c.nsteps;
+    s.at = c.at;
+    s.nnoted = c.nnoted;
+    s.notedOver = c.notedOver;
+    s.stepOver = c.stepOver;
+    for (int i = 0; i < 0x50; i++) {
+        s.regs[i] = c.regs[i];
+        s.latch[i] = rt_chip_latch[i];
+    }
+}
+bool same(const Snap& a, const Snap& b)
+{
+    if (a.nsteps != b.nsteps || a.at != b.at || a.nnoted != b.nnoted ||
+        a.notedOver != b.notedOver || a.stepOver != b.stepOver)
+        return false;
+    for (int i = 0; i < 0x50; i++)
+        if (a.regs[i] != b.regs[i] || a.latch[i] != b.latch[i])
+            return false;
+    return true;
+}
+
+// A replay of e against the handler's run from the same state: the steps, the noted steps, the
+// cycles, the latch, the input's registers and the stores the same. The run's state stays.
+// (static: the evaluation may run on the interrupt's stack)
+Snap s_before, s_replayed, s_ran;
+CacheEntry s_kept;
+PresentStep s_steps[kDliCacheSteps];
+uint16_t s_noted[kPresentNoted];
+uint8_t s_old[kDliStores], s_stored[kDliStores];
+
+bool check(const void* label, CacheEntry& e)
+{
+    PresentInput& c = presentCollecting();
+    take(s_before);
+    for (int i = 0; i < e.nstores; i++)
+        s_old[i] = *e.sp[i];
+    if (!rt_dli_replay(&e, &c))
+        return false;
+    take(s_replayed);
+    for (int k = 0; k < e.nsteps; k++)
+        s_steps[k] = c.step[s_before.nsteps + k];
+    for (int k = s_before.nnoted; k < s_replayed.nnoted; k++)
+        s_noted[k] = c.noted[k];
+    for (int i = 0; i < e.nstores; i++)
+        s_stored[i] = *e.sp[i];
+    // back to the state before, the stores undone in reverse
+    for (int i = e.nstores - 1; i >= 0; i--)
+        *e.sp[i] = s_old[i];
+    c.nsteps = s_before.nsteps;
+    c.at = s_before.at;
+    c.nnoted = s_before.nnoted;
+    c.notedOver = s_before.notedOver;
+    c.stepOver = s_before.stepOver;
+    for (int i = 0; i < 0x50; i++) {
+        c.regs[i] = s_before.regs[i];
+        rt_chip_latch[i] = s_before.latch[i];
+    }
+    s_kept = e;
+    run(label, &e);
+    take(s_ran);
+    bool ok = same(s_replayed, s_ran) && e.label && e.nstores == s_kept.nstores;
+    for (int k = 0; ok && k < s_kept.nsteps; k++) {
+        const PresentStep &a = s_steps[k], &b = c.step[s_before.nsteps + k];
+        ok = a.kind == b.kind && a.reg == b.reg && a.value == b.value && a.cycles == b.cycles;
+    }
+    for (int k = s_before.nnoted; ok && k < s_ran.nnoted; k++)
+        ok = s_noted[k] == c.noted[k];
+    for (int i = 0; ok && i < s_kept.nstores; i++)
+        ok = e.sp[i] == s_kept.sp[i] && *e.sp[i] == s_stored[i];
+    g_dliChecked++;
+    if (!ok)
+        g_dliCheckBad++;
+    return true;
+}
+#endif
+
+// A cached DLI replayed (rt_dli_replay), or with DLI_CACHE_CHECK replayed and checked: false
+// when it must run.
+bool replay(const void* label, CacheEntry& e)
+{
+#if defined(DLI_CACHE_OFF)
+    (void)label;
+    (void)e;
+    return false;                       // the cache off: every DLI runs (a matched measurement)
+#elif defined(DLI_CACHE_CHECK)
+    return check(label, e);
+#else
+    (void)label;
+    return rt_dli_replay(&e, &presentCollecting());
+#endif
+}
+
+}  // namespace
+
+bool dliEvaluates(uint16_t handler)
+{
+    return row(handler) != 0;
+}
+
+void dliEvalBegin(int list)
+{
+    const uint8_t* lines;
+    int n = presentListDlis(list, lines);
+    for (int k = 0; k < n; k++)
+        s_line[k] = lines[k];
+    s_n = (uint8_t)n;
+    s_next = 0;
+}
+
+// The DLIs before an access at cycle `cycle` of scanline `line`: a DLI's handler starts at
+// kPresentDliX0 of its scanline.
+void dliEvalTo(int line, int cycle)
+{
+    while (s_next < s_n) {
+        int L = s_line[s_next];
+        if (L > line || (L == line && cycle < kPresentDliX0))
+            return;
+        uint8_t k = s_next++;
+        if (!(rt_chip_latch[kNmien] & 0x80))
+            continue;                   // no DLI
+        uint16_t v = guestRead16(kVdslst);
+        if (v != s_handler || !s_label) {
+            s_handler = v;
+            s_label = 0;
+            const DliEvalRow* r = row(v);
+            if (!r)
+                continue;               // its copper interrupt runs it
+            if (r->bound > kDliLogMax)
+                rt_stop_service("the DLIs: a handler's log bound passes the runtime's log");
+            s_label = guestLabel(v, kImageGame);
+            if (!s_label)
+                rt_stop_service("the DLIs: VDSLST is no translated handler");
+            s_bound = r->bound;
+        }
+        const void* label = s_label;
+        rt_present_top();
+        PresentInput& c = presentCollecting();
+        CacheEntry* e = s_bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
+        presentDliBegin(kPresentDliX0);
+        if (e && e->label == label && replay(label, *e))
+            g_dliReplayed++;
+        else
+            run(label, e);
+        rt_present_dli();
+        g_dliEvaluated++;
+    }
+}
+
+// Main code's NMIEN write that turns the DLIs on or off (entries.s), at a5: the DLIs before it
+// with NMIEN as it was.
+extern "C" void rt_dli_nmien(uint32_t a5)
+{
+    int line, cycle;
+    clockLine(a5, 0, line, cycle);
+    dliEvalTo(line, cycle);
+}

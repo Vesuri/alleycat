@@ -246,58 +246,135 @@ void objSpan(const Obj& o, int& lo, int& hi)
     hi = x + width < kClockHi ? x + width : kClockHi;
 }
 
+inline bool dmaOn(const uint8_t* regs, const char*& why)
+{
+    if (!((regs[kDmactl] & 0x0C) && (regs[kGractl] & 0x03)))
+        return false;
+    if (!(regs[kDmactl] & 0x10))
+        why = "the collision model: double-line players and missiles (DMACTL bit 4)";
+    else if ((regs[kPmbase] & 0xF8) != 0xA0)
+        why = "the collision model: a PMBASE other than $A0, whose stores it does not see";
+    return true;
+}
+
+// What the walk needs of the frame's input, over its writes so far: a frame's steps and main
+// code's HPOS and SIZE writes are only appended, so each walk takes those since the last one
+// (frameScan). From the top's DMA registers: whether the DMA is on at any write, and a stop;
+// over the writes alone: each object's HPOS extent and widest SIZE.
+struct Scan {
+    const PresentInput* in;     // the input scanned, 0 for none
+    uint16_t frame;             // its frame
+    uint16_t steps;             // its steps and its HPOS and SIZE writes taken: the steps by
+    uint8_t npm;                // index, past its list (over), else by its list (noted)
+    uint8_t noted;
+    uint8_t over;
+    uint8_t top[13];            // the top's HPOS and SIZE registers when taken
+    uint8_t dma[3];             // its DMACTL, GRACTL and PMBASE when taken
+    uint8_t regs[0x50];         // the DMA registers as the top and the steps taken leave them
+    bool on;
+    const char* why;
+    uint8_t xmin[8], xmax[8], width[8];
+};
+Scan s_scan = {};
+
+void scanWrite(Scan& sc, uint8_t reg, uint8_t v)
+{
+    if (reg < 8) {
+        if (v < sc.xmin[reg])
+            sc.xmin[reg] = v;
+        if (v > sc.xmax[reg])
+            sc.xmax[reg] = v;
+    } else if (reg < 12) {
+        uint8_t sz = v & 3;
+        uint8_t w = (uint8_t)(8 << (sz == 3 ? 2 : sz == 1 ? 1 : 0));
+        if (w > sc.width[reg - 8])
+            sc.width[reg - 8] = w;
+    } else {
+        for (int n = 0; n < 4; n++) {
+            uint8_t m = (uint8_t)(2 * kWidth[(v >> (2 * n)) & 3]);
+            if (m > sc.width[4 + n])
+                sc.width[4 + n] = m;
+        }
+    }
+}
+
+void scanStep(Scan& sc, const PresentStep& st)
+{
+    if (st.kind != kStepWrite && st.kind != kStepJump)
+        return;
+    if (st.reg == kDmactl || st.reg == kGractl || st.reg == kPmbase) {
+        sc.regs[st.reg] = st.value;
+        sc.on = dmaOn(sc.regs, sc.why) || sc.on;
+    } else if (st.kind == kStepWrite && st.reg <= 12)
+        scanWrite(sc, st.reg, st.value);
+}
+
+// The scan of `in` up to its writes now: from the start when the input or the top it began with
+// differs.
+void frameScan(const PresentInput& in)
+{
+    Scan& sc = s_scan;
+    const uint8_t dma[3] = {in.top[kDmactl], in.top[kGractl], in.top[kPmbase]};
+    bool same = sc.in == &in && sc.frame == in.frame && sc.steps <= in.nsteps &&
+                sc.npm <= in.npm && sc.over == in.notedOver;
+    for (int i = 0; same && i < 13; i++)
+        same = sc.top[i] == in.top[i];
+    for (int i = 0; same && i < 3; i++)
+        same = sc.dma[i] == dma[i];
+    if (!same) {
+        sc.in = &in;
+        sc.frame = in.frame;
+        sc.over = in.notedOver;
+        sc.steps = 0;
+        sc.noted = 0;
+        sc.npm = 0;
+        for (int i = 0; i < 13; i++)
+            sc.top[i] = in.top[i];
+        for (int i = 0; i < 3; i++)
+            sc.dma[i] = dma[i];
+        sc.regs[kDmactl] = dma[0];
+        sc.regs[kGractl] = dma[1];
+        sc.regs[kPmbase] = dma[2];
+        sc.why = 0;
+        sc.on = dmaOn(sc.regs, sc.why);
+        for (int n = 0; n < 8; n++) {
+            sc.xmin[n] = 0xFF;
+            sc.xmax[n] = 0;
+            sc.width[n] = 0;
+        }
+    }
+    for (; sc.npm < in.npm; sc.npm++)
+        scanWrite(sc, in.pm[sc.npm].reg, in.pm[sc.npm].value);
+    // the steps: those the input noted (present.cpp), or every one past its list
+    if (!in.notedOver) {
+        for (; sc.noted < in.nnoted; sc.noted++)
+            scanStep(sc, in.step[in.noted[sc.noted]]);
+        return;
+    }
+    for (; sc.steps < in.nsteps; sc.steps++)
+        scanStep(sc, in.step[sc.steps]);
+}
+
 // Each object's colour clocks over the whole frame at most, [lo, hi) (0-3 players, 4-7
 // missiles), from the frame's input alone: every value an HPOS or SIZE register takes in the
 // frame is the top's or a write's (main code's or a DLI's), so the extent of HPOS's values at the
-// widest SIZE holds them.
-void frameExtents(const PresentInput& in, int* lo, int* hi)
+// widest SIZE holds them. The writes' part from the scan.
+void frameExtents(const PresentInput& in, const Scan& sc, int* lo, int* hi)
 {
     uint8_t xmin[8], xmax[8], width[8];
     for (int n = 0; n < 8; n++) {
-        xmin[n] = xmax[n] = in.top[n];
-        width[n] = 0;
+        xmin[n] = sc.xmin[n] < in.top[n] ? sc.xmin[n] : in.top[n];
+        xmax[n] = sc.xmax[n] > in.top[n] ? sc.xmax[n] : in.top[n];
+        width[n] = sc.width[n];
     }
-    int nw = in.npm + in.nsteps;
-    for (int k = 0; k <= nw; k++) {
-        // each write, main code's then the DLIs' steps', then the top's SIZE registers
-        uint8_t reg = 0xFF, v = 0;
-        if (k < in.npm) {
-            reg = in.pm[k].reg;
-            v = in.pm[k].value;
-        } else if (k < nw) {
-            const PresentStep& s = in.step[k - in.npm];
-            if (s.kind != kStepWrite || s.reg > 12)
-                continue;
-            reg = s.reg;
-            v = s.value;
-        }
-        if (k == nw) {
-            for (int n = 0; n < 4; n++) {
-                uint8_t sz = in.top[8 + n] & 3;
-                uint8_t w = (uint8_t)(8 << (sz == 3 ? 2 : sz == 1 ? 1 : 0));
-                if (w > width[n])
-                    width[n] = w;
-                uint8_t m = (uint8_t)(2 * kWidth[(in.top[12] >> (2 * n)) & 3]);
-                if (m > width[4 + n])
-                    width[4 + n] = m;
-            }
-        } else if (reg < 8) {
-            if (v < xmin[reg])
-                xmin[reg] = v;
-            if (v > xmax[reg])
-                xmax[reg] = v;
-        } else if (reg < 12) {
-            uint8_t sz = v & 3;
-            uint8_t w = (uint8_t)(8 << (sz == 3 ? 2 : sz == 1 ? 1 : 0));
-            if (w > width[reg - 8])
-                width[reg - 8] = w;
-        } else {
-            for (int n = 0; n < 4; n++) {
-                uint8_t m = (uint8_t)(2 * kWidth[(v >> (2 * n)) & 3]);
-                if (m > width[4 + n])
-                    width[4 + n] = m;
-            }
-        }
+    for (int n = 0; n < 4; n++) {
+        uint8_t sz = in.top[8 + n] & 3;
+        uint8_t w = (uint8_t)(8 << (sz == 3 ? 2 : sz == 1 ? 1 : 0));
+        if (w > width[n])
+            width[n] = w;
+        uint8_t m = (uint8_t)(2 * kWidth[(in.top[12] >> (2 * n)) & 3]);
+        if (m > width[4 + n])
+            width[4 + n] = m;
     }
     for (int n = 0; n < 8; n++) {
         lo[n] = xmin[n] > kClockLo ? xmin[n] : kClockLo;
@@ -364,17 +441,6 @@ bool pairMeets(int a, int b, const uint32_t* rows)
 
 // Whether registers (a frame's top, or as a DLI's write leaves them) turn player or missile DMA
 // on; and a stop if they do with double-line resolution or a PMBASE other than $A0.
-inline bool dmaOn(const uint8_t* regs, const char*& why)
-{
-    if (!((regs[kDmactl] & 0x0C) && (regs[kGractl] & 0x03)))
-        return false;
-    if (!(regs[kDmactl] & 0x10))
-        why = "the collision model: double-line players and missiles (DMACTL bit 4)";
-    else if ((regs[kPmbase] & 0xF8) != 0xA0)
-        why = "the collision model: a PMBASE other than $A0, whose stores it does not see";
-    return true;
-}
-
 // The frame's positions up to `to` (exclusive), walked once each: each pair whose bit is not set
 // yet, over the lines where both its objects may hold bytes.
 const char* walk(int to)
@@ -390,25 +456,13 @@ const char* walk(int to)
     const PresentInput& in = presentCollecting();
     if (in.pmOver)
         return "the presenter: more HPOS and SIZE writes in a frame than it holds";
-    const char* why = 0;
-    bool on = dmaOn(in.top, why);
-    uint8_t regs[0x50];
-    for (int i = 0; i < 0x50; i++)
-        regs[i] = in.top[i];
-    for (uint16_t k = 0; k < in.nsteps; k++) {
-        const PresentStep& s = in.step[k];
-        if ((s.kind != kStepWrite && s.kind != kStepJump) ||
-            (s.reg != kDmactl && s.reg != kGractl && s.reg != kPmbase))
-            continue;
-        regs[s.reg] = s.value;
-        on = dmaOn(regs, why) || on;
-    }
-    if (why || !on)
-        return why;
+    frameScan(in);
+    if (s_scan.why || !s_scan.on)
+        return s_scan.why;
     // each object's colour clocks over the frame, from the input; the pairs whose bit is not
     // set yet and whose clocks meet, and the objects they need
     int xlo[8], xhi[8];
-    frameExtents(in, xlo, xhi);
+    frameExtents(in, s_scan, xlo, xhi);
     uint8_t pp = 0, need = 0;   // player pairs (kPairP, kPairQ)
     uint16_t mp = 0;            // missile k and player p: bit 4k + p
     for (int k = 0; k < 6; k++) {
@@ -456,7 +510,7 @@ const char* walk(int to)
         if (!any)
             continue;
         if (!begun) {
-            why = presentPmBegin(in);
+            const char* why = presentPmBegin(in);
             if (why)
                 return why;
             begun = true;
@@ -478,10 +532,19 @@ const char* walk(int to)
 
 }  // namespace
 
-void collideAt(int line) { accessAt(line); }
+void (*g_collideBefore)(int line, int cycle) = 0;
+
+void collideAt(int line)
+{
+    if (g_collideBefore)
+        g_collideBefore(line, 0);
+    accessAt(line);
+}
 
 void collideStore(uint16_t addr, int line)
 {
+    if (g_collideBefore)
+        g_collideBefore(line, 0);
     rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));
     accessAt(line);
     collideKeep(addr);
@@ -507,6 +570,8 @@ void collideKeep(uint16_t addr)
 
 void collideClear(int line, int cycle)
 {
+    if (g_collideBefore)
+        g_collideBefore(line, cycle);
     int to = drawnBefore(line, cycle);
     if (to > s_walked)
         s_walked = to;
@@ -517,6 +582,8 @@ void collideClear(int line, int cycle)
 
 uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
 {
+    if (g_collideBefore)
+        g_collideBefore(line, cycle);
     why = walk(drawnBefore(line, cycle));
     g_collideStats.reads++;
     return reg < 0x0C ? s_mp[reg - 0x08] : s_pp[reg - 0x0C];
@@ -524,6 +591,8 @@ uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
 
 const char* collideFrame()
 {
+    if (g_collideBefore)
+        g_collideBefore(kLines, 0);
     const char* why = walk(kLines);
     for (uint16_t k = 0; k < rt_coll_n; k++)
         rt_coll_valid[rt_coll_list[k]] = 0;

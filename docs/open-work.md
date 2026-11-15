@@ -28,13 +28,19 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       region in `presentTimeDli`.
     - Accept: random-121's love-screen frames match atari800 in `make test-present`, every
       pixel, and every DLI instruction of them in `tests/dli_timing.py`.
-28. **DLIs on the copper** (O14, [translator design](translator-design.md) T17). The
-    copper-interrupt delivery costs about 14,500 A500 cycles a DLI (MEASURED: an FS-UAE profile
-    of 20 alley fields, 300 frames after play): the interrupt's entry, `guestLabel`, the step
-    recording at about 1,100 cycles a write. With 25 DLIs an alley frame that is about 2.5
-    frames of the A500, and main code gets no cycles (no translated main code in the profile).
-    - Build the band generators in the translator, the read sets and main code's keeps into
-      them, the lazy evaluation, and the fallback to the copper interrupt (T17).
+28. **DLIs on the copper** (O14, [translator design](translator-design.md) T17). Built: the
+    handlers run as band generators outside any interrupt, lazily (at collision accesses,
+    NMIEN and the VBI); their timed writes append steps from assembly; a per-DLI cache replays a
+    DLI whose logged reads are unchanged (T17 point 5); a handler the translator cannot evaluate
+    keeps the copper interrupt. MEASURED (FS-UAE profiles of 20 alley fields at play+60, the
+    same run built with and without the cache): all 25 DLIs a frame replay, and the DLIs cost
+    about 79,000 A500 cycles a frame against about 272,000 without the cache. The VBI then
+    comes every field instead of every 2.5, and the runtime fills the field: the DLIs (the
+    replay about 1,300 cycles a DLI, `dliEvalTo` about 900, `presentDliBegin` about 700), the
+    collision walk about 20,000 a frame, the OS's VBI about 8,000. Main code gets about 1,500
+    cycles a frame (1%; without the cache about 19,000 in a frame of 2.5 fields).
+    - Cut the DLI path's cost per DLI and the walk's; build the read sets and main code's keeps
+      into them (T17 point 4).
     - Accept: `make test-present` and `tests/dli_timing.py` as now, from generated steps; the
       alley's profile on the A500 shows main code running; item 22's tapes reach their
       milestones.

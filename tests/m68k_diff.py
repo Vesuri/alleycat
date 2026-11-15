@@ -62,6 +62,7 @@ G = {"G_V": STATE, "G_D": STATE + 1, "G_I": STATE + 2}
 DIRTY = STATE + 0x100
 INTENA = STATE + 0x80            # rt_intena (T13's masked shifts): a word the case checks
 NATIVE = 0x0E8000                # native stack top
+DLILOG = 0x0F8000                # a2: a cacheable DLI handler's access log (T17 point 5)
 STUB = 0x0D0000
 CODE = 0x200000
 BATCH = 800

@@ -45,6 +45,7 @@
 	xdef	gtia_w_sizep2_t
 	xdef	gtia_w_sizep3_t
 	xdef	rt_chip_wx_t
+	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -160,8 +161,9 @@
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin,rt_in_consol,rt_passes
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
-	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx
+	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx,rt_present_cur
 	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
+	xref	rt_dli_nmien
 	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
 	xref	rt_coll_dirty
 
@@ -473,6 +475,7 @@ rt_level3:
 	beq.s	.i
 	bset	#2,d7
 .i:	move.b	d7,(a0)
+	move.l	VB_A4(a2),rt_main_a4	; the interrupted S, for the DLIs evaluated now (T17)
 	move.l	a2,-(a7)
 	jsr	rt_vbi_service
 	movea.l	(a7)+,a2
@@ -621,6 +624,50 @@ rt_level3:
 	move.b	rt_dli_vbi,g_inVbi
 	jsr	rt_present_dli
 	bra.w	.back
+
+;; rt_dli_eval_call(label, s, log): a DLI's handler run outside any interrupt, as its band
+; generator (dlieval.cpp, docs/translator-design.md T17), C-callable; returns the log's end. The
+; handler starts with constants: A, X and Y 0, N set, V clear, Z from A AND $9F, I set, D clear,
+; C clear, a4 the guest's S given, a5 and rt_dli_a5 0 for its timed writes' count, and a2 the
+; log a cacheable handler's code writes (T17 point 5). G_V, G_D, G_I, g_inVbi and g_inDli are
+; kept for the caller.
+rt_dli_eval_call:
+	movem.l	d2-d7/a2-a6,-(a7)
+	movea.l	48(a7),a1		; the label (after the return and 11 registers)
+	movea.l	52(a7),a4		; the guest's S
+	movea.l	56(a7),a2		; the log
+	move.b	G_V,-(a7)
+	move.b	G_D,-(a7)
+	move.b	G_I,-(a7)
+	move.b	g_inVbi,-(a7)
+	move.b	g_inDli,-(a7)
+	move.l	rt_dli_a5,-(a7)
+	movea.l	rt_guest,a6
+	adda.l	#$8000,a6
+	moveq	#0,d0
+	moveq	#0,d1
+	moveq	#0,d2
+	moveq	#-$61,d3		; N: NMIST $9F
+	moveq	#0,d4			; Z: A AND $9F, 0
+	moveq	#0,d5
+	sf	G_V
+	sf	G_D
+	st	G_I
+	sf	g_inVbi
+	st	g_inDli
+	suba.l	a5,a5
+	clr.l	rt_dli_a5
+	move.w	#0,ccr			; X, C clear
+	jsr	(a1)
+	move.l	a2,d0			; the log's end
+	move.l	(a7)+,rt_dli_a5
+	move.b	(a7)+,g_inDli
+	move.b	(a7)+,g_inVbi
+	move.b	(a7)+,G_I
+	move.b	(a7)+,G_D
+	move.b	(a7)+,G_V
+	movem.l	(a7)+,d2-d7/a2-a6
+	rts
 
 ; The level-1 and level-2 autovectors while the machine is taken (Takeover.cpp): exec's handler,
 ; entered as from the interrupt, returns here; on the way back to guest code (user mode) the VBI
@@ -877,19 +924,225 @@ TLATCH	macro		; \1 the untimed entry, \2 the latch index
 antic_w_wsync_t:
 	movem.l	d0-d1,-(a7)
 	move.l	#4<<16|$4a<<8,d0
-dli_record:				; d0 the cycles and the index, d7.b the value; d0-d1 saved
-	move.b	d7,d0
-	move.l	d0,-(a7)
-	move.l	a5,d0
-	sub.l	rt_dli_a5,d0
+; The collecting frame's input (present.cpp's PresentInput, rt_present_cur), at the offsets
+; present.cpp checks.
+PI_REGS		equ	$50
+PI_STEP		equ	$160
+PI_NSTEPS	equ	$1960
+PI_AT		equ	$1962
+PI_DLIS		equ	$1964
+PI_NNOTED	equ	$1c6a
+PI_NOTEDOVER	equ	$1c6b
+PI_NOTED	equ	$1c6c
+PI_NOTEDMAX	equ	64
+PI_MAXDLI	equ	32
+PI_STEPS	equ	1536
+;; dli_record: as present.cpp's rt_present_dli_w. The write's end is a5 - rt_dli_a5 - d6.w; it
+; starts `cycles` before (at 0 if that is earlier); a gap since the running DLI's last step
+; becomes runs of at most 255 cycles, then the write's step (WSYNC's for index $4A), and the
+; register the jumps compare with. Appended here while the steps have room for the longest gap
+; (PI_WORST: 257 runs and the step); nearer their end rt_present_dli_w appends and marks the
+; overflow.
+PI_WORST	equ	258
+dli_record:				; d0 the cycles << 16 | the index << 8, d7.b the value; d0-d1 saved
+	move.b	d7,d0			; d0: 0, cycles, index, value
+	movem.l	d2/a0-a1,-(a7)
+	movea.l	rt_present_cur,a0
+	cmpi.b	#PI_MAXDLI,PI_DLIS(a0)
+	bhs.w	.out
+	moveq	#0,d2
+	move.w	PI_NSTEPS(a0),d2
+	cmp.w	#PI_STEPS-PI_WORST,d2
+	bhi.w	.slow
+	lea	PI_STEP(a0),a1
+	add.w	d2,d2
+	add.w	d2,d2
+	adda.l	d2,a1			; the next step
+	move.l	a5,d1
+	sub.l	rt_dli_a5,d1
+	sub.w	d6,d1			; less d6.w, as a long
+	bcc.s	.end
+	sub.l	#$10000,d1
+.end:	swap	d0			; d0: index, value, 0, cycles
+	sub.w	d0,d1			; at: the end less the cycles, as a long, 0 if below
+	bcc.s	.at
+	sub.l	#$10000,d1
+	bcc.s	.at
 	moveq	#0,d1
-	move.w	d6,d1
-	sub.l	d1,d0
-	move.l	d0,-(a7)
-	jsr	rt_present_dli_w
-	addq.l	#8,a7
+.at:	move.w	d1,d2
+	sub.w	PI_AT(a0),d2
+	bls.s	.step			; no gap
+	move.w	d1,PI_AT(a0)
+.gap:	cmp.w	#255,d2
+	bls.s	.last
+	move.l	#255,(a1)+		; kStepRun, 255 cycles
+	sub.w	#255,d2
+	bra.s	.gap
+.last:	and.l	#$ff,d2
+	move.l	d2,(a1)+
+.step:	add.w	d0,PI_AT(a0)
+	move.l	d0,d2
+	swap	d2
+	lsl.l	#8,d2			; cycles, index, value, 0
+	move.b	d0,d2			; cycles, index, value, cycles
+	and.l	#$00ffffff,d2
+	swap	d0
+	lsr.w	#8,d0			; the index (the entry restores d0)
+	cmp.b	#$4a,d0
+	beq.s	.wsync
+	or.l	#2<<24,d2		; kStepWrite
+	move.b	d7,PI_REGS(a0,d0.w)
+	cmp.b	#12,d0			; the steps the collision model reads: HPOS, SIZE,
+	bls.s	.note			; DMACTL, GRACTL and PMBASE (present.cpp, noted)
+	cmp.b	#$1d,d0
+	beq.s	.note
+	cmp.b	#$40,d0
+	beq.s	.note
+	cmp.b	#$47,d0
+	beq.s	.note
+	bra.s	.put
+.note:	bset	#7,d0
+	bra.s	.put
+.wsync:	or.l	#3<<24,d2		; kStepWsync
+.put:	move.l	d2,(a1)+
+	move.l	a1,d2
+	sub.l	a0,d2
+	sub.w	#PI_STEP,d2
+	lsr.w	#2,d2
+	move.w	d2,PI_NSTEPS(a0)
+	tst.b	d0
+	bpl.s	.out
+	subq.w	#1,d2			; the step's index
+	moveq	#0,d1
+	move.b	PI_NNOTED(a0),d1
+	cmp.b	#PI_NOTEDMAX,d1
+	bhs.s	.full
+	addq.b	#1,PI_NNOTED(a0)
+	add.w	d1,d1
+	lea	PI_NOTED(a0),a1
+	move.w	d2,(a1,d1.w)
+	bra.s	.out
+.full:	move.b	#1,PI_NOTEDOVER(a0)
+.out:	movem.l	(a7)+,d2/a0-a1
 	movem.l	(a7)+,d0-d1
 	rts
+.slow:	move.l	d0,-(a7)
+	move.l	a5,d1
+	sub.l	rt_dli_a5,d1
+	moveq	#0,d2
+	move.w	d6,d2
+	sub.l	d2,d1
+	move.l	d1,-(a7)
+	jsr	rt_present_dli_w
+	addq.l	#8,a7
+	bra.s	.out
+;; rt_dli_replay(e, c): a cached DLI replayed into input c, C-callable (dlieval.cpp's CacheEntry
+; at the offsets it checks; docs/translator-design.md T17 point 5). d0 1 when every read of e
+; finds its byte and its steps fit: then its steps appended, the registers its writes leave into
+; the latch and c's registers, its noted steps noted (to PI_NOTEDMAX, then the overflow), c's
+; cycles at its end, and its stores made. Else d0 0 and nothing changed. With DLI_CACHE_PLANT
+; c's cycles are left one late (the check build's plant).
+CE_NREADS	equ	4
+CE_NSTORES	equ	5
+CE_NSTEPS	equ	6
+CE_NWRITES	equ	7
+CE_NNOTED	equ	8
+CE_AT		equ	10
+CE_RP		equ	12
+CE_RV		equ	140
+CE_SP		equ	172
+CE_SV		equ	204
+CE_STEP		equ	212
+CE_WRITE	equ	404
+CE_NOTED	equ	500
+rt_dli_replay:
+	movem.l	d2-d3/a2-a4,-(a7)
+	movea.l	24(a7),a0		; e (after the return and 5 registers)
+	movea.l	28(a7),a1		; c
+	moveq	#0,d1
+	move.b	CE_NREADS(a0),d1
+	beq.s	.fits
+	lea	CE_RP(a0),a2
+	lea	CE_RV(a0),a3
+	subq.w	#1,d1
+.read:	movea.l	(a2)+,a4
+	move.b	(a4),d0
+	cmp.b	(a3)+,d0
+	dbne	d1,.read
+	bne.w	.miss
+.fits:	moveq	#0,d1
+	move.b	CE_NSTEPS(a0),d1
+	move.w	PI_NSTEPS(a1),d2	; the first step's index
+	move.w	d2,d0
+	add.w	d1,d0
+	cmp.w	#PI_STEPS,d0
+	bhi.w	.miss
+	move.w	d0,PI_NSTEPS(a1)
+	moveq	#0,d3
+	move.w	d2,d3
+	lsl.l	#2,d3
+	lea	PI_STEP(a1),a2
+	adda.l	d3,a2
+	lea	CE_STEP(a0),a3
+	subq.w	#1,d1
+	bmi.s	.writes
+.copy:	move.l	(a3)+,(a2)+
+	dbra	d1,.copy
+.writes:
+	moveq	#0,d1
+	move.b	CE_NWRITES(a0),d1
+	beq.s	.noted
+	lea	CE_WRITE(a0),a3
+	lea	rt_chip_latch,a4
+	lea	PI_REGS(a1),a2
+	subq.w	#1,d1
+	moveq	#0,d0
+.w:	move.b	(a3)+,d0
+	move.b	(a3)+,d3
+	move.b	d3,(a4,d0.w)
+	move.b	d3,(a2,d0.w)
+	dbra	d1,.w
+.noted:	moveq	#0,d1
+	move.b	CE_NNOTED(a0),d1
+	beq.s	.at
+	lea	CE_NOTED(a0),a3
+	moveq	#0,d0
+	move.b	PI_NNOTED(a1),d0
+	lea	PI_NOTED(a1),a2
+	adda.w	d0,a2
+	adda.w	d0,a2
+	subq.w	#1,d1
+.n:	cmp.b	#PI_NOTEDMAX,d0
+	bhs.s	.over
+	moveq	#0,d3
+	move.b	(a3)+,d3
+	add.w	d2,d3
+	move.w	d3,(a2)+
+	addq.b	#1,d0
+	dbra	d1,.n
+	bra.s	.nend
+.over:	move.b	#1,PI_NOTEDOVER(a1)
+.nend:	move.b	d0,PI_NNOTED(a1)
+.at:	move.w	CE_AT(a0),PI_AT(a1)
+	ifd	DLI_CACHE_PLANT
+	addq.w	#1,PI_AT(a1)
+	endif
+	moveq	#0,d1
+	move.b	CE_NSTORES(a0),d1
+	beq.s	.done
+	lea	CE_SP(a0),a2
+	lea	CE_SV(a0),a3
+	subq.w	#1,d1
+.s:	movea.l	(a2)+,a4
+	move.b	(a3)+,(a4)
+	dbra	d1,.s
+.done:	moveq	#1,d0
+	movem.l	(a7)+,d2-d3/a2-a4
+	rts
+.miss:	moveq	#0,d0
+	movem.l	(a7)+,d2-d3/a2-a4
+	rts
+
 ; A DLI's indexed chip store (STA abs,X or abs,Y: 5 cycles): d6.w the address, d6's upper word
 ; the count after it. The register's entry, then rt_present_dli_wx places or refuses it.
 rt_chip_wx_t:
@@ -912,9 +1165,28 @@ rt_chip_wx_t:
 	movem.l	(a7)+,d0-d1
 	rts
 
-; NMIEN: the VBI's and the DLIs' gates read the latch (VbiDelivery.cpp).
+; NMIEN: the VBI's and the DLIs' gates read the latch (VbiDelivery.cpp). Main code's write
+; that turns the DLIs on or off evaluates the DLIs before it first (dlieval.cpp, T17), with the
+; VBI masked.
 antic_w_nmien:
-	move.b	d7,rt_chip_latch+$4e
+	move.l	d0,-(a7)
+	move.b	rt_chip_latch+$4e,d0
+	eor.b	d7,d0
+	bpl.s	.set			; bit 7 unchanged
+	tst.b	g_inVbi
+	bne.s	.set
+	tst.b	g_inDli
+	bne.s	.set
+	movem.l	d1/d7/a0-a1,-(a7)
+	move.w	#$4000,rt_intena
+	move.l	a4,rt_main_a4
+	move.l	a5,-(a7)
+	jsr	rt_dli_nmien
+	addq.l	#4,a7
+	move.w	#$c000,rt_intena
+	movem.l	(a7)+,d1/d7/a0-a1
+.set:	move.b	d7,rt_chip_latch+$4e
+	move.l	(a7)+,d0
 	rts
 
 ; ---- the collision model's entries (collide.cpp; clock.cpp's rt_collide_*) ------------------
@@ -979,6 +1251,7 @@ rt_pm_store:
 .kept:	movem.l	(a7)+,d1/a0
 	bra.s	.done
 .c:	movem.l	d1/a0-a1,-(a7)
+	move.l	a4,rt_main_a4
 	moveq	#0,d0
 	move.w	d6,d0
 	move.l	d0,-(a7)
@@ -996,6 +1269,7 @@ rt_pm_store:
 COLLR	macro		; \1 entry, \2 the register (GTIA $08-$0F): its value back in d7.b
 \1:	movem.l	d0-d1,-(a7)
 	move.w	#$4000,rt_intena
+	move.l	a4,rt_main_a4
 	moveq	#0,d0
 	move.w	d6,d0
 	move.l	d0,-(a7)
@@ -1019,6 +1293,7 @@ COLLR	macro		; \1 entry, \2 the register (GTIA $08-$0F): its value back in d7.b
 gtia_w_hitclr:
 	movem.l	d0-d1,-(a7)
 	move.w	#$4000,rt_intena
+	move.l	a4,rt_main_a4
 	moveq	#0,d0
 	move.w	d6,d0
 	move.l	d0,-(a7)
@@ -1297,6 +1572,7 @@ rt_vbi_native:	ds.b	1		; the presenter runs: no guest register is live
 rt_vbi_nested:	ds.b	1		; a VBI in the presenter's conversions runs
 	even
 rt_dli_a5:	ds.l	1		; a5 at the DLI handler's start
+rt_main_a4:	ds.l	1		; the guest's S (a4) at the last entry that may evaluate DLIs (T17)
 rt_dli_irq:	ds.b	1		; rt_in_irq and g_inVbi as the DLI found them
 rt_dli_vbi:	ds.b	1
 	even
@@ -1307,5 +1583,6 @@ rt_irq_owed:	ds.w	1		; INTENA's VERTB and COPER, owed to guest code (rt_level12)
 rt_vbi_regs:	ds.l	1		; a7 after the VBI's delivery saved the registers
 g_vbiLate:	ds.l	1		; VBIs in the presenter's conversions: their frames dropped
 ; the last value written to each register, by its page offset: GTIA $00-$1F, POKEY $20-$2F,
-; PIA $30-$33, ANTIC $40-$4F
+; PIA $30-$33, ANTIC $40-$4F; even, for present.cpp's word and long compares
+	even
 rt_chip_latch:	ds.b	$50

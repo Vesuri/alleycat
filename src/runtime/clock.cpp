@@ -197,6 +197,11 @@ static void frameLine(GuestTime t, int& line, int& cycle)
     cycle = f - l * kLine;
 }
 
+void clockLine(uint32_t a5, uint16_t d6, int& line, int& cycle)
+{
+    frameLine(guestTime(a5, d6), line, cycle);
+}
+
 // rt_pm_store's slow path: a store into PM memory ($A300-$A7FF) at a5 (its block's end, as an
 // HPOS write's) when a5 has reached rt_coll_next, or into a row ANTIC has fetched this frame.
 // Past rt_coll_next, the scanline is found again and rt_coll_next set to where guest time

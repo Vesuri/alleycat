@@ -48,6 +48,7 @@ CXX_SRCS := \
     $(RUNTIME)/chips.cpp \
     $(RUNTIME)/clock.cpp \
     $(RUNTIME)/collide.cpp \
+    $(RUNTIME)/dlieval.cpp \
     $(RUNTIME)/labels.cpp \
     $(RUNTIME)/os.cpp \
     $(RUNTIME)/present.cpp \
@@ -119,6 +120,11 @@ $(OUT).elf: $(OBJECTS) $(REPO)/tools/link_audit.sh
 obj/%.o: %.cpp
 	$(CC) $(CPPFLAGS) -c -o $@ $<
 
+# DLI_CACHE=-DDLI_CACHE_CHECK checks every replay of the DLIs' cache against the handler's run,
+# and with -DDLI_CACHE_PLANT too, its plant; -DDLI_CACHE_OFF runs every DLI (dlieval.cpp, entries.s; remove obj/dlieval.o,
+# obj/entries.o and obj/main.o after a change).
+obj/dlieval.o obj/main.o: CPPFLAGS += $(DLI_CACHE)
+
 obj/atr.o: $(REPO)/manifest/originals.sha256
 obj/atr.o: CPPFLAGS += -DALLEYCAT_ATR_SHA256='"$(ATR_SHA256)"'
 
@@ -139,7 +145,7 @@ $(FRAMEWORK_ASM_OBJS): obj/%.o: %.s
 	$(VASM) $(VASMFLAGS) -o $@ $<
 
 $(RUNTIME_ASM_OBJS): obj/%.o: %.s
-	$(VASM) $(RUNTIME_VASMFLAGS) -o $@ $<
+	$(VASM) $(RUNTIME_VASMFLAGS) $(DLI_CACHE) -o $@ $<
 
 clean:
 	rm -rf obj out

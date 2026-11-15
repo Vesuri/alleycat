@@ -112,6 +112,8 @@ class Ctx:
     stop: str | None = None                    # a stops.csv site
     atomic: bool = False                       # T13: a shift that touches the interrupt
                                                # footprint twice runs with interrupts masked
+    log: bool = False                          # T17 point 5: a cacheable DLI handler's code
+                                               # logs its operand accesses through a2
 
 
 @dataclass
@@ -384,6 +386,7 @@ class Body:
             use(self.emit, "d7")
             return
         if k != "checked":
+            self.log(k, op, False)
             use(self.emit, op)
             return
         hit, back = self.local(), self.local()
@@ -449,8 +452,28 @@ class Body:
             raise LowerError(f"${self.i.addr:04X}: {self.i.text()}: a read-modify-write of the "
                              f"chips or through a run-time address")
         self.pm_store(k)
+        self.log(k, ea, False)
         op(ea)
         return k
+
+    def log(self, k: str, op: str, store: bool) -> None:
+        """T17 point 5: a cacheable DLI handler's access logged through a2, 6 bytes: the host
+        address, the byte (before a read, after a store) and 0 for a read, $FF for a store."""
+        if not self.ctx.log:
+            return
+        if k not in ("const", "index", "zpi"):
+            raise LowerError(f"${self.i.addr:04X}: {self.i.text()}: a logged access by a "
+                             f"{k} operand (T17 point 5)")
+        lines = [f"lea\t{op},a1", "move.l\ta1,(a2)+", "move.b\t(a1),(a2)+",
+                 f"{'st' if store else 'sf'}\t(a2)+"]
+        if store:
+            e = Effect()
+            for ln in lines:
+                e = union(e, effects("\t" + ln))
+            preserve(self.fs, {f: e for f in self.defined & set(self.ctx.live)}, self.emit)
+        for ln in lines:
+            self.emit(ln)
+        self.stats["DLI access logged"] += 1
 
     def pm_store(self, k: str) -> None:
         """T9: before a store that may hit PM memory, rt_pm_store with its address in d6.w, so
@@ -471,9 +494,13 @@ class Body:
 
     def marks(self, k: str) -> None:
         """T9: mark the dirty lines of a store that may hit display memory, after the store.
-        A flag this instruction defined and the mark would clobber is saved first."""
+        A flag this instruction defined and the mark would clobber is saved first. A logged
+        store (T17 point 5) is logged first."""
         i = self.i
         m, o = i.mode, i.operand
+        if self.ctx.log and k != "chip":
+            self.log(k, {"const": guest(o), "index": f"(0,a0,{INDEX.get(m, '')}.w)",
+                         "zpi": "(0,a6,d7.w)"}.get(k, ""), True)
         lines = []
         if k == "const" and mark_range(o, o):
             lines = [f"st\trt_dirty+{hx(o >> MARK_SHIFT)}"]

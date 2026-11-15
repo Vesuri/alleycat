@@ -168,6 +168,16 @@ static void report(uint16_t kind)
     outHex(g_presentStats.converted, 6);
     out(" dlis=");
     outHex(g_dliCount, 6);
+    out(" evaluated=");
+    outHex(g_dliEvaluated, 6);
+    out(" replayed=");
+    outHex(g_dliReplayed, 6);
+#ifdef DLI_CACHE_CHECK
+    out(" checked=");
+    outHex(g_dliChecked, 6);
+    out(" differed=");
+    outHex(g_dliCheckBad, 6);
+#endif
     out(" requests=");
     outHex(g_presentStats.dlis, 2);
     out(" changes=");
@@ -277,6 +287,7 @@ int main()
             displayStart();
             audioStart();
             inputStart();
+            g_collideBefore = dliEvalTo;    // the DLIs as band generators (T17)
             uint16_t kind = rt_run(label);
             inputStop();
             audioStop();

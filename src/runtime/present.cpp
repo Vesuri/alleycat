@@ -57,6 +57,8 @@
 //   double-width player and a missile on one line, double-line resolution, a PMBASE the
 //   translator does not mark (T9).
 
+#include <stddef.h>
+
 #include "runtime.h"
 #include "palette.h"
 
@@ -67,12 +69,25 @@
 #pragma GCC optimize("no-tree-loop-distribute-patterns")
 #endif
 
-extern "C" uint8_t rt_chip_latch[0x50];
+// even (entries.s): presentDliBegin compares it by words and longs
+extern "C" uint8_t rt_chip_latch[0x50] __attribute__((aligned(2)));
 
 PresentTarget g_present = {};
 PresentInput g_presentIn[2] = {};
-uint8_t g_presentCollect = 0;
+PresentInput* rt_present_cur = &g_presentIn[0];
+// entries.s's dli_record (PI_*)
+static_assert(offsetof(PresentInput, regs) == 0x50, "PI_REGS");
+static_assert(offsetof(PresentInput, step) == 0x160, "PI_STEP");
+static_assert(offsetof(PresentInput, nsteps) == 0x1960, "PI_NSTEPS");
+static_assert(offsetof(PresentInput, at) == 0x1962, "PI_AT");
+static_assert(offsetof(PresentInput, dlis) == 0x1964, "PI_DLIS");
+static_assert(offsetof(PresentInput, nnoted) == 0x1C6A, "PI_NNOTED");
+static_assert(offsetof(PresentInput, notedOver) == 0x1C6B, "PI_NOTEDOVER");
+static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 64, "PI_NOTED");
+static_assert(sizeof(PresentStep) == 4 && kPresentMaxDli == 32 && kPresentDliSteps == 1536,
+              "dli_record's sizes");
 PresentStats g_presentStats = {};
+bool g_presentDliIrq = true;
 PresentChange g_presentChanges[kPresentMaxChanges];
 
 namespace {
@@ -209,6 +224,9 @@ uint8_t s_ir[kLines];
 uint8_t s_fetched[kLines];
 // The DLIs' scanlines, and how many the walk found.
 uint8_t s_dliAt[kPresentLines];
+// each copper list's DLI scanlines, as emitCopper made it
+uint8_t s_listDli[kPresentLists][kPresentMaxDli];
+uint8_t s_listDlis[kPresentLists];
 uint8_t s_sigReq;
 // A DLI's steps' scanlines and first cycles (presentTimeDli's, for placeDlis)
 uint16_t s_tLine[kPresentDliSteps];
@@ -1224,6 +1242,10 @@ void setColours(int line, const uint8_t* regs, bool all)
 const char* emitCopper(int list, bool on)
 {
     const PresentInput& in = *s_in;
+    // the DLIs' scanlines this list makes, for their evaluation while the copper runs it (T17)
+    for (uint8_t k = 0; k < s_sigReq && k < kPresentMaxDli; k++)
+        s_listDli[list][k] = s_dliAt[k];
+    s_listDlis[list] = s_sigReq;
     s_cop = g_present.copper[list];
     s_copEnd = s_cop + kPresentCopperWords - 2;
     s_copLine = -1;
@@ -1295,8 +1317,10 @@ const char* emitCopper(int list, bool on)
             setColours(s, cu.regs, false);
         }
         if (dli) {
-            waitLine(s);
-            MOVE(kIntreq, 0x8010);
+            if (g_presentDliIrq) {      // the handler runs at a copper interrupt
+                waitLine(s);
+                MOVE(kIntreq, 0x8010);
+            }
             req++;
         }
     }
@@ -1315,12 +1339,29 @@ const char* emitCopper(int list, bool on)
 // SIZE, which main code's writes carry with their lines; a list, which each DLI's start checks.
 const uint8_t kJumpRegs[] = {0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
                              kDmactl, kChactl, kHscrol, kVscrol, kPmbase, kChbase};
+static_assert(sizeof kJumpRegs == 18 && kDmactl == 0x40 && kChactl == 0x41 && kHscrol == 0x44 &&
+                  kVscrol == 0x45 && kPmbase == 0x47 && kChbase == 0x49,
+              "presentDliBegin's compare covers kJumpRegs");
+
+// A step the collision model reads (PresentInput.noted).
+inline bool noted(uint8_t kind, uint8_t reg)
+{
+    if (reg == kDmactl || reg == kGractl || reg == kPmbase)
+        return kind == kStepWrite || kind == kStepJump;
+    return kind == kStepWrite && reg <= 12;
+}
 
 void addStep(PresentInput& c, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles)
 {
     if (c.nsteps == kPresentDliSteps) {
         c.stepOver = 1;
         return;
+    }
+    if (noted(kind, reg)) {
+        if (c.nnoted == kPresentNoted)
+            c.notedOver = 1;
+        else
+            c.noted[c.nnoted++] = c.nsteps;
     }
     PresentStep& s = c.step[c.nsteps++];
     s.kind = kind;
@@ -1352,6 +1393,17 @@ void presentDliBegin(uint8_t x0)
     d.n = 0;
     d.x0 = x0;
     c.at = 0;
+    // most DLIs find no register changed: the registers compared as words and longs first (the
+    // latch and PresentInput.regs are even: entries.s, the 68000's words and longs)
+    const uint8_t* l = rt_chip_latch;
+    const uint8_t* g = c.regs;
+    typedef const uint32_t L32;
+    typedef const uint16_t L16;
+    if (*(L32*)(l + 0x12) == *(L32*)(g + 0x12) && *(L32*)(l + 0x16) == *(L32*)(g + 0x16) &&
+        *(L32*)(l + 0x1A) == *(L32*)(g + 0x1A) && *(L16*)(l + kDmactl) == *(L16*)(g + kDmactl) &&
+        *(L16*)(l + kHscrol) == *(L16*)(g + kHscrol) && l[kPmbase] == g[kPmbase] &&
+        l[kChbase] == g[kChbase])
+        return;
     for (uint8_t i = 0; i < sizeof kJumpRegs; i++) {
         uint8_t r = kJumpRegs[i], v = rt_chip_latch[r];
         if (v != c.regs[r]) {
@@ -1362,6 +1414,8 @@ void presentDliBegin(uint8_t x0)
 }
 
 extern "C" void rt_present_dli_begin() { presentDliBegin(kPresentDliX0); }
+
+bool presentNoted(const PresentStep& s) { return noted(s.kind, s.reg); }
 
 void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles)
 {
@@ -1461,12 +1515,15 @@ void presentRestart()
     c.pmOver = 0;
     c.stepOver = 0;
     c.shown = 0;
+    c.frame++;
+    c.nnoted = 0;
+    c.notedOver = 0;
 }
 
 void presentSwap()
 {
-    s_in = &presentCollecting();
-    g_presentCollect ^= 1;
+    s_in = rt_present_cur;
+    rt_present_cur = rt_present_cur == &g_presentIn[0] ? &g_presentIn[1] : &g_presentIn[0];
     presentRestart();
 }
 
@@ -1735,6 +1792,16 @@ void presentConvert()
     s_npend = 0;
     for (uint8_t i = 0; i < n && !s_abort; i++)
         convert(s_pend[i].first, s_pend[i].h, s_pend[i].key);
+}
+
+int presentListDlis(int list, const uint8_t*& lines)
+{
+    if (list < 0 || list >= kPresentLists) {
+        lines = 0;
+        return 0;
+    }
+    lines = s_listDli[list];
+    return s_listDlis[list] < kPresentMaxDli ? s_listDlis[list] : kPresentMaxDli;
 }
 
 const char* presentSpritesFor(int list)

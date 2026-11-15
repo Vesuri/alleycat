@@ -1,8 +1,10 @@
 // The VBI's and the DLIs' delivery, their C half, and the quit request (docs/runtime.md, "The
-// VBI", "The DLIs", "The sound", "Input"). The keyboard's IRQ is delivered here too, at the first
-// VBI after the key's press that finds the interrupted I clear. entries.s's rt_level3 calls rt_vbi_service at every vertical
-// blank while guest code runs, and rt_dli_service at every copper interrupt, which the presenter's copper
-// list requests at each DLI's scanline.
+// VBI", "The DLIs", "The sound", "Input"). A DLI whose handler is a band generator is evaluated
+// instead (dlieval.cpp, T17): the copper interrupts only for the others. The keyboard's IRQ is
+// delivered here too, at the first VBI after the key's press that finds the interrupted I clear.
+// entries.s's rt_level3 calls rt_vbi_service at every vertical blank while guest code runs, and
+// rt_dli_service at every copper interrupt, which the presenter's copper list requests at a DLI's
+// scanline.
 
 #include <proto/dos.h>
 
@@ -87,6 +89,8 @@ extern "C" int rt_vbi_service()
         presentRestart();
     else
         presentSwap();
+    // the new frame's DLIs: those of the list the copper starts now (T17)
+    dliEvalBegin(s_cop1lc);
     // The joystick for the OS's VBI to read; the keyboard's IRQ, as if it came just before the
     // VBI, while IRQEN enables it (a write of IRQEN with bit 6 clear ends the request) and the
     // interrupted code has I clear (else it waits for a later VBI).
@@ -153,6 +157,8 @@ extern "C" int rt_vbi_present()
     uint8_t t0 = todFrames();
     uint16_t v0 = beamLine();
     s_presenting = true;
+    // the copper interrupts the frame's DLIs only for a handler that is no band generator (T17)
+    g_presentDliIrq = !dliEvaluates(guestRead16(0x0200));
     const char* why = presentBuild(list);
     if (why) {
         s_presenting = false;
@@ -186,6 +192,8 @@ extern "C" int rt_dli_service()
     if (!(rt_chip_latch[kNmien] & 0x80))
         return 0;
     uint16_t v = guestRead16(0x0200);
+    if (dliEvaluates(v))        // a band generator: evaluated, not run here (dlieval.cpp)
+        return 0;
     const void* label = guestLabel(v, kImageGame);
     if (!label)
         return stop(kStopService, "the DLI: VDSLST is no translated handler", v);

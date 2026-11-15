@@ -10,8 +10,8 @@
 # (rt_vbi_service) and dumps the guest memory to present-title-ram.bin; the title's copper list
 # and planes are dumped at the first VBI, from the sixth on, whose presenter converted nothing
 # and was not preempted, with the list on show requesting 4 DLIs, 4 delivered in each of the last
-# two frames, and 4 latched in the input it was built from (presentSwap's, g_presentIn[collect ^
-# 1]: a swap after a late VBI may freeze fewer): every slot on show then comes from the memory
+# two frames (by copper interrupt or evaluated, T17), and 4 latched in the input it was built from
+# (presentSwap's, the g_presentIn rt_present_cur is not: a swap after a late VBI may freeze fewer): every slot on show then comes from the memory
 # dumped at that VBI's start.
 # Then on to the next stop (ALLEYCAT_END). A stop before game-entry records ALLEYCAT_STOP;
 # reaching neither state records ALLEYCAT_NOT_<STATE>.
@@ -27,16 +27,22 @@ end
 
 # the presenter (runtime.h): PresentTarget's planesChip at 4, copperChip[3] at 20 and spritesChip[3]
 # at 44 (8 blocks of 484 words each), the planes 3 x kPresentPlane bytes (30,240); PresentStats'
-# frames at 0, converted at 4, dlis at 10 and shown at 18
+# frames at 0, converted at 4, dlis at 10 and shown at 18; the list's DLI scanlines to
+# present-<name>-dlicount.bin and -dlilines.bin
 define alleycat_present
   set $shown = *(unsigned short *)((char *)&g_presentStats + 18)
   set $cop = *(unsigned int *)((char *)&g_present + 20 + 4 * $shown)
   set $planes = *(unsigned int *)((char *)&g_present + 4)
   set $spr = *(unsigned int *)((char *)&g_present + 44 + 4 * $shown)
-  printf "ALLEYCAT_PRESENT %s copper=%u planes=%u sprites=%u frames=%u converted=%u requests=%u dlis=%u vblanks=%u\n", $arg0, $cop, $planes, $spr, *(unsigned int *)&g_presentStats, *(unsigned int *)((char *)&g_presentStats + 4), *(unsigned short *)((char *)&g_presentStats + 10), *(unsigned int *)&g_dliCount, *(unsigned int *)&g_vbiCount
+  printf "ALLEYCAT_PRESENT %s copper=%u planes=%u sprites=%u frames=%u converted=%u requests=%u dlis=%u vblanks=%u\n", $arg0, $cop, $planes, $spr, *(unsigned int *)&g_presentStats, *(unsigned int *)((char *)&g_presentStats + 4), *(unsigned short *)((char *)&g_presentStats + 10), *(unsigned int *)&g_dliCount + *(unsigned int *)&g_dliEvaluated, *(unsigned int *)&g_vbiCount
   eval "dump binary memory %s/present-%s-copper.bin %u %u", $dumpdir, $arg0, $cop, $cop + 8192
   eval "dump binary memory %s/present-%s-planes.bin %u %u", $dumpdir, $arg0, $planes, $planes + 30240
   eval "dump binary memory %s/present-%s-sprites.bin %u %u", $dumpdir, $arg0, $spr, $spr + 7744
+  # the list's DLI scanlines (present.cpp s_listDlis, s_listDli): its count, then 32 lines
+  set $dl = (char *)&'(anonymous namespace)::s_listDli' + 32 * $shown
+  set $dn = (char *)&'(anonymous namespace)::s_listDlis' + $shown
+  eval "dump binary memory %s/present-%s-dlicount.bin %u %u", $dumpdir, $arg0, $dn, $dn + 1
+  eval "dump binary memory %s/present-%s-dlilines.bin %u %u", $dumpdir, $arg0, $dl, $dl + 32
 end
 
 # the guest memory a frame is built from (rt_guest), to present-<name>-ram.bin
@@ -83,12 +89,12 @@ if $pc == (long)&b_0706
           alleycat_present_ram "title"
           set $c0 = *(unsigned int *)((char *)&g_presentStats + 4)
           set $l0 = g_vbiLate
-          set $dli0 = g_dliCount
+          set $dli0 = g_dliCount + g_dliEvaluated
           continue
-          if $pc != (long)&stop_exit && $k >= 6 && *(unsigned int *)((char *)&g_presentStats + 4) == $c0 && g_vbiLate == $l0 && *(unsigned short *)((char *)&g_presentStats + 10) == 4 && g_dliCount - $dli0 == 4 && $dprev == 4 && g_presentIn[g_presentCollect ^ 1].dlis == 4
+          if $pc != (long)&stop_exit && $k >= 6 && *(unsigned int *)((char *)&g_presentStats + 4) == $c0 && g_vbiLate == $l0 && *(unsigned short *)((char *)&g_presentStats + 10) == 4 && g_dliCount + g_dliEvaluated - $dli0 == 4 && $dprev == 4 && (rt_present_cur == &g_presentIn[0] ? g_presentIn[1] : g_presentIn[0]).dlis == 4
             set $done = 1
           end
-          set $dprev = g_dliCount - $dli0
+          set $dprev = g_dliCount + g_dliEvaluated - $dli0
           set $k = $k + 1
         end
         if $done
