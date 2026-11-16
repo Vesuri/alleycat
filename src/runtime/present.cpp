@@ -392,6 +392,9 @@ alignas(4) Band s_band[kMaxBands];      // the frame presented's
 uint16_t s_nband;
 alignas(4) Band s_keep[kMaxBands];      // the last frame built's
 uint16_t s_nkeep;
+// placeDlis' fillings of s_band, and the filling s_keep holds the same bands as: while the two
+// are equal, the frame presented's bands are the last frame built's
+uint32_t s_bandGen = 1, s_keepGen = 0;
 Band s_cband[kMaxBands];        // the frame being collected's (the collision model's)
 uint16_t s_ncband;
 
@@ -467,8 +470,8 @@ bool samePlaced(const DliPlaced& c, const Long* cached, const PresentDli& d,
 #endif
 }
 
-// whether frame `in`'s DLIs (first cycle and steps) and its DMACTL and HSCROL are the last
-// call's, over the same walk
+// whether frame `in`'s DLIs (first slot, first cycle and steps) and its DMACTL and HSCROL are
+// the last call's, over the same walk
 bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmactl,
                uint8_t hscrol)
 {
@@ -483,19 +486,29 @@ bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t d
     const PlaceFrame& f = pc.frame;
     if (f.walk != s_walk || f.ndli != ndli || f.dmactl != dmactl || f.hscrol != hscrol)
         return false;
-    for (int k = 0; k < ndli; k++) {
-        const PresentDli& d = in.dli[k];
-        const PresentDli& e = f.dli[k];
-        if (d.n != e.n || d.x0 != e.x0)
+    // each DLI's first slot and steps, and its first cycle, the last call's (first and n as a
+    // long), each DLI's slots after the one before's, as the frame appends them (a frame that
+    // has them otherwise is placed)
+    static_assert(offsetof(PresentDli, first) == 0 && offsetof(PresentDli, n) == 2, "first, n");
+    const PresentDli* d = in.dli;
+    const PresentDli* e = f.dli;
+    const PresentDli* last = d + ndli;
+    uint16_t lo = ndli ? d->first : 0, end = lo;
+    for (; d != last; d++, e++) {
+        if (*(const Long*)d != *(const Long*)e || d->x0 != e->x0 || d->first < end)
             return false;
+        end = (uint16_t)(d->first + d->n);
     }
-    for (int k = 0; k < ndli; k++) {
-        const Long* now = (const Long*)(in.step + in.dli[k].first);
-        const Long* was = pc.step + f.dli[k].first;     // the last call's, at its slots
-        for (int16_t i = (int16_t)in.dli[k].n; --i >= 0;)  // gcc: cmpm.l
-            if (*now++ != *was++)
-                return false;
-    }
+    // Then the steps from the first DLI's slot to the last one's end, as one block: the last
+    // call left each DLI's steps at its slots. A slot between two DLIs', which the last call did
+    // not leave, can only make the frame differ.
+    if (end > kPresentDliSteps)
+        return false;
+    const Long* now = (const Long*)(in.step + lo);
+    const Long* was = pc.step + lo;
+    for (int16_t i = (int16_t)(end - lo); --i >= 0;)        // gcc: cmpm.l (not unrolled)
+        if (*now++ != *was++)
+            return false;
     return true;
 #endif
 }
@@ -519,6 +532,8 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         nout = f.nout;
         return 0;
     }
+    if (out == s_band)
+        s_bandGen++;
     f.walk = 0;
     f.ndli = (uint8_t)ndli;
     f.dmactl = dmactl;
@@ -829,6 +844,7 @@ void keepBuilt(const PresentInput& in)
     for (uint16_t k = bandLongs(s_nband); k; k--)
         *to++ = *from++;
     s_nkeep = s_nband;
+    s_keepGen = s_bandGen;
     sigRegs(in.top, s_sigTop);
 }
 
@@ -903,8 +919,12 @@ int compareLast()
         return kRebuild;
     if (placeDlis(in, s_band, s_nband))
         return kRebuild;            // the walk finds the stop again
-    if (!sameBands())               // the same bands differ in nothing
-        d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
+    if (s_keepGen != s_bandGen || s_nband != s_nkeep) {     // the same bands differ in nothing
+        if (sameBands())
+            s_keepGen = s_bandGen;
+        else
+            d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
+    }
     if (d & kStructure)
         return kRebuild;
     for (uint8_t i = 0; i < s_nranges; i++) {

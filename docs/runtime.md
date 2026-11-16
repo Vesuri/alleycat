@@ -503,9 +503,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   and the DLIs' lines), takes them again untimed; a DLI that fills other slots than its index's
   last drops the entries it overlaps. The bands depend on the walk, DMACTL and HSCROL at the
   top, and each DLI's first cycle and steps, not on the steps' slots: a call whose walk, top
-  and DLIs are the last call's leaves that call's bands as they are, comparing each DLI's steps
-  with the last call's at that call's slots, as only `placeDlis` writes the bands and a call
-  that stops records none. The report counts the DLIs placed and kept and the calls that left
+  and DLIs (their first slots too, each DLI's after the one before's, as the frame appends
+  them) are the last call's leaves that call's bands as they are, comparing the steps from the
+  first DLI's slot to the last one's end with the last call's as one block of longs, as only
+  `placeDlis` writes the bands and a call that stops records none. The report counts the DLIs placed and kept and the calls that left
   the bands (`placed`, `placed-kept`, `placed-frames`); `PLACE_CACHE_OFF` builds it without. Main code's
   writes on lines 248–261 come after the VBI that starts
   the frame. They show from the display's first line while nothing shows that the display has
@@ -518,7 +519,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   last built builds nothing; one whose colours alone, or players and missiles, differ builds the
   copper list and the sprites alone; any other is walked. The DLIs' bands are compared with the
   last frame built's as longs first, and only bands that differ are told apart, structure from
-  colours (`bandDiff`).
+  colours (`bandDiff`); the bands `placeDlis` left as they were since they last matched are not
+  compared.
 - **The copper list:** the display's set-up, the sprites' pointers before line 25, and the top's
   16 colours; then down the display, at each line in order, BPLCON1 where the slots' delay
   changes (the walk lists those lines), the SPRxPOS moves from it, the colours the bands give

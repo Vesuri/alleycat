@@ -174,7 +174,7 @@ place_plant() {
 }
 job place-cache place_cache
 for p in walk first steps x0 entry overlap out-state merge frame-walk frame-ndli frame-entry \
-	frame-n frame-x0 frame-steps; do
+	frame-first-n frame-first frame-x0 frame-order frame-steps frame-span; do
 	job place-cache-$p place_plant $p
 done
 
@@ -206,7 +206,10 @@ plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
 plant band-colours 'int nb = cu.next();' 'int nb = kLast;'
 plant band-same 'regs[b->reg] == b->value))' 'regs[b->reg] != b->value))'
 plant colour-care 'uint16_t care = all ? (uint16_t)0xFFFF : s_care;' 'uint16_t care = all ? (uint16_t)0xFFFF : (uint16_t)(s_care & 0xFFFE);'
-plant same-bands 'if (!sameBands())' 'if (!sameBands() && false)'
+plant same-bands 'if (sameBands())
+            s_keepGen = s_bandGen;' 'if (sameBands() || true)
+            s_keepGen = s_bandGen;'
+plant band-gen 's_bandGen++;' ';'
 plant same-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
         if (*a++ != *b++)' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)
         if (*a++ != *b++)'

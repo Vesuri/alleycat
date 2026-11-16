@@ -10,6 +10,8 @@ cache's key parts or none:
 - again: the same frame;
 - walk: the same frame over a walk whose lines' instructions and fetches changed;
 - x0, cycles: a DLI's first cycle, a step's cycles;
+- value: a step a colour's write of another value, half of the time the last DLI's last step
+  (the end of the steps the frame's cache compares);
 - entry: DMACTL or HSCROL at the top, which the first DLI enters with;
 - shift: a step more at the start, so every later DLI's steps move a slot;
 - shrink: steps fewer at the start, so every later DLI's steps move into slots the one before
@@ -17,6 +19,12 @@ cache's key parts or none:
 - overlap: the frame without its last DLI, the one before it with that DLI's steps appended (so
   it fills that DLI's slots with the same steps), then the frame again;
 - drop: the frame without its last DLI, its steps left in the frame's, then the frame again;
+- order: the first DLI's steps moved after the others' (its slots after theirs), then that
+  frame with a step a colour's write of another value; the sequence goes on from the frame
+  before;
+- slide: the same steps, a step more at the end, with every DLI's first slot one later (so
+  each DLI's steps are the next DLI's window, and the slots get the frame's own steps), then
+  the frame again;
 - new: another frame.
 A frame's DLIs have uniform steps (one step repeated) or random ones. The bands, or the stop's
 text, must match after every frame, and the cached build must have kept some DLIs' bands,
@@ -72,9 +80,12 @@ PLANTS = {
     "frame-ndli": ("f.ndli != ndli || f.dmactl", "f.dmactl"),
     "frame-entry": ("f.dmactl != dmactl || f.hscrol != hscrol)",
                     "(f.dmactl != dmactl && false) || (f.hscrol != hscrol && false))"),
-    "frame-n": ("if (d.n != e.n || d.x0", "if (d.x0"),
-    "frame-x0": ("|| d.x0 != e.x0)", ")"),
+    "frame-first-n": ("if (*(const Long*)d != *(const Long*)e || d->x0", "if (d->x0"),
+    "frame-first": ("*(const Long*)d != *(const Long*)e ||", "d->n != e->n ||"),
+    "frame-x0": ("|| d->x0 != e->x0 ||", "||"),
+    "frame-order": ("|| d->first < end)", ")"),
     "frame-steps": ("if (*now++ != *was++)", "if (*now++ != *was++ && false)"),
+    "frame-span": ("(int16_t)(end - lo); --i >= 0;)", "(int16_t)(end - lo); --i > 0;)"),
 }
 
 
@@ -208,6 +219,12 @@ def mutate(rng: random.Random, op: str, f, w):
         i = rng.randrange(len(steps))
         k, r, v, c = steps[i]
         steps[i] = (k, r, v, rng.randint(2, 60) if k == RUN else c + 1)
+    elif op == "value" and dlis:
+        last = dlis[-1][0] + dlis[-1][1] - 1
+        i = last if rng.random() < 0.5 else rng.randrange(last + 1)
+        reg = rng.choice([0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A])
+        old = steps[i][2] if steps[i][0] == WRITE and steps[i][1] == reg else -1
+        steps[i] = (WRITE, reg, rng.choice([v for v in range(256) if v != old]), 4)
     elif op == "entry":
         if rng.random() < 0.5:
             top[DMACTL] = rng.choice(DMACTLS)
@@ -231,10 +248,30 @@ def mutate(rng: random.Random, op: str, f, w):
     elif op == "drop" and dlis:
         dlis.pop()                      # its steps stay, no DLI's
         return [(top, steps, dlis), f], None
+    elif op == "order" and len(dlis) >= 2:
+        f0, n0 = dlis[0][0], dlis[0][1]
+        moved = steps[f0:f0 + n0]
+        del steps[f0:f0 + n0]
+        for d in dlis[1:]:
+            d[0] -= n0
+        dlis[0][0] = len(steps)
+        steps += moved
+        other = list(steps)
+        i = rng.randrange(len(other))
+        reg = rng.choice([0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A])
+        old = other[i][2] if other[i][0] == WRITE and other[i][1] == reg else -1
+        other[i] = (WRITE, reg, rng.choice([v for v in range(256) if v != old]), 4)
+        return [(top, steps, dlis), (top, other, [list(d) for d in dlis])], None
+    elif op == "slide" and dlis and len(steps) < MAX_STEPS:
+        steps.append(steps[-1] if rng.random() < 0.5 else step(rng))
+        for d in dlis:
+            d[0] += 1
+        return [(top, steps, dlis), f], None
     return [(top, steps, dlis)], None
 
 
-OPS = ["again", "walk", "x0", "cycles", "entry", "shift", "shrink", "overlap", "drop", "new"]
+OPS = ["again", "walk", "x0", "cycles", "value", "entry", "shift", "shrink", "overlap", "drop", "order", "slide",
+       "new"]
 
 
 def main(argv=None) -> int:
@@ -280,7 +317,7 @@ def main(argv=None) -> int:
                 seq.append((op, frames, nw))
                 if nw:
                     w = nw
-                if op not in ("again", "overlap", "walk"):
+                if op not in ("again", "overlap", "walk", "order"):   # order: the others' DLI 0 leads
                     f = frames[-1]
             # the walks a sequence sets are part of it: replay it on both, in order
             for op, frames, nw in seq:

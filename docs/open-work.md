@@ -207,12 +207,20 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         once at its return. MEASURED by `make profile`'s alley, windows whose replayed DLIs read
         5.29 and 5.24 bytes and copy 7.68 and 7.53 steps each: 1,765 cycles a replayed DLI
         before (the replay 1,143, the rest of `rt_dli_run` 622) and 1,521 after (1,047 and 474).
-        Next in the alley: the recoloured frame (`buildSprites` 51,000 cycles a call, `pmSegments`
-        11,000 of them, `emitCopper`'s own 32,000 and 22 `setColours` calls, `checkBands`
-        13,000), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and fixed loads
-        and checks), the unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of
-        them its steps', which the replays could vouch for; `build`'s own 13,000), the collision
-        walk, the OS's VBI;
+        Done: a `placeDlis` call that leaves the last call's bands compares the DLIs' steps as
+        one block, the DLIs' slots in order and the last call's, and `compareLast` compares the
+        bands with the last frame built's only when `placeDlis` filled them anew since they last
+        matched. MEASURED by `make profile`'s alley, calls of 25.1 and 24.9 DLIs and 184.8 and
+        185.5 steps: `placeDlis` 20,900 cycles a call before and 16,100 after (164 cycles a DLI
+        where it took 317, and the steps' `cmpm.l` loop at 44 a step); `build`'s own 15,300 and
+        10,400 (13 unchanged frames and 2 recoloured, against 16 and 1), its band compare of 64
+        longs, 4,600 cycles a call, not run. The title, every frame recoloured with new bands,
+        the same to 2%. Next in the alley: the recoloured frame (`buildSprites` 51,000 cycles a
+        call, `pmSegments` 11,000 of them, `emitCopper`'s own 32,000 and 22 `setColours` calls,
+        `checkBands` 13,000), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
+        fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a
+        call, 8,200 of them its steps', which the replays could vouch for; `build`'s own
+        10,400), the collision walk, the OS's VBI;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup
