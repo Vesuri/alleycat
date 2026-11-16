@@ -153,7 +153,7 @@ for p in reads room copy latch regs noted-full noted-base at stores keep-d2; do
 	job dli-replay-$p case_plant dli-replay-$p "rt_dli_replay plant $p" tests/dli_replay_diff.py --plant $p
 done
 job dli-run case_run dli-run "rt_dli_run against dliEvalTo's replay path" tests/dli_run_diff.py
-for p in due nmien handler top bound full stale-dli jump first count entry; do
+for p in due nmien handler top bound full stale-dli jump first count entry dlis counted; do
 	job dli-run-$p case_plant dli-run-$p "rt_dli_run plant $p" tests/dli_run_diff.py --plant $p
 done
 

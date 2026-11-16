@@ -159,12 +159,19 @@ def main(argv):
     lag = (rp["real"] - rp["guest"]) & 0xFFFFFFFF
     if lag >= 0x80000000:
         lag -= 0x100000000
+    since = (rp["real"] - rp["lastwait"]) & 0xFFFFFFFF
     if rp["paced"]:
-        limit = NTSC_FRAME + ((rp["real"] - rp["lastwait"]) & 0xFFFFFFFF)
-        how = f"paced, the last wait {limit - NTSC_FRAME} cycles before"
+        limit = NTSC_FRAME + since
+        how = f"paced, the last wait {since} cycles before"
     else:
         limit = TWO_PAL_FRAMES - 1
         how = "unpaced"
+        # the report is unpaced from the 4th VBI after the last wait, but the rule sets guest time
+        # only from the 5th (clock.cpp's rt_clock_vbi, kPaced): until 5 PAL frames after the wait
+        # the wait's bound may still be the one that holds
+        if since < 5 * (TWO_PAL_FRAMES // 2) and NTSC_FRAME + since > limit:
+            limit = NTSC_FRAME + since
+            how = f"unpaced, the last wait {since} cycles before, within 5 VBIs"
     print(f"clock: {rp['random']} RANDOM reads, {rp['unpaced']} unpaced VBIs, guest time "
           f"{f'{lag} cycles behind' if lag >= 0 else f'{-lag} cycles ahead of'} real ({how}: at "
           f"most {limit} behind); stop: {rp['stop']}")

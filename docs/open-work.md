@@ -201,11 +201,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         `emitCopper` cost the same to 60 and 220 cycles a call: `buildSprites` 79,600 cycles a
         call before and 50,900 after (its own 42,400 and 23,900), `pmScan` 22,500 and 8,100. On
         the title, both windows' sprites kept, 13,300 and 13,000; a title window of short scans
-        (data on most lines) is not measured on this build.
+        (data on most lines) is not measured on this build. Done: `rt_dli_run` replays inline
+        (entries.s's REPLAY macro, also `rt_dli_replay`'s body), with no call or saves a DLI,
+        the steps copied by a jump into 48 moves, and the input's DLIs and the counters added
+        once at its return. MEASURED by `make profile`'s alley, windows whose replayed DLIs read
+        5.29 and 5.24 bytes and copy 7.68 and 7.53 steps each: 1,765 cycles a replayed DLI
+        before (the replay 1,143, the rest of `rt_dli_run` 622) and 1,521 after (1,047 and 474).
         Next in the alley: the recoloured frame (`buildSprites` 51,000 cycles a call, `pmSegments`
-        11,000 of them,
-        `emitCopper`'s own 32,000 and 22 `setColours` calls, `checkBands` 13,000), the DLIs' replay (`dli_replay` 1,150 cycles a DLI,
-        `rt_dli_run`), the unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of
+        11,000 of them, `emitCopper`'s own 32,000 and 22 `setColours` calls, `checkBands`
+        13,000), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and fixed loads
+        and checks), the unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of
         them its steps', which the replays could vouch for; `build`'s own 13,000), the collision
         walk, the OS's VBI;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only

@@ -937,7 +937,8 @@ interrupt.
    screen's VBIs, or before a wait's spin), or behind it by what the clock allows:
    with no wait in the last 4 VBIs, less than two PAL frames; on a paced screen, which the A500
    may not keep pace with (O6), one NTSC frame, the most a wait leaves, plus the real time since
-   the last wait.
+   the last wait. That bound also holds within 5 PAL frames of the last wait, since the unpaced
+   rule first sets guest time at the 5th VBI after it.
 4. `tools/amiga_present_check.py` decodes each dump (`tools/copper_decode.py`) and compares it
    with atari800's colour bytes through `kAtariPalette`:
    - the loading screen with the reference's frame at game-entry, which must equal

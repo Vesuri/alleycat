@@ -54,17 +54,17 @@ E_RP, E_RV, E_SP, E_SV, E_STEP, E_WRITE, E_NOTED = 12, 140, 172, 204, 212, 404, 
 LOG, STORES, CSTEPS = 32, 8, 48
 
 PLANTS = {
-    "reads": ("\tdbne\td1,.read\n", "\tdbra\td1,.read\n"),
+    "reads": ("\tdbne\td1,.read\\@\n", "\tdbra\td1,.read\\@\n"),
     "room": ("\tcmp.w\t#PI_STEPS,d0\n", "\tcmp.w\t#PI_STEPS+8,d0\n"),
-    "copy": ("\tsubq.w\t#1,d1\n\tbmi.s\t.writes\n", "\tsubq.w\t#2,d1\n\tbmi.s\t.writes\n"),
-    "latch": ("\tmove.b\td3,(a4,d0.w)\n", "\tnop\n\tnop\n"),
-    "regs": ("\tmove.b\td3,(a2,d0.w)\n", "\tnop\n\tnop\n"),
+    "copy": ("\tneg.w\td1\n\tjmp", "\tneg.w\td1\n\taddq.w\t#2,d1\n\tjmp"),
+    "latch": ("\tmove.b\t(a3),(\\2,d0.w)\n", "\tnop\n\tnop\n"),
+    "regs": ("\tmove.b\t(a3)+,(a2,d0.w)\n", "\taddq.l\t#1,a3\n"),
     "noted-full": ("\tcmp.b\t#PI_NOTEDMAX,d0\n", "\tcmp.b\t#PI_NOTEDMAX+1,d0\n"),
     "noted-base": ("\tadd.w\td2,d3\n", "\tnop\n"),
-    "at": ("\tmove.w\tCE_AT(a0),PI_AT(a1)\n", "\tnop\n\tnop\n\tnop\n"),
-    "stores": ("\tmove.b\t(a3)+,(a4)\n", "\taddq.l\t#1,a3\n"),
-    "keep-d2": ("\tbsr.s\tdli_replay\n\tmovem.l\t(a7)+,d2-d3/a2-a4\n",
-                "\tbsr.s\tdli_replay\n\tmovem.l\t(a7)+,a2-a4\n\taddq.l\t#8,a7\n"),
+    "at": ("\tmove.w\tCE_AT(\\1),PI_AT(a1)\n", "\tnop\n\tnop\n\tnop\n"),
+    "stores": ("\tmove.b\t(a3)+,(\\2)\n", "\taddq.l\t#1,a3\n"),
+    "keep-d2": ("\tmoveq\t#1,d0\n\tmovem.l\t(a7)+,d2-d3/a2-a4\n",
+                "\tmoveq\t#1,d0\n\tmovem.l\t(a7)+,a2-a4\n\taddq.l\t#8,a7\n"),
 }
 
 

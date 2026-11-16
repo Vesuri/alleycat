@@ -59,6 +59,8 @@ PLANTS = {
     "first": ("\tmove.w\td2,(a4)\n", "\tmove.w\tPI_AT(a1),(a4)\n"),
     "count": ("\tsub.w\td2,d0\n\tmove.w\td0,2(a4)\n", "\tsub.w\td2,d0\n\taddq.w\t#1,d0\n\tmove.w\td0,2(a4)\n"),
     "entry": ("\tlea\tCE_SIZE(a6),a6\n", "\tlea\tCE_SIZE+4(a6),a6\n"),
+    "dlis": ("\tmove.b\td3,PI_DLIS(a1)\n", "\tnop\n"),
+    "counted": ("\tadd.l\td0,g_dliReplayed\n", "\tnop\n"),
 }
 
 
