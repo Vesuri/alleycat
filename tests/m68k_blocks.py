@@ -34,6 +34,12 @@ a2 against the accesses of the 6502's run, entry by entry: before each instructi
 memory operand, the address and the byte; after each that stores to it, the address and the byte
 stored; the chips' timed stores not logged.
 
+The DLIs' log bound (T17 point 5): each cacheable handler run whole on the host 6502 core,
+HANDLER_RUNS times, from the image's memory with the bytes its code may read at random (half of
+them small) and random registers, to its RTI: the accesses its code logs (as above, from the
+core's own addresses) never pass the handler's bound, the most of them reach it, and its chip
+accesses are stores to DLI_TIMED registers, an indexed one not to WSYNC.
+
 The return protocol (T10): a block that ends at a JSR's callee then returns through the
 native return address the jsr pushed, with d7 and d6 at random, and must reach the return
 site's label: no return site compares the guest bytes. A native return (an RTS at depth 0)
@@ -63,7 +69,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import m68k_core as M  # noqa: E402
 import m68k_diff as D  # noqa: E402
 import m6502_diff as X  # noqa: E402
-from translator import chips, clock as K, emit, gen, hle as H, image, map as tmap  # noqa: E402
+from translator import chips, clock as K, emit, flow, gen, hle as H, image, map as tmap  # noqa: E402
 from translator import lower as L  # noqa: E402
 from translator.decode import decode  # noqa: E402
 from translator.flags import TRACKED  # noqa: E402
@@ -82,6 +88,8 @@ STEPS = 400
 DISPATCH_RUNS = 32               # extra runs of each depth-2 RTS site's block
 STACK_EDGES = (0x0100, 0x01FF)   # the stack page's edges, aimed at exactly by STACK_RUNS (T10)
 STACK_RUNS = 4                   # extra runs of each such block per edge
+HANDLER_RUNS = 2000              # whole runs of each cacheable DLI handler (T17 point 5)
+HANDLER_STEPS = 4000             # a handler's instructions before its RTI, at most
 
 
 class Program:
@@ -639,6 +647,79 @@ def first_izy_exact(pg: Program, n: str, a: int) -> bool:
     return False
 
 
+def handler_bounds(pg: Program, rng: random.Random, counts: Counter) -> list[str]:
+    """T17 point 5: each cacheable DLI handler run whole on the host 6502 core (the module's
+    docstring); the findings."""
+    n = "game"
+    g, prog = pg.prog.cfgs[n], pg.prog
+    o = X.Oracle()
+    bad = []
+    for h, bound in sorted(prog.dli_log[n].items()):
+        if not bound:
+            continue
+        code = flow.closure(prog.p[n], [h])
+        insn_bytes = {a + k for a in code for k in range(g.insns[a].size)}
+        reads = set()                       # the bytes its code may read
+        for a in code:
+            i = g.insns[a]
+            if i.mode in MEMORY_MODES and i.mnem not in ("JMP", "JSR"):
+                lo = 0 if i.mode in ("zpx", "zpy") else i.operand
+                hi = 0xFF if i.mode in ("zpx", "zpy") else \
+                    i.operand + (0xFF if i.mode in ("abx", "aby") else 0)
+                reads |= {x for x in range(lo, min(hi, 0xFFFF) + 1)
+                          if not chips.in_chips(x) and x not in insn_bytes}
+        most = 0
+        for _ in range(HANDLER_RUNS):
+            mem = bytearray(pg.images[n].mem)
+            for x in reads:
+                mem[x] = rng.randrange(5) if rng.random() < 0.5 else rng.getrandbits(8)
+            o.load(mem)
+            a_, x_, y_, p_ = (rng.getrandbits(8) for _ in range(4))
+            r = X.Regs(h, a_, x_, y_, rng.randrange(0x40, 0xF0), p_)
+            logged, why = 0, None
+            for _ in range(HANDLER_STEPS):
+                if r.pc not in code:
+                    why = f"left its code at ${r.pc:04X}"
+                    break
+                i = g.insns[r.pc]
+                if i.mode in MEMORY_MODES and i.mnem not in ("JMP", "JSR"):
+                    ea = X.effective(None, i.mode, i.operand, r.x, r.y)
+                    if chips.in_chips(ea):
+                        try:
+                            e = chips.entry(ea, "w") if i.mnem in STORES else None
+                        except chips.ChipError:
+                            e = None
+                        if e not in chips.DLI_TIMED or \
+                                (i.mode in ("abx", "aby") and e == "antic_w_wsync"):
+                            why = f"${i.addr:04X} {i.text()} at ${ea:04X}: not a DLI_TIMED store"
+                            break
+                    else:
+                        logged += (i.mnem not in STORES) + (i.mnem in STORES + RMW)
+                if o.step(r) != X.A8_OK:
+                    why = f"the core stopped at ${i.addr:04X}"
+                    break
+                if i.mnem == "RTI":
+                    break
+            else:
+                why = f"no RTI in {HANDLER_STEPS} instructions"
+            if why is None and logged > bound:
+                why = f"{logged} accesses logged, past its bound {bound}"
+            if why:
+                bad.append(f"the DLI handler ${h:04X}: {why}")
+                break
+            most = max(most, logged)
+            counts["DLI handler runs"] += 1
+        else:
+            if most != bound:
+                bad.append(f"the DLI handler ${h:04X}: at most {most} accesses logged in "
+                           f"{HANDLER_RUNS} runs, its bound {bound}")
+            else:
+                counts["DLI handler bounds reached"] += 1
+            print(f"blocks: the DLI handler ${h:04X}: bound {bound}, at most {most} accesses "
+                  f"logged in {HANDLER_RUNS} runs")
+    return bad
+
+
 def blocks(pg: Program, survey: Path) -> list[tuple[str, int]]:
     tr = tmap.Traces(survey)
     out = []
@@ -688,6 +769,9 @@ def main(argv=None) -> int:
             for _ in range(STACK_RUNS):
                 run.block(n, addr)
     run.aim = None
+    found = handler_bounds(pg, random.Random(a.seed + 1), run.counts)
+    run.bad += found
+    run.counts["bad"] += len(found)
     for b in run.bad:
         print("MISMATCH " + b)
     k = run.counts
@@ -705,11 +789,13 @@ def main(argv=None) -> int:
     print(f"blocks: return protocol: {k['returns resumed']} resumed; "
           f"{k['stack-page stop']} stack-page stores stopped; "
           f"{k['display bytes marked']} display bytes marked, {k['PM bytes checked']} PM bytes "
-          f"with rt_pm_store first; {k['DLI log entries checked']} DLI log entries checked")
+          f"with rt_pm_store first; {k['DLI log entries checked']} DLI log entries checked; "
+          f"{k['DLI handler runs']} DLI handler runs, {k['DLI handler bounds reached']} bounds "
+          f"reached")
     need = ("leader", "native return", "os entry", "returns resumed", "stack-page stop",
             "dispatched", "dispatcher stop", "clock: blocks counted",
             "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked",
-            "DLI log entries checked")
+            "DLI log entries checked", "DLI handler runs", "DLI handler bounds reached")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

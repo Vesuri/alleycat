@@ -140,8 +140,9 @@ handlers' footprint.
 `make gen` translates both images into `build/gen/` (`translator/gen.py`) and prints the
 interrupt proof, the HLE table, the audit and the coverage; `make gen-check` holds G1 and G2.
 `make test-m68k` checks the lowering instruction by instruction and on short blocks, and
-`make test-blocks` the generated program block by block, against the oracle, each with its
-sabotage plants. `make test-host` runs the whole generated program on the host 68000 core
+`make test-blocks` the generated program block by block and each cacheable DLI handler whole
+against its log bound (`translator/dlipath.py`), against the oracle, each with its sabotage
+plants. `make test-host` runs the whole generated program on the host 68000 core
 in lockstep with every tape (`tools/host.sh`, `tests/m68k_host.py`), with the OS ROM on the
 host 6502 core as the runtime stub, under the interrupt footprint monitor, and its plants;
 `make test-stress` runs it with each NMI moved to a drawn 68000 instruction boundary (T13).

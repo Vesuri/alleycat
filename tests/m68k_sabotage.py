@@ -46,6 +46,7 @@ real_atomic = Q.atomic
 real_timed = E.Program.timed
 real_dli_writes = E.Program.dli_writes
 real_log = L.Body.log
+real_cacheable = E.Program.dli_cacheable
 
 
 def any_return_folds(x, preds, ins):
@@ -58,6 +59,11 @@ def late_read(self, n, a, lines, lab):
     out, cold = real_timed(self, n, a, lines, lab)
     return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
                    lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln) for ln in out], cold
+
+
+def short_bounds(self, n):
+    """Each cacheable DLI handler's log bound one less (T17 point 5)."""
+    return {h: b - 1 if b > 1 else b for h, b in real_cacheable(self, n).items()}
 
 
 def late_dli_write(self, n, a, lines):
@@ -245,6 +251,8 @@ PLANTS = [
      lambda: patched(E.Program, "dli_writes", late_dli_write)),
     ("dli-log", "program", "a cacheable DLI handler's indexed reads not logged (T17 point 5)",
      lambda: patched(L.Body, "log", unlogged_index)),
+    ("dli-bound", "program", "each cacheable DLI handler's log bound one less (T17 point 5)",
+     lambda: patched(E.Program, "dli_cacheable", short_bounds)),
     ("no-mask", "gen", "the RTCLOK shifts lowered without the mask (T13)",
      lambda: patched(Q, "atomic", lambda prog, n="game": set())),
     ("one-flag", "host", "one executed game CLC before an ADC lowered as SEC",

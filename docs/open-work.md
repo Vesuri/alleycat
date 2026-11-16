@@ -148,7 +148,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         12): `build` 48,000 cycles a call before and 13,800 after, an unchanged frame 59,000
         with `placeDlis`' 45,300; the presenter 24,000 cycles a field and 10,800. `make
         feasibility`: the title 171.0% (main code at 15% of the NTSC pass rate), the alley
-        168.9% (3%).
+        168.9% (3%). Done: the title's DLI handler at `$5ABA` replays. The cache takes a handler
+        whose every path reaches its RTI within 256 instructions, its log bound the most accesses
+        on any path (`translator/dlipath.py`, T17 point 5); `$5ABA`'s loop, refused before for
+        its backward branch, has a bound of 7, and only the room's `$8BEF` still runs every
+        time. MEASURED by `make profile`'s title, both windows with the same builds and RANDOM
+        reads: main code 13,300 cycles a field before and 21,300 after, the DLIs 41,100 and
+        31,300; `make feasibility` 171.0% and 164.1%, main code at 24% of the NTSC pass rate; the
+        generated code alone 83.0% and 83.7% (the interrupts' static cost 3,700 cycles a frame
+        and 4,600). A `DLI_CACHE_CHECK` build's title checks 308 replays against their
+        evaluation, none differ; its plant makes all 312 differ.
         Next in the alley: a kept DLI in `placeDlis` (1,800 cycles: its key and steps compared,
         its bands copied), the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
         collision walk, the OS's VBI, `setColours`, `emitCopper`;

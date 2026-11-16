@@ -346,8 +346,10 @@ rest to `dliEvalTo`. The report's `replayed` counts the replays. Built with
 the steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores.
 The report's `checked` and `differed` count them. `-DDLI_CACHE_PLANT` leaves each replay's
 PresentInput.at one cycle late, which must make them differ; `-DDLI_CACHE_OFF` runs every DLI,
-for a matched measurement. MEASURED (the check build on the A500, the alley to 600 frames after play): 14,300 replays
-checked, none differed; the plant, to 710 frames after play: 17,050 of 17,050 differed.
+for a matched measurement. MEASURED (the check build on the A500): the alley to 600 frames
+after play, 14,300 replays checked, none differed, and the plant, to 710 frames after play,
+17,050 of 17,050 differed; the title (`$5ABA`) through `make profile`'s window, 308 checked,
+none differed, and the plant 312 of 312.
 
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
 the copper list requests one at its scanline, and `rt_level3` runs `rt_dli_service`. When NMIEN

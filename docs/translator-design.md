@@ -826,13 +826,20 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      byte, and 0 for a read or `$FF` for a store. A read is logged before its instruction with
      the byte it reads, a store after it with the byte stored; a read-modify-write logs both.
      The stack's pushes and pulls are not logged.
-   - **Cacheable.** An evaluable handler whose code is no other handler's, runs each instruction
-     at most once (no backward branch or jump, no JSR), reaches memory by constant and indexed
-     operands only (no pointer, no T12 form), touches the chips only by stores to the DLI_TIMED
-     registers by constant address (no indexed chip store, no RANDOM), and stores into no display
-     or PM memory (T9). The translator emits, with each evaluable handler, the log's bound (its
-     code's logged accesses), 0 for a handler not cacheable; a bound above the runtime's log
-     (`DLI_LOG_MAX`, 32) makes the handler not cacheable.
+   - **Cacheable.** An evaluable handler whose code is no other handler's and no other code
+     transfers into, with no JSR, that reaches memory by constant and indexed operands only (no
+     pointer, no T12 form), touches the chips only by stores to the DLI_TIMED registers (no
+     RANDOM), stores into no display or PM memory (T9), and whose every path reaches its RTI
+     within 256 instructions (`translator/dlipath.py`). A path runs the instructions' IR from the
+     handler's entry with a register or flag known only where the handler set it from
+     constants: its entry and every read leave it unknown. A branch on a known flag goes its one
+     way, one on an unknown flag both ways, so a loop counts by constants or the handler is not
+     cacheable. An indexed chip store's index must be known on every path, and its register
+     DLI_TIMED but WSYNC (those `rt_present_dli_wx` places). The log's bound is the most logged
+     accesses on any path, each instruction's as its code logs them (a read or a store 1, a
+     read-modify-write 2). The translator emits it with each evaluable handler, 0 for a handler
+     not cacheable; a bound above the runtime's log (`DLI_LOG_MAX`, 32) makes the handler not
+     cacheable.
    - **The entry.** The runtime keeps, for each DLI of the frame by its index in the display
      list, the handler, its log, the steps it appended after `presentDliBegin`, and
      PresentInput.at after them. A DLI whose handler is the entry's and whose entry's logged
@@ -847,7 +854,10 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      fixed by the reads before it. The bytes the handler pushes are below main code's S; a
      replay does not write them, as the evaluation already writes them at no DLI's time.
    - **Tested.** `make test-blocks` checks each cacheable handler block's log against the
-     accesses of the 6502 it runs, entry by entry, with a plant (a read not logged).
+     accesses of the 6502 it runs, entry by entry, with a plant (a read not logged), and runs
+     each cacheable handler whole on the host 6502 core from random memory and registers: the
+     accesses its code logs never pass its bound, the most of them reach it, and its chip
+     accesses are stores to the registers above, with a plant (each bound one less).
      `make test-present` checks the replay (`rt_dli_replay`) on the host 68000 core against
      this contract, with plants (`tests/dli_replay_diff.py`), and the loop that replays the
      DLIs due (`rt_dli_run`) against `dliEvalTo`'s path (`tests/dli_run_diff.py`). On the A500, a build with
@@ -890,6 +900,7 @@ neutral; the rest is new.
 | `translator/map.py`, `names.py` | built: `make map` and `make static-map-check` ([static map](static-map.md)), rough names | the donor's `tools/sweep.py` and `tools/code_writes.py` roles, new code |
 | `translator/ir.py`, `sem.py` | built: IR ops; lifting of every decoded instruction | `ir` from the donor, 6502 contents; `sem` new on the donor's builder |
 | `translator/interp.py` | built: host IR interpreter (the semantics under test) | donor structure, new 6502 state |
+| `translator/dlipath.py` | built: a DLI handler's paths on the IR with the values it sets from constants, for the cache's log bound (T17 point 5) | new, with `interp`'s flag and decimal helpers |
 | `tests/m68k_core.py`, `uc.py` | built: the host 68000 core, Unicorn's M68000 model with the odd-address, instruction and exception checks, and `assemble` (vasm `-m68000`) ([host 68000 core](m68k-core.md)) | `uc.py` copied from the donor; the core new on its `M68k` class |
 | `translator/flow.py` | built: the program analyses: stack depth, routines, flag liveness with summaries, decimal mode, per-instruction live flags (T6, T7, T10) | moved from `tools/contracts.py` |
 | `translator/flags.py` | built: flag places, effects of emitted lines, carry polarity, moving flags home (T6) | donor framework, new places |

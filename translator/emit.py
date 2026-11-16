@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from . import cfg as C
-from . import chips, clock, cycles, flow, hle as H, image, irq, lower as L, smc, support
+from . import chips, clock, cycles, dlipath, flow, hle as H, image, irq, lower as L, smc, support
 from .decode import BRANCHES
 from .flags import TRACKED, Mover, State, effects, split
 
@@ -42,6 +42,28 @@ MEMORY_MODES = ("zp", "zpx", "zpy", "abs", "abx", "aby")
 LOGGED_READS = ("LDA", "LDX", "LDY", "AND", "ORA", "EOR", "BIT", "CMP", "CPX", "CPY", "ADC",
                 "SBC")
 LOGGED_RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
+
+
+def dli_store(i, ea, rw: str) -> None:
+    """A cacheable DLI handler's access on a path (T17 point 5, translator/dlipath.py): in the
+    chip page only a store to a DLI_TIMED register, an indexed one not to WSYNC (the stores
+    rt_present_dli_wx places); an indexed access whose range meets the chip page needs its
+    index known."""
+    if ea is None:
+        if i.mode in ("abx", "aby") and chips.meets(i.operand, i.operand + 0xFF,
+                                                    (chips.CHIP_PAGE,)):
+            raise dlipath.Unbounded(f"${i.addr:04X}: an indexed chip store, its index unknown")
+        return
+    if not chips.in_chips(ea):
+        return
+    if rw != "w":
+        raise dlipath.Unbounded(f"${i.addr:04X}: a chip read at ${ea:04X}")
+    try:
+        e = chips.entry(ea, "w")
+    except chips.ChipError:
+        raise dlipath.Unbounded(f"${i.addr:04X}: ${ea:04X} is no chip register") from None
+    if e not in chips.DLI_TIMED or (i.mode in ("abx", "aby") and e == "antic_w_wsync"):
+        raise dlipath.Unbounded(f"${i.addr:04X}: a chip store to {e}")
 
 
 class EmitError(Exception):
@@ -222,46 +244,66 @@ class Program:
         return c
 
     def dli_cacheable(self, n: str) -> dict[int, int]:
-        """T17 point 5: each DLI handler's log bound, its code's logged accesses, or 0 when it is
-        not cacheable: code another handler runs too or other code transfers into, an instruction that may run twice (a
-        backward branch or jump, a JSR), a pointer operand or a T12 form, a chip access other
-        than a store to a DLI_TIMED register by constant address, a store into display or PM
-        memory, or a bound above DLI_LOG_MAX."""
+        """T17 point 5: each DLI handler's log bound, or 0 when it is not cacheable: code another
+        handler runs too or other code transfers into, a JSR, a pointer operand or a T12 form, a
+        chip access other than a store to a DLI_TIMED register (an indexed one's register fixed on
+        every path, not WSYNC), a store into display or PM memory, a path that does not reach the
+        RTI within dlipath.MAX_STEPS instructions, or a bound above DLI_LOG_MAX. The bound: the
+        most logged accesses on a path (translator/dlipath.py)."""
         p, g = self.p[n], self.cfgs[n]
         out = {}
+        self.dli_why = getattr(self, "dli_why", {})
         for h in sorted(a for a, k in p.handlers.items() if k == "dli"):
             code = flow.closure(p, [h])
             others = set().union(*[flow.closure(p, [o]) for o in p.handlers if o != h] or [set()])
             # entered only as the handler: no other instruction transfers into its code
             into = any(t in code for a in g.insns if a not in code
                        for t in p.flow_succ(a) + ([g.calls[a]] if a in g.calls else []))
-            bound, ok = 0, not (code & others) and not into
+            why = "code another handler runs" if code & others else \
+                "code other code transfers into" if into else ""
+            cost: dict[int, int] = {}
             for a in sorted(code):
                 i = g.insns[a]
                 m, o = i.mnem, i.operand
-                if m in ("JSR", "BRK") or (m == "JMP" and i.mode != "abs") or \
-                        (m in BRANCHES or m == "JMP") and i.target is not None and i.target <= a:
-                    ok = False
+                cost[a] = 0
+                if m in ("JSR", "BRK") or (m == "JMP" and i.mode != "abs"):
+                    why = why or f"${a:04X}: {m} {i.mode}"
                 if (n, a) in self.forms.operand or (n, a) in self.forms.opcode:
-                    ok = False
+                    why = why or f"${a:04X}: a T12 form"
                 if i.mode in ("izx", "izy", "ind"):
-                    ok = False
+                    why = why or f"${a:04X}: a pointer operand"
                 if i.mode in MEMORY_MODES and m != "JMP":
                     lo, hi = o, o + (0xFF if i.mode in ("abx", "aby") else 0)
                     if i.mode in ("zpx", "zpy"):
                         lo, hi = 0, 0xFF
                     store = m in ("STA", "STX", "STY")
                     if chips.meets(lo, hi, (chips.CHIP_PAGE,)):
-                        ok = ok and store and i.mode in ("abs", "zp") and \
-                            chips.entry(o, "w") in chips.DLI_TIMED
+                        # a store: by constant address to a DLI_TIMED register, or indexed, its
+                        # register checked on every path (dli_store)
+                        if not (store and (i.mode in ("abx", "aby") or (
+                                i.mode in ("abs", "zp") and chips.entry(o, "w") in chips.DLI_TIMED))):
+                            why = why or f"${a:04X}: a chip access other than a DLI_TIMED store"
                         continue
                     if m not in LOGGED_READS and not store and m not in LOGGED_RMW:
-                        ok = False
+                        why = why or f"${a:04X}: {m} not logged"
                     if store or m in LOGGED_RMW:
                         if L.mark_range(lo, hi) or L.pm_range(lo, hi):
-                            ok = False
-                    bound += 2 if m in LOGGED_RMW else 1
-            out[h] = bound if ok and bound <= DLI_LOG_MAX else 0
+                            why = why or f"${a:04X}: a store into display or PM memory"
+                    cost[a] = 2 if m in LOGGED_RMW else 1
+            bound = 0
+            if not why:
+                try:
+                    def cost_of(i, cost=cost):
+                        if i.addr not in cost:
+                            raise dlipath.Unbounded(f"${i.addr:04X}: outside the handler's code")
+                        return cost[i.addr]
+                    bound = dlipath.bound(g.insns, h, cost_of, dli_store)
+                except dlipath.Unbounded as e:
+                    why = str(e)
+            if not why and bound > DLI_LOG_MAX:
+                why = f"a bound of {bound}, above DLI_LOG_MAX"
+            out[h] = 0 if why else bound
+            self.dli_why[(n, h)] = why
         return out
 
     def unit(self, n: str) -> Unit:
