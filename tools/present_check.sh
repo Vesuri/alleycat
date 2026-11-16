@@ -134,7 +134,8 @@ if python3 tests/place_cache_diff.py --tmp "$out" > "$out/place-cache.log" 2>&1;
 else
 	tail -4 "$out/place-cache.log"; bad "placeDlis' cache (see $out/place-cache.log)"
 fi
-for p in walk first steps x0 entry overlap out-state merge; do
+for p in walk first steps x0 entry overlap out-state merge frame-walk frame-ndli frame-entry \
+	frame-n frame-x0 frame-steps; do
 	if python3 tests/place_cache_diff.py --tmp "$out" --plant "$p" --expect-fail \
 		> "$out/place-cache-$p.log" 2>&1; then
 		ok "placeDlis' cache plant $p fails ($(tail -1 "$out/place-cache-$p.log" | sed 's/.*fails (//; s/;.*//'))"

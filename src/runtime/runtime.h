@@ -389,6 +389,7 @@ struct PresentStats {
     uint16_t steps, bands;      // its DLI steps, and the register changes they placed
     uint32_t spritesKept;       // the builds whose sprite blocks stayed (their inputs unchanged)
     uint32_t placed, placedKept;    // the DLIs timed and placed, and those whose bands were kept
+    uint32_t placedFrames;          // the placements whose frame was the last's: its bands left
 };
 extern PresentStats g_presentStats;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`

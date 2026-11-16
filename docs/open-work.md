@@ -167,9 +167,17 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         first the profile has the window's main code, `title_main_loop` at `$5726`, in
         supervisor mode under an interrupt's frame for all 20 fields, the DLIs' level-3
         entries nested in it: explain it (the trace, or main code left in an interrupt).
-        Next in the alley: a kept DLI in `placeDlis` (1,800 cycles: its key and steps compared,
-        its bands copied), the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
-        collision walk, the OS's VBI, `setColours`, `emitCopper`;
+        Done: a `placeDlis` call whose walk, top and DLIs (first cycles and steps) are the last
+        call's leaves that call's bands, its steps compared as longs by `cmpm.l`. MEASURED by
+        `make profile`'s alley: a call of 25 DLIs and 191 steps, all unchanged, 45,900 cycles
+        before (11 calls) and 17,800 after (4 calls). The windows' work differs (11 unchanged
+        frames against 4 recoloured ones, with their copper lists and sprites), so the field's
+        figures are not compared; at the first window's 0.55 calls a field the call saves
+        15,400 cycles a field (DERIVED).
+        Next in the alley: the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
+        unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of them its steps',
+        which the replays could vouch for; `build`'s own 13,000), the collision walk, the OS's
+        VBI, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup

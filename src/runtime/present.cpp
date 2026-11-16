@@ -415,13 +415,24 @@ inline bool structural(uint8_t r)
 // same DMACTL and HSCROL. Its bands are kept in line order, as placing them one by one after
 // the bands of their line puts them. PLACE_CACHE_OFF times and places every DLI (a matched
 // measurement; tests/place_cache_diff.py's reference).
+// The bands are a function of the walk, DMACTL and HSCROL at the top, and the DLIs' first
+// cycles and steps, wherever their slots; placeDlis alone writes them. A call whose walk, top
+// and DLIs are the last call's leaves the last call's bands (PlaceFrame): that call left each
+// DLI's steps in the cache at its slots, placed or found there. A call that places records its
+// frame only when it places every DLI without a stop.
 static_assert(sizeof(PresentStep) == sizeof(Long), "a step is a long");
 struct DliPlaced {
     uint16_t walk, first, n, nb;                     // walk 0: empty
     uint8_t x0, dmactl, hscrol, dmactlOut, hscrolOut;
 };
+struct PlaceFrame {
+    uint16_t walk, nout;                             // walk 0: no call, or one that stopped
+    uint8_t ndli, dmactl, hscrol;
+    PresentDli dli[kPresentMaxDli];
+};
 struct PlaceCache {
     DliPlaced dli[kPresentMaxDli];
+    PlaceFrame frame;                                // the last call's
     Long step[kPresentDliSteps];                     // the steps, at their frame's indices
     Band band[kPresentDliSteps];                     // a DLI's bands, from its first step's index
 };
@@ -456,6 +467,39 @@ bool samePlaced(const DliPlaced& c, const Long* cached, const PresentDli& d,
 #endif
 }
 
+// whether frame `in`'s DLIs (first cycle and steps) and its DMACTL and HSCROL are the last
+// call's, over the same walk
+bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmactl,
+               uint8_t hscrol)
+{
+#if defined(PLACE_CACHE_OFF)
+    (void)pc;
+    (void)in;
+    (void)ndli;
+    (void)dmactl;
+    (void)hscrol;
+    return false;
+#else
+    const PlaceFrame& f = pc.frame;
+    if (f.walk != s_walk || f.ndli != ndli || f.dmactl != dmactl || f.hscrol != hscrol)
+        return false;
+    for (int k = 0; k < ndli; k++) {
+        const PresentDli& d = in.dli[k];
+        const PresentDli& e = f.dli[k];
+        if (d.n != e.n || d.x0 != e.x0)
+            return false;
+    }
+    for (int k = 0; k < ndli; k++) {
+        const Long* now = (const Long*)(in.step + in.dli[k].first);
+        const Long* was = pc.step + f.dli[k].first;     // the last call's, at its slots
+        for (int16_t i = (int16_t)in.dli[k].n; --i >= 0;)  // gcc: cmpm.l
+            if (*now++ != *was++)
+                return false;
+    }
+    return true;
+#endif
+}
+
 // Frame `in`'s DLIs' steps placed at the walk's lines (the DLIs the walk found and the frame
 // recorded), as bands in line order: a DLI's jumps from the line after its own, its writes
 // from the line they show on.
@@ -469,6 +513,16 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     int ndli = in.dlis < s_sigReq ? in.dlis : s_sigReq;
     if (ndli > kPresentMaxDli)
         ndli = kPresentMaxDli;
+    PlaceFrame& f = pc.frame;
+    if (sameFrame(pc, in, ndli, dmactl, hscrol)) {
+        g_presentStats.placedFrames++;
+        nout = f.nout;
+        return 0;
+    }
+    f.walk = 0;
+    f.ndli = (uint8_t)ndli;
+    f.dmactl = dmactl;
+    f.hscrol = hscrol;
     for (int k = 0; k < ndli; k++) {
         const PresentDli& d = in.dli[k];
         const PresentStep* st = in.step + d.first;
@@ -548,6 +602,10 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
             out[j] = b[i];
         }
     }
+    for (int k = 0; k < ndli; k++)
+        f.dli[k] = in.dli[k];
+    f.nout = nout;
+    f.walk = s_walk;
     return 0;
 }
 

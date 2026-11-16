@@ -148,11 +148,13 @@ const char* present_pm_place(const uint8_t* top, const uint8_t* steps, int nstep
     *nbands = n;
     return 0;
 }
-// the DLIs timed and placed, and those whose bands were kept
+// the DLIs timed and placed, those whose bands were kept, and the placements whose frame was
+// the last's
 void present_placed(uint32_t* out)
 {
     out[0] = g_presentStats.placed;
     out[1] = g_presentStats.placedKept;
+    out[2] = g_presentStats.placedFrames;
 }
 const uint8_t* present_planes() { return s_planes; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }

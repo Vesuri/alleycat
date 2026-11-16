@@ -184,6 +184,8 @@ static void report(uint16_t kind)
     outHex(g_presentStats.placed, 6);
     out(" placed-kept=");
     outHex(g_presentStats.placedKept, 6);
+    out(" placed-frames=");
+    outHex(g_presentStats.placedFrames, 6);
     out(" dlis=");
     outHex(g_dliCount, 6);
     out(" evaluated=");

@@ -16,10 +16,11 @@ cache's key parts or none:
   it held;
 - overlap: the frame without its last DLI, the one before it with that DLI's steps appended (so
   it fills that DLI's slots with the same steps), then the frame again;
+- drop: the frame without its last DLI, its steps left in the frame's, then the frame again;
 - new: another frame.
 A frame's DLIs have uniform steps (one step repeated) or random ones. The bands, or the stop's
-text, must match after every frame, and the cached build must have kept some DLIs' bands and
-placed others afresh (present_placed).
+text, must match after every frame, and the cached build must have kept some DLIs' bands,
+placed others afresh, and left some frames' bands as the frame before's (present_placed).
 
 --plant NAME: present.cpp with one deliberate error (PLANTS); the run must then fail
 (--expect-fail).
@@ -67,6 +68,13 @@ PLANTS = {
     "overlap": ("if (e.walk && e.first < d.first + d.n && d.first < e.first + e.n)", "if (false)"),
     "out-state": ("        dmactl = c.dmactlOut;\n        hscrol = c.hscrolOut;\n", ""),
     "merge": ("if (!nout || out[nout - 1].line <= b[0].line) {", "if (true) {"),
+    "frame-walk": ("if (f.walk != s_walk || f.ndli", "if (f.ndli"),
+    "frame-ndli": ("f.ndli != ndli || f.dmactl", "f.dmactl"),
+    "frame-entry": ("f.dmactl != dmactl || f.hscrol != hscrol)",
+                    "(f.dmactl != dmactl && false) || (f.hscrol != hscrol && false))"),
+    "frame-n": ("if (d.n != e.n || d.x0", "if (d.x0"),
+    "frame-x0": ("|| d.x0 != e.x0)", ")"),
+    "frame-steps": ("if (*now++ != *was++)", "if (*now++ != *was++ && false)"),
 }
 
 
@@ -108,10 +116,10 @@ class Lib:
             return why.decode(), b""
         return None, self.out.raw[:3 * n.value]
 
-    def placed(self) -> tuple[int, int]:
-        v = (ctypes.c_uint32 * 2)()
+    def placed(self) -> tuple[int, int, int]:
+        v = (ctypes.c_uint32 * 3)()
         self.lib.present_placed(v)
-        return v[0], v[1]
+        return v[0], v[1], v[2]
 
 
 def walk(rng: random.Random):
@@ -220,10 +228,13 @@ def mutate(rng: random.Random, op: str, f, w):
         last = dlis.pop()
         dlis[-1][1] += last[1]          # its steps follow the one before's: the same slots
         return [(top, steps, dlis), f], None
+    elif op == "drop" and dlis:
+        dlis.pop()                      # its steps stay, no DLI's
+        return [(top, steps, dlis), f], None
     return [(top, steps, dlis)], None
 
 
-OPS = ["again", "walk", "x0", "cycles", "entry", "shift", "shrink", "overlap", "new"]
+OPS = ["again", "walk", "x0", "cycles", "entry", "shift", "shrink", "overlap", "drop", "new"]
 
 
 def main(argv=None) -> int:
@@ -286,17 +297,17 @@ def main(argv=None) -> int:
                         if len(bad) < 6:
                             bad.append(f"scenario {sc} {op}: cached {got[0] or len(got[1]) // 3} "
                                        f"bands, uncached {want[0] or len(want[1]) // 3}")
-        placed, kept = cached.placed()
-        rplaced, rkept = ref.placed()
+        placed, kept, frames = cached.placed()
+        rplaced, rkept, rframes = ref.placed()
     summary = (f"{sum(v for k, v in n.items() if k not in ('bad', 'stops'))} frames over "
                f"{a.scenarios} walks ({', '.join(f'{n[o]} {o}' for o in ['first'] + OPS)}), "
                f"{n['stops']} stops; the cache kept {kept} DLIs' bands and placed {placed}, "
-               f"uncached {rplaced}")
+               f"left {frames} frames' bands, uncached {rplaced}")
     for b in bad:
         print(f"place-cache: {b}")
-    ok = not n["bad"] and kept > 0 and placed > 0 and rkept == 0
-    if not (kept > 0 and placed > 0) and not a.expect_fail:
-        print("place-cache: the cached build did not both keep and place")
+    ok = not n["bad"] and kept > 0 and placed > 0 and frames > 0 and rkept == 0 and rframes == 0
+    if not (kept > 0 and placed > 0 and frames > 0) and not a.expect_fail:
+        print("place-cache: the cached build did not keep, place and leave frames' bands")
     if a.expect_fail:
         if n["bad"]:
             print(f"place-cache: ok, the plant {a.plant} fails ({n['bad']} frames differ; {summary})")
