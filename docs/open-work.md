@@ -142,11 +142,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         `placeDlis` 45,000. `make feasibility` gives 170.2% against 158.0%, from the VBI every
         field and from main code's RANDOM reads, which this window has (3,200 cycles a call) and
         the one before did not (60). On the title main code gets 12,500 cycles a field against
-        9,600 (14% of the NTSC pass rate), at 172.3%.
-        Next in the alley: an unchanged frame's compare (`bandDiff`, a kept DLI in `placeDlis`
-        at 1,800 cycles: its key and steps compared, its bands copied), the DLIs' replay
-        (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the collision walk, the OS's VBI,
-        `setColours`, `emitCopper`;
+        9,600 (14% of the NTSC pass rate), at 172.3%. Done: `compareLast` compares the bands
+        with the last frame built's as longs, and leaves only bands that differ to `bandDiff`.
+        MEASURED by `make profile`'s alley, both windows' builds all of unchanged frames (9 and
+        12): `build` 48,000 cycles a call before and 13,800 after, an unchanged frame 59,000
+        with `placeDlis`' 45,300; the presenter 24,000 cycles a field and 10,800. `make
+        feasibility`: the title 171.0% (main code at 15% of the NTSC pass rate), the alley
+        168.9% (3%).
+        Next in the alley: a kept DLI in `placeDlis` (1,800 cycles: its key and steps compared,
+        its bands copied), the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
+        collision walk, the OS's VBI, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup

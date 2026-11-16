@@ -167,6 +167,13 @@ plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (u
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'
 plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
+plant same-bands 'if (!sameBands())' 'if (!sameBands() && false)'
+plant same-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
+        if (*a++ != *b++)' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)
+        if (*a++ != *b++)'
+plant keep-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
+        *to++ = *from++;' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)
+        *to++ = *from++;'
 plant convert-first 'for (uint8_t i = 0; i < n && !s_abort; i++)' 'for (uint8_t i = 1; i < n && !s_abort; i++)'
 # players and missiles
 plant pm-hstart 'const int kHstart = 40;' 'const int kHstart = 42;'

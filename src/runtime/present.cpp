@@ -367,9 +367,10 @@ struct Band {
     uint8_t line, reg, value;
 };
 const int kMaxBands = 640;
-Band s_band[kMaxBands];         // the frame presented's
+typedef uint32_t __attribute__((may_alias)) Long;  // bytes compared and copied as longs
+alignas(4) Band s_band[kMaxBands];      // the frame presented's
 uint16_t s_nband;
-Band s_keep[kMaxBands];         // the last frame built's
+alignas(4) Band s_keep[kMaxBands];      // the last frame built's
 uint16_t s_nkeep;
 Band s_cband[kMaxBands];        // the frame being collected's (the collision model's)
 uint16_t s_ncband;
@@ -394,15 +395,14 @@ inline bool structural(uint8_t r)
 // same DMACTL and HSCROL. Its bands are kept in line order, as placing them one by one after
 // the bands of their line puts them. PLACE_CACHE_OFF times and places every DLI (a matched
 // measurement; tests/place_cache_diff.py's reference).
-typedef uint32_t __attribute__((may_alias)) StepWord;    // a PresentStep, compared as a long
-static_assert(sizeof(PresentStep) == sizeof(StepWord), "a step is a long");
+static_assert(sizeof(PresentStep) == sizeof(Long), "a step is a long");
 struct DliPlaced {
     uint16_t walk, first, n, nb;                     // walk 0: empty
     uint8_t x0, dmactl, hscrol, dmactlOut, hscrolOut;
 };
 struct PlaceCache {
     DliPlaced dli[kPresentMaxDli];
-    StepWord step[kPresentDliSteps];                 // the steps, at their frame's indices
+    Long step[kPresentDliSteps];                     // the steps, at their frame's indices
     Band band[kPresentDliSteps];                     // a DLI's bands, from its first step's index
 };
 PlaceCache s_place[2];
@@ -414,8 +414,8 @@ void newWalk()
         s_walk = 1;
 }
 
-bool samePlaced(const DliPlaced& c, const StepWord* cached, const PresentDli& d,
-                uint8_t dmactl, uint8_t hscrol, const StepWord* st)
+bool samePlaced(const DliPlaced& c, const Long* cached, const PresentDli& d,
+                uint8_t dmactl, uint8_t hscrol, const Long* st)
 {
 #if defined(PLACE_CACHE_OFF)
     (void)c;
@@ -455,7 +455,7 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         int L = s_dliAt[k];
         DliPlaced& c = pc.dli[k];
         Band* b = pc.band + d.first;
-        if (samePlaced(c, pc.step + d.first, d, dmactl, hscrol, (const StepWord*)st)) {
+        if (samePlaced(c, pc.step + d.first, d, dmactl, hscrol, (const Long*)st)) {
             g_presentStats.placedKept++;
         } else {
             g_presentStats.placed++;
@@ -496,8 +496,8 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
                 b[j].reg = s.reg;
                 b[j].value = s.value;
             }
-            const StepWord* from = (const StepWord*)st;
-            StepWord* to = pc.step + d.first;
+            const Long* from = (const Long*)st;
+            Long* to = pc.step + d.first;
             for (uint16_t i = d.n; i; i--)
                 *to++ = *from++;
             c.first = d.first;
@@ -612,6 +612,22 @@ uint8_t sigDiff(const uint8_t* regs, const uint8_t* sig)
             d |= i < kSigStructure ? kStructure : kColours;
     return d;
 }
+// The frame presented's bands the same as the last frame built's, compared as longs, rounded
+// up into the arrays' room: keepBuilt copies the same longs, and bytes past the last band that
+// differ leave the bands to bandDiff
+static_assert(kMaxBands * sizeof(Band) % sizeof(Long) == 0, "the bands' room is whole longs");
+uint16_t bandLongs(uint16_t n) { return (uint16_t)((n * sizeof(Band) + 3) / sizeof(Long)); }
+bool sameBands()
+{
+    if (s_nband != s_nkeep)
+        return false;
+    const Long* a = (const Long*)s_band;
+    const Long* b = (const Long*)s_keep;
+    for (uint16_t k = bandLongs(s_nband); k; k--)
+        if (*a++ != *b++)
+            return false;
+    return true;
+}
 // The bands against the last frame built's: kStructure when a structural register's bands
 // differ, kColours when others do.
 uint8_t bandDiff(const Band* a, uint16_t na, const Band* b, uint16_t nb)
@@ -697,8 +713,10 @@ void keepBuilt(const PresentInput& in)
     uint32_t* p = (uint32_t*)(rt_dirty + kPmGranules);
     for (int k = 0; k < kPmLongs; k++)
         p[k] = 0;
-    for (uint16_t i = 0; i < s_nband; i++)
-        s_keep[i] = s_band[i];
+    const Long* from = (const Long*)s_band;
+    Long* to = (Long*)s_keep;
+    for (uint16_t k = bandLongs(s_nband); k; k--)
+        *to++ = *from++;
     s_nkeep = s_nband;
     sigRegs(in.top, s_sigTop);
 }
@@ -774,7 +792,8 @@ int compareLast()
         return kRebuild;
     if (placeDlis(in, s_band, s_nband))
         return kRebuild;            // the walk finds the stop again
-    d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
+    if (!sameBands())               // the same bands differ in nothing
+        d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
     if (d & kStructure)
         return kRebuild;
     for (uint8_t i = 0; i < s_nranges; i++) {

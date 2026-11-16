@@ -31,7 +31,9 @@ and missiles as GTIA drew them, with the objects on each colour clock):
 6. The colours alone: the frame again, unmarked, with every colour register of the top, of each
    DLI's latch and of the DLIs' colour writes changed, builds the copper list alone
    (recoloured, nothing converted), and equals the frame presented from scratch with those
-   colours.
+   colours. So does the frame with the top's colours as they were, with every DLI's changed,
+   and with the last DLI's writes alone, which change the last bands' values and not their
+   number; at least one frame of the run's must recolour so.
 
 --sprites STATE,...: frames whose playfield the presenter cannot show yet (the love screen's
 VSCROL): the sprites alone (presentSpritesFor, at the walk's lines from the trace's display-list
@@ -264,18 +266,20 @@ class Input:
     def __init__(self, top, dlis, pm):
         self.top, self.dlis, self.pm = top, dlis, pm
 
-    def recoloured(self):
-        """Every colour register changed: COLPF0-3 and COLBK in the top, in each DLI's latch, and
-        in the DLIs' writes."""
+    def recoloured(self, top=True, last=False):
+        """Every colour register changed: COLPF0-3 and COLBK in the top (unless not top), in each
+        DLI's latch, and in the DLIs' writes; if last, the last DLI's writes alone."""
         def latch(lt):
             b = bytearray(lt)
             for i in COLOUR_REGS:
                 b[i] ^= 0x24
             return bytes(b)
-        dlis = [(latch(lt), x0, [(k, r, v ^ 0x24 if k == dli_trace.KIND_WRITE and r in COLOUR_REGS
-                                  else v, c) for k, r, v, c in st])
-                for lt, x0, st in self.dlis]
-        return Input(latch(self.top), dlis, self.pm)
+        dlis = [(lt if last else latch(lt), x0,
+                 [(k, r, v ^ 0x24 if k == dli_trace.KIND_WRITE and r in COLOUR_REGS else v, c)
+                  for k, r, v, c in st])
+                if not last or i == len(self.dlis) - 1 else (lt, x0, st)
+                for i, (lt, x0, st) in enumerate(self.dlis)]
+        return Input(latch(self.top) if top else self.top, dlis, self.pm)
 
 
 COLOUR_REGS = (0x16, 0x17, 0x18, 0x19, 0x1A)
@@ -469,6 +473,7 @@ def main():
     failures = []
     total = 0
     pm_changed = [0]
+    dli_recoloured = [0]
     trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0])
     for state in args[2:]:
         frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
@@ -560,6 +565,31 @@ def main():
         elif got[0] == before:
             failures.append(f"{state}: the recoloured frame shows the old colours")
         lib.present(ram, inp, True)
+        # the DLIs' colours alone, the top's as they were: every DLI's, and the last DLI's
+        # writes, which change the last bands' values and not their number. The bands differ
+        # from the last frame built's in their colours only
+        for who, dinp in (("every DLI's", inp.recoloured(top=False)),
+                          ("the last DLI's writes'", inp.recoloured(top=False, last=True))):
+            if dinp.dlis == inp.dlis:
+                continue
+            st0 = lib.stats()
+            why = lib.run(dinp)
+            st1 = lib.stats()
+            got = lib.decode()
+            why2 = lib.present(ram, dinp, True)
+            fresh = lib.decode()
+            if why or why2:
+                failures.append(f"{state}: the frame with {who} colours changed stopped: "
+                                f"{why or why2}")
+            elif st1[6] != st0[6] + 1 or st1[1] != st0[1]:
+                failures.append(f"{state}: the frame with {who} colours changed was not built by "
+                                f"the copper list alone ({st1[1] - st0[1]} slots converted)")
+            elif got[0] != fresh[0] or got[2] != fresh[2]:
+                failures.append(f"{state}: the frame with {who} colours changed differs from one "
+                                f"presented from scratch")
+            else:
+                dli_recoloured[0] += 1
+            lib.present(ram, inp, True)
         # a marked byte of each mode line's screen memory, then its first glyph, changed
         mram = bytearray(ram)
         for probe, (a, v) in enumerate(mark_targets(ram, inp.top)):
@@ -605,7 +635,10 @@ def main():
 
     nstates = len(args) - 2 + len(sprite_states)
     print(f"present: {total} pixels compared over {nstates} frames; {pm_changed[0]} frames' "
-          f"sprites built again after PM memory changed")
+          f"sprites built again after PM memory changed; {dli_recoloured[0]} recoloured by their "
+          f"DLIs' colours alone (every DLI's, the last DLI's writes')")
+    if args[2:] and not dli_recoloured[0]:
+        failures.append("no frame was recoloured by its DLIs' colours alone")
     if failures:
         for f in failures:
             print("present:", f)

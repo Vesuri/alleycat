@@ -508,7 +508,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 - **Three tiers:** a frame whose registers, display list, HPOS and SIZE writes and marks
   (the granules `$1460–$14FF`, players' and missiles' memory `$A300–$A7FF`, included) are the same as the
   last built builds nothing; one whose colours alone, or players and missiles, differ builds the
-  copper list and the sprites alone; any other is walked.
+  copper list and the sprites alone; any other is walked. The DLIs' bands are compared with the
+  last frame built's as longs first, and only bands that differ are told apart, structure from
+  colours (`bandDiff`).
 - **The copper list:** the display's set-up, the sprites' pointers before line 25, and the top's
   16 colours; then down the display, at each line in order, the SPRxPOS moves from it, the
   colours and BPLCON1 the bands give it, and at a DLI's scanline a WAIT and the copper
@@ -546,7 +548,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    (`frame.bin`): each pixel's colour byte and its 12-bit colour, and the copper's DLI lines.
    Then the marks: a frame with none builds nothing, and a marked screen byte or glyph converts
    its slots again and equals a fresh build. Then the colours: every colour register changed
-   builds the copper list alone and equals a fresh build. Then PM memory: the players' bytes
+   builds the copper list alone and equals a fresh build; so do every DLI's colours changed with
+   the top's as they were, and the last DLI's writes alone, which change the last bands' values
+   and not their number (at least one frame a run). Then PM memory: the players' bytes
    changed and marked rebuild the sprites, which equal a fresh build and, with the players'
    DMA on, differ from the frame's before. `pm-121-all`'s frame, on the love
    screen (VSCROL), is built with the sprites alone (`presentSpritesFor`) and compared on the
@@ -570,8 +574,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    bands and place others. Eight plants: the walk, the slots' first index, the steps, the first
    cycle, the entry's DMACTL and HSCROL left out of the key, the overlapped entries kept, the
    exit's DMACTL and HSCROL not restored, a DLI's bands appended out of line order.
-6. Twenty-five plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
-   the glyph marks, the recolour tier, a skipped conversion; for players and missiles, HSTART
+6. Twenty-eight plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+   the glyph marks, the recolour tier, the bands' compare skipped, half compared, half kept, a
+   skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
    width's right half, main code's cycle rule, the kept sprites' moves, the keep without the PM
    marks; for the timing model, WSYNC's cycle, the refresh,
