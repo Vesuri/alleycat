@@ -523,7 +523,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   it, and at a DLI's scanline a WAIT and the copper
   interrupt (`MOVE INTREQ,#$8010`), as ANTIC raises the NMI at the last line of the
   instruction. A line moves only the colours that changed and that the playfield or a sprite
-  with data uses: a MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
+  with data uses, and a line whose bands change none of COLPM0 to PRIOR (`$12`–`$1B`, the
+  registers the colours come from) is not compared: a MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
   window's first pixel (INFERRED; the checks print the most, 8). Three lists: a frame is built into the one the copper neither runs nor ran before
   the last change, and shows from the next vertical blank (COP1LC).
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
@@ -583,16 +584,18 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Twenty-nine plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
-   the glyph marks, the recolour tier, the bands' compare skipped, half compared, half kept, a
+6. Thirty plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+   the glyph marks, the recolour tier, the band lines' colours never compared, the bands'
+   compare skipped, half compared, half kept, a
    skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
    width's right half, main code's cycle rule, the kept sprites' moves, the keep without the PM
    marks; for the timing model, WSYNC's cycle, the refresh,
    the players' DMA, the LMS fetch, mode 2's early DMA, HSCROL's load, WSYNC's release, the draw
    cycle; for HSCROL, the screen byte, the delay, the delay's changes not listed, the edge
-   mask. No test frame has a DLI's
-   display-list jump, so a jump's line (from the next line) is unexercised.
+   mask. No test frame has a DLI's display-list jump, so a jump's line (from the next line) is
+   unexercised, nor a band of PRIOR alone (the game's DLIs do not write it), so PRIOR's place
+   among the band lines' colour registers is too.
 
 MEASURED: the loading screen and the title, 80,640 pixels each, the title's 92 of them players
 and missiles, with DLIs at scanlines 75, 91, 119 and 209 and the copper's on them: no

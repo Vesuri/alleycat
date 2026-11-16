@@ -173,11 +173,18 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         before (11 calls) and 17,800 after (4 calls). The windows' work differs (11 unchanged
         frames against 4 recoloured ones, with their copper lists and sprites), so the field's
         figures are not compared; at the first window's 0.55 calls a field the call saves
-        15,400 cycles a field (DERIVED).
-        Next in the alley: the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
-        unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of them its steps',
-        which the replays could vouch for; `build`'s own 13,000), the collision walk, the OS's
-        VBI, `setColours`, `emitCopper`;
+        15,400 cycles a field (DERIVED). Over the alley's run, 121 of the 141 frames built
+        were recoloured (players and missiles moved, or colours changed), at about 345,000
+        cycles a build: `emitCopper` 180,000 with 42 `setColours` calls, `buildSprites`
+        115,000. Done: `emitCopper` calls `setColours` only at band lines that change one of
+        COLPM0 to PRIOR. MEASURED by `make profile`'s alley, recoloured frames whose
+        `buildSprites` cost the same to 50 cycles a call: `setColours` 42 calls a list before
+        and 24 after, `emitCopper` 179,700 cycles a call and 152,000.
+        Next in the alley: the recoloured frame (`buildSprites` 115,000 cycles a call,
+        `emitCopper`'s own 71,000), the DLIs' replay (`dli_replay` 1,150 cycles a DLI,
+        `rt_dli_run`), the unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of
+        them its steps', which the replays could vouch for; `build`'s own 13,000), the collision
+        walk, the OS's VBI;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup

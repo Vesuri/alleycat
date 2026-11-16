@@ -631,7 +631,21 @@ struct Cursor {
         return any;
     }
     bool at(int line) const { return b < end && b->line <= line; }
+    // the bands to line `line`; whether one changed a register colourBytes reads (COLPM0 to
+    // PRIOR): with none, setColours moves nothing
+    bool toColours(int line)
+    {
+        bool any = false;
+        for (; b < end && b->line <= line; b++) {
+            if ((uint8_t)(b->reg - kColpm0) <= kPrior - kColpm0 && regs[b->reg] != b->value)
+                any = true;
+            regs[b->reg] = b->value;
+        }
+        return any;
+    }
 };
+static_assert(kColpm0 + 4 == kColpf0 && kColpf0 + 3 == kColpf3 && kColpf3 + 1 == kColbk &&
+              kColbk + 1 == kPrior, "colourBytes' registers are COLPM0 to PRIOR");
 
 const char* checkRegs(const uint8_t* regs)
 {
@@ -1726,10 +1740,8 @@ const char* emitCopper(int list, bool on)
             waitLine(s);
             MOVE(kSpr0pos + 8 * s_pos[j].sprite, (kPresentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
         }
-        if (bands) {
-            cu.to(s);
+        if (bands && cu.toColours(s))
             setColours(s, cu.regs, false);
-        }
         if (dli) {
             if (g_presentDliIrq) {      // the handler runs at a copper interrupt
                 waitLine(s);
