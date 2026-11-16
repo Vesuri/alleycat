@@ -71,8 +71,8 @@ def sabotage(name, dumps, regs):
         regs["run"]["rtclok"] -= 1
     elif name == "random":      # no RANDOM read on the guest clock
         regs["report"]["random"] = 0
-    elif name == "lag":         # guest time three PAL frames further behind
-        regs["report"]["guest"] -= 3 * TWO_PAL_FRAMES // 2
+    elif name == "lag":         # guest time behind by a cycle more than the clock allows (main)
+        regs["report"]["lag"] = True
 
 
 def main(argv):
@@ -172,6 +172,9 @@ def main(argv):
         if since < 5 * (TWO_PAL_FRAMES // 2) and NTSC_FRAME + since > limit:
             limit = NTSC_FRAME + since
             how = f"unpaced, the last wait {since} cycles before, within 5 VBIs"
+    if rp.get("lag"):           # the sabotage: the bound's own, wherever the report falls
+        rp["guest"] = (rp["real"] - limit - 1) & 0xFFFFFFFF
+        lag = limit + 1
     print(f"clock: {rp['random']} RANDOM reads, {rp['unpaced']} unpaced VBIs, guest time "
           f"{f'{lag} cycles behind' if lag >= 0 else f'{-lag} cycles ahead of'} real ({how}: at "
           f"most {limit} behind); stop: {rp['stop']}")
