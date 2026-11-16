@@ -16,11 +16,15 @@ runs the fewest checks that cover it, and each check once.
 | `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga` |
 | `src/runtime/sound.cpp` | `make test-sound`, `make test-amiga` |
 | `src/runtime/chips.cpp`, `os.cpp`, `atr.cpp`, `labels.cpp`, `src/platform/amiga/` | `make test-amiga` |
-| `translator/` (the lowering, the emitter, the analysis), `annotations/` | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-amiga` |
-| `translator/dlipath.py` | `make test-blocks` (each cacheable handler whole), `make test-amiga` |
-| interrupt delivery, the sync points, NMI placement (T13) | as `translator/`, and `make test-stress` |
+| `translator/`, `annotations/`, when every file `make gen` writes to `build/gen/` comes out the same | `make gen-check`; `make test-m68k` for a lowering change (its corpora do not go through the program) |
+| `translator/`, `annotations/`, when the program changes | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-stress`, `make test-amiga` |
+| `tests/m68k_host.py`'s delivery, monitor or stress run | `make test-host`, `make test-stress` |
 | a test or a check script alone | that check |
 | docs alone | none: read the diff against the code and the reports it cites |
+
+Whether the program changed: keep a copy of `build/gen/` from before the change and compare it
+with `cmp` after `make gen`. The generated code is what the host, block and stress runs test;
+the same program is the same result.
 
 `make test-amiga` builds the Amiga executable itself (`make gen` and the build): it replaces
 `make amiga`, which is for a build without the checks. `make profile` and `make feasibility`
@@ -56,7 +60,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 14 plants, `rt_pm_store` and its 12 plants |
 | `make test-sound` | 4 min | the dividers, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 20 plants |
 | `make test-host` | 2 min | 7 tapes' lockstep, in parallel |
-| `make test-stress` | 55 min | the attract tape's stress run (192,742 NMIs moved a seed) |
+| `make test-stress` | 3 min | random-121's stress runs, seeds 1 and 2 (192,742 NMIs moved each) |
 | `make test-pace` | 2.4 min | |
 | `make test-os` | 36 s | |
 | `make test-amiga` | 36 s | the build, the launch and quit runs and the boot to the title in warp, their controls |
