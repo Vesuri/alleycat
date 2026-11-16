@@ -747,14 +747,14 @@ includes the rows: the hooks' compare and branch at every pass head, and a runti
 
 | Screen | Clock | Load with it | K | K × 65536 | Base timing | With the taken branches |
 |---|---|---|---|---|---|---|
-| alley | 5.1% | 97.8% | 2.4139 | 158,196 | −2.37% | −0.17% |
-| rooms | 6.5% | 102.9% | 2.1746 | 142,513 | −3.34% | −0.28% |
-| title, attract | 9.9% | 138.5% | 1.6666 | 109,220 | −2.72% | −0.01% |
-| other | 8.2% | 218.0% | 1.8222 | 119,421 | −3.30% | −0.03% |
+| alley | 5.1% | 96.3% | 2.4139 | 158,196 | −2.37% | −0.17% |
+| rooms | 6.5% | 100.1% | 2.1746 | 142,513 | −3.34% | −0.28% |
+| title, attract | 9.9% | 96.8% | 1.6666 | 109,220 | −2.72% | −0.01% |
+| other | 8.2% | 217.5% | 1.8222 | 119,421 | −3.30% | −0.03% |
 
-So the alley fits with about 2% to spare. Rooms run about 3% late in their passes, the title at
-72% of its rate: the clock takes 9.9% of the A500 there, and the hook's 18 cycles at each of
-13,892 passes a second 3.5%. Item 25's optimisations would win this back.
+The load is with the runtime estimate ([design](design.md), "Feasibility", which also gives it
+with the measured runtime). The clock takes 9.9% of the A500 on the title, and the hook's 18
+cycles at each of 13,892 passes a second 3.5%.
 
 **Other options:**
 
