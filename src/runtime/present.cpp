@@ -1245,26 +1245,38 @@ const char* pmSegments(const PresentInput& in, const Band* bands, uint16_t nband
 constexpr uint8_t kSpriteColour[kPresentSprites][3] = {
     {6, 7, 0}, {6, 7, 0}, {8, 9, 0}, {8, 9, 0}, {10, 11, 12}, {10, 11, 12}, {13, 14, 15}, {13, 14, 15}};
 
-// The first scanline from s before stop whose players' (pl) or missiles' (mi) PM bytes are not
-// all 0, else stop: a loop of its own, its few values in registers.
+// The first scanline from s before stop whose players' (P) or missiles' (M) PM bytes are not
+// all 0, else stop: four scanlines a long from a long-aligned line, a long's first line with
+// data found by bytes.
+template <bool P, bool M>
+inline bool pmAny(const uint8_t* p)
+{
+    return ((P ? p[0x400] | p[0x500] | p[0x600] | p[0x700] : 0) | (M ? p[0x300] : 0)) != 0;
+}
+template <bool P, bool M>
+int pmScanOf(int s, int stop)
+{
+    const uint8_t* base = rt_guest + 0xA000;
+    const uint8_t* p = base + s;
+    const uint8_t* end = base + stop;
+    for (; p < end && ((unsigned long)p & 3); p++)
+        if (pmAny<P, M>(p))
+            return (int)(p - base);
+    for (; p + 4 <= end; p += 4) {
+        const Long* q = (const Long*)p;
+        if ((P ? q[0x100] | q[0x140] | q[0x180] | q[0x1C0] : 0) | (M ? q[0xC0] : 0))
+            break;
+    }
+    for (; p < end; p++)
+        if (pmAny<P, M>(p))
+            break;
+    return (int)(p - base);
+}
+// a loop of its own, its few values in registers
 __attribute__((noinline)) int pmScan(int s, int stop, bool pl, bool mi)
 {
-    const uint8_t* pm = rt_guest + 0xA000 + s;
-    const uint8_t* end = rt_guest + 0xA000 + stop;
-    if (pl && mi) {
-        for (; pm < end; pm++)
-            if (pm[0x300] | pm[0x400] | pm[0x500] | pm[0x600] | pm[0x700])
-                break;
-    } else if (pl) {
-        for (; pm < end; pm++)
-            if (pm[0x400] | pm[0x500] | pm[0x600] | pm[0x700])
-                break;
-    } else {
-        for (; pm < end; pm++)
-            if (pm[0x300])
-                break;
-    }
-    return s + (int)(pm - (rt_guest + 0xA000 + s));
+    return pl && mi ? pmScanOf<true, true>(s, stop) : pl ? pmScanOf<true, false>(s, stop)
+                                                         : pmScanOf<false, true>(s, stop);
 }
 
 // 1 << n, and kSpriteColour's bits in s_care (a variable shift costs the 68000 2 cycles a bit)
@@ -1306,22 +1318,38 @@ struct SprKeep {
 SprKeep s_sprKeep[kPresentLists];
 uint8_t s_sprSig[kSprSig];
 
+// The registers by line buildSprites' lines read (HPOS and SIZE come from the segments): only
+// their bands end a scan, and they are what the sprites come from with the segments.
+struct PmBandRegs {
+    bool r[256];
+    constexpr PmBandRegs() : r() { r[kDmactl] = r[kGractl] = r[kPmbase] = r[kPrior] = true; }
+};
+constexpr PmBandRegs kPmBandReg{};
+Band s_pmBand[kMaxBands];       // the frame's bands of those registers, in line order
+uint16_t s_npmBand;
+
+void pmBands(const Band* bands, uint16_t nbands)
+{
+    uint16_t n = 0;     // a count, not a pointer difference (a division by 3)
+    for (const Band* b = bands, *e = bands + nbands; b < e; b++)
+        if (kPmBandReg.r[b->reg])
+            s_pmBand[n++] = *b;
+    s_npmBand = n;
+}
+
 // What a list's sprites come from, but PM memory, into s_sprSig: its length, -1 if it does not fit.
-int sprSig(const PresentInput& in, const Band* bands, uint16_t nbands)
+int sprSig(const PresentInput& in)
 {
     static const uint8_t kRegs[4] = {kDmactl, kGractl, kPrior, kPmbase};
     int n = 0;
     for (int i = 0; i < 4; i++)
         s_sprSig[n++] = in.top[kRegs[i]];
-    for (uint16_t b = 0; b < nbands; b++) {
-        uint8_t r = bands[b].reg;
-        if (r != kDmactl && r != kGractl && r != kPrior && r != kPmbase)
-            continue;
-        if (n + 3 > kSprSig)
-            return -1;
-        s_sprSig[n++] = bands[b].line;
-        s_sprSig[n++] = r;
-        s_sprSig[n++] = bands[b].value;
+    if (s_npmBand > (kSprSig - 4) / 3)       // n is 4
+        return -1;
+    for (const Band* b = s_pmBand, *e = s_pmBand + s_npmBand; b < e; b++) {
+        s_sprSig[n++] = b->line;
+        s_sprSig[n++] = b->reg;
+        s_sprSig[n++] = b->value;
     }
     for (int r = 0; r < kPmRegs; r++) {
         int k = s_spr.n[r];
@@ -1347,12 +1375,6 @@ namespace {
 
 // The sprite blocks of copper list `list`, and the frame's SPRxPOS moves (s_pos), from the
 // frame's registers, bands, main code's HPOS and SIZE writes, and PM memory now.
-// the registers by line buildSprites' lines read (the others' bands end no scan)
-inline bool pmBandReg(uint8_t r)
-{
-    return r == kDmactl || r == kGractl || r == kPmbase || r == kPrior;
-}
-
 const char* buildSprites(int list)
 {
     const PresentInput& in = *s_in;
@@ -1365,7 +1387,8 @@ const char* buildSprites(int list)
     for (int l = 0; l < kPresentLists; l++)
         s_sprKeep[l].pm = (uint8_t)(s_sprKeep[l].pm | written);
     SprKeep& keep = s_sprKeep[list];
-    int nsig = sprSig(in, s_band, s_nband);
+    pmBands(s_band, s_nband);
+    int nsig = sprSig(in);
     if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig) {
         int i = 0;
         while (i < nsig && s_sprSig[i] == keep.sig[i])
@@ -1423,14 +1446,11 @@ const char* buildSprites(int list)
     bool stale = true;              // the objects' values below are from older segments
     uint16_t ph[4], mh[4], mword[4][4];
     uint8_t pmode[4];               // 0 normal or quad-size width, 1 double-width (2, 3), 2 a stop
-    // The lines read DMACTL, GRACTL, PMBASE and PRIOR of the registers by line (HPOS and SIZE
-    // come from the segments): only their bands end a scan.
+    // The lines read DMACTL, GRACTL, PMBASE and PRIOR of the registers by line (s_pmBand).
     uint8_t dmactl = in.top[kDmactl], gractl = in.top[kGractl], pmbase = in.top[kPmbase];
     uint8_t prior = in.top[kPrior];
-    const Band* bp = s_band;
-    const Band* bend = s_band + s_nband;
-    while (bp < bend && !pmBandReg(bp->reg))
-        bp++;
+    const Band* bp = s_pmBand;
+    const Band* bend = s_pmBand + s_npmBand;
     bool pl = false, mi = false, priorOk = false;
     bool regsNew = true;
     for (int s = kPresentFirst; s < kLast; s++) {
@@ -1445,9 +1465,7 @@ const char* buildSprites(int list)
                 pmbase = v;
             else
                 prior = v;
-            do
-                bp++;
-            while (bp < bend && !pmBandReg(bp->reg));
+            bp++;
         }
         if (regsNew) {
             regsNew = false;

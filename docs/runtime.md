@@ -933,7 +933,8 @@ interrupt.
    vertical blank counted, at least once. The game later writes RTCLOK itself, so the count
    ends at the wait. The run must then go on to a stop. The program's report must show RANDOM
    read on the guest clock and the unpaced rule run, and a stop that is not a clock entry. Guest
-   time at its last fold may be behind the real time of the report by what the clock allows:
+   time at its last fold may be ahead of the real time of the report (between an unpaced
+   screen's VBIs, or before a wait's spin), or behind it by what the clock allows:
    with no wait in the last 4 VBIs, less than two PAL frames; on a paced screen, which the A500
    may not keep pace with (O6), one NTSC frame, the most a wait leaves, plus the real time since
    the last wait.

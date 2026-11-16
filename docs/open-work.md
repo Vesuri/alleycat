@@ -195,8 +195,15 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         the colours once, the care bits shifted down. MEASURED by `make profile`'s alley,
         recoloured frames whose `buildSprites` cost the same to 20 cycles a call: 3,040 cycles
         a call before and 2,200 after; on the title, lists whose sprites were kept in both, 3,720
-        and 3,380.
-        Next in the alley: the recoloured frame (`buildSprites` 80,000 cycles a call,
+        and 3,380. Done: `pmScan` reads four scanlines' PM bytes a long, and `buildSprites`
+        filters the bands of DMACTL, GRACTL, PMBASE and PRIOR once, for its signature and its
+        scans. MEASURED by `make profile`'s alley, recoloured frames whose `pmSegments` and
+        `emitCopper` cost the same to 60 and 220 cycles a call: `buildSprites` 79,600 cycles a
+        call before and 50,900 after (its own 42,400 and 23,900), `pmScan` 22,500 and 8,100. On
+        the title, both windows' sprites kept, 13,300 and 13,000; a title window of short scans
+        (data on most lines) is not measured on this build.
+        Next in the alley: the recoloured frame (`buildSprites` 51,000 cycles a call, `pmSegments`
+        11,000 of them,
         `emitCopper`'s own 32,000 and 22 `setColours` calls, `checkBands` 13,000), the DLIs' replay (`dli_replay` 1,150 cycles a DLI,
         `rt_dli_run`), the unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of
         them its steps', which the replays could vouch for; `build`'s own 13,000), the collision

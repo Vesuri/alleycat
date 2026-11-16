@@ -154,7 +154,11 @@ def main(argv):
         print("amiga_boot_check: FAIL RTCLOK did not advance once per vertical blank")
         bad += 1
     rp = regs["report"]
+    # signed: guest time may be ahead of real time (a negative lag), between an unpaced screen's
+    # VBIs or before a wait's spin; the clock bounds only how far it is behind
     lag = (rp["real"] - rp["guest"]) & 0xFFFFFFFF
+    if lag >= 0x80000000:
+        lag -= 0x100000000
     if rp["paced"]:
         limit = NTSC_FRAME + ((rp["real"] - rp["lastwait"]) & 0xFFFFFFFF)
         how = f"paced, the last wait {limit - NTSC_FRAME} cycles before"
@@ -162,7 +166,8 @@ def main(argv):
         limit = TWO_PAL_FRAMES - 1
         how = "unpaced"
     print(f"clock: {rp['random']} RANDOM reads, {rp['unpaced']} unpaced VBIs, guest time "
-          f"{lag} cycles behind real ({how}: at most {limit}); stop: {rp['stop']}")
+          f"{f'{lag} cycles behind' if lag >= 0 else f'{-lag} cycles ahead of'} real ({how}: at "
+          f"most {limit} behind); stop: {rp['stop']}")
     if not rp["random"] or not rp["unpaced"]:
         print("amiga_boot_check: FAIL no RANDOM read or no unpaced VBI on the guest clock")
         bad += 1
