@@ -168,7 +168,8 @@ plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (u
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'
 plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
-plant band-colours 'if (bands && cu.toColours(s))' 'if (bands && cu.toColours(s) && false)'
+plant band-colours 'bool bands = cu.at(s);' 'bool bands = false;'
+plant band-same 'regs[b->reg] == b->value))' 'regs[b->reg] != b->value))'
 plant same-bands 'if (!sameBands())' 'if (!sameBands() && false)'
 plant same-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
         if (*a++ != *b++)' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)

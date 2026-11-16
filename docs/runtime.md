@@ -586,9 +586,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Thirty plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
-   the glyph marks, the recolour tier, the band lines' colours never compared, the bands'
-   compare skipped, half compared, half kept, a
+6. Thirty-one plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+   the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour
+   change taken for none, the bands' compare skipped, half compared, half kept, a
    skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
    width's right half, main code's cycle rule, the kept sprites' moves, the keep without the PM

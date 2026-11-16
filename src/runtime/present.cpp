@@ -631,21 +631,41 @@ struct Cursor {
         return any;
     }
     bool at(int line) const { return b < end && b->line <= line; }
-    // the bands to line `line`; whether one changed a register colourBytes reads (COLPM0 to
-    // PRIOR): with none, setColours moves nothing
-    bool toColours(int line)
-    {
-        bool any = false;
-        for (; b < end && b->line <= line; b++) {
-            if ((uint8_t)(b->reg - kColpm0) <= kPrior - kColpm0 && regs[b->reg] != b->value)
-                any = true;
-            regs[b->reg] = b->value;
-        }
-        return any;
-    }
 };
+
+// The bands that change one of COLPM0 to PRIOR (the registers colourBytes reads), in line
+// order, each against the registers the ones before it leave: emitCopper's colours by line. A
+// line without one moves no colour (setColours, after the last line that had one, left s_col
+// as every colour s_care names).
 static_assert(kColpm0 + 4 == kColpf0 && kColpf0 + 3 == kColpf3 && kColpf3 + 1 == kColbk &&
               kColbk + 1 == kPrior, "colourBytes' registers are COLPM0 to PRIOR");
+struct ColourCursor {
+    uint8_t regs[0x50];
+    const Band* b;
+    const Band* end;
+    void begin(const uint8_t* top, const Band* bands, uint16_t n)
+    {
+        copy50(regs, top);
+        b = bands;
+        end = bands + n;
+        skip();
+    }
+    void skip()
+    {
+        while (b < end && ((uint8_t)(b->reg - kColpm0) > kPrior - kColpm0 ||
+                           regs[b->reg] == b->value))
+            b++;
+    }
+    bool at(int line) const { return b < end && b->line <= line; }
+    void to(int line)
+    {
+        while (b < end && b->line <= line) {
+            regs[b->reg] = b->value;
+            b++;
+            skip();
+        }
+    }
+};
 
 const char* checkRegs(const uint8_t* regs)
 {
@@ -1733,7 +1753,7 @@ const char* emitCopper(int list, bool on)
     setColours(kPresentFirst, in.top, true);
     MOVE(kColor00 + 2 * 6, 0);
     MOVE(kColor00 + 2 * 7, 0);
-    Cursor cu;
+    ColourCursor cu;
     cu.begin(in.top, s_band, s_nband);
     uint8_t req = 0, j = 0, dk = 0;
     for (int s = kPresentFirst; s < kLast; s++) {
@@ -1766,8 +1786,10 @@ const char* emitCopper(int list, bool on)
             waitLine(s);
             MOVE(kSpr0pos + 8 * s_pos[j].sprite, (kPresentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
         }
-        if (bands && cu.toColours(s))
+        if (bands) {
+            cu.to(s);
             setColours(s, cu.regs, false);
+        }
         if (dli) {
             if (g_presentDliIrq) {      // the handler runs at a copper interrupt
                 waitLine(s);
