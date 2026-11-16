@@ -480,7 +480,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   shows there. A list's sprites are kept, not built (the report's `sprites-kept`), while what
   they come from is the last build's into that list: the top's and the bands' DMACTL, GRACTL,
   PRIOR, PMBASE and the players' and missiles' segments, and no PM page marked since
-  (`rt_pm_dirty`: `rt_pm_store` sets a page's bit, SIOV all). Loud stops: double-line resolution, another PMBASE, another PRIOR with an object
+  (`rt_pm_dirty`: `rt_pm_store` sets a page's bit, SIOV all). A build scans for the lines
+  with data up to the next band of DMACTL, GRACTL, PMBASE or PRIOR, the registers its lines
+  read; HPOS and SIZE come from the segments. Loud stops: double-line resolution, another PMBASE, another PRIOR with an object
   on show (the fishbowl's `$18`: item 18), a double-width player 0 or 1, a quad-width player, a double-width player and a
   missile on one line, more SPRxPOS moves than 128.
 - **When a write takes effect**, as atari800 draws it: it draws a scanline once the CPU reaches
@@ -595,7 +597,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    cycle; for HSCROL, the screen byte, the delay, the delay's changes not listed, the edge
    mask. No test frame has a DLI's display-list jump, so a jump's line (from the next line) is
    unexercised, nor a band of PRIOR alone (the game's DLIs do not write it), so PRIOR's place
-   among the band lines' colour registers is too.
+   among the band lines' colour registers is too, nor a band that changes DMACTL, GRACTL,
+   PMBASE or PRIOR with players or missiles on show, so the sprites' following of them is too
+   (a plant that ignores those bands passes).
 
 MEASURED: the loading screen and the title, 80,640 pixels each, the title's 92 of them players
 and missiles, with DLIs at scanlines 75, 91, 119 and 209 and the copper's on them: no

@@ -179,8 +179,12 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         115,000. Done: `emitCopper` calls `setColours` only at band lines that change one of
         COLPM0 to PRIOR. MEASURED by `make profile`'s alley, recoloured frames whose
         `buildSprites` cost the same to 50 cycles a call: `setColours` 42 calls a list before
-        and 24 after, `emitCopper` 179,700 cycles a call and 152,000.
-        Next in the alley: the recoloured frame (`buildSprites` 115,000 cycles a call,
+        and 24 after, `emitCopper` 179,700 cycles a call and 152,000. Done: `buildSprites`
+        scans for lines with data up to the next band of DMACTL, GRACTL, PMBASE or PRIOR, not of
+        any register. MEASURED by `make profile`'s alley, recoloured frames whose `emitCopper`
+        cost the same to 20 cycles a call: `buildSprites` 114,900 cycles a call before and
+        79,800 after, `pmScan` called 42 times a build and once.
+        Next in the alley: the recoloured frame (`buildSprites` 80,000 cycles a call,
         `emitCopper`'s own 71,000), the DLIs' replay (`dli_replay` 1,150 cycles a DLI,
         `rt_dli_run`), the unchanged frame's compare (`placeDlis` 17,800 cycles a call, most of
         them its steps', which the replays could vouch for; `build`'s own 13,000), the collision

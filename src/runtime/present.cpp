@@ -1328,6 +1328,12 @@ namespace {
 
 // The sprite blocks of copper list `list`, and the frame's SPRxPOS moves (s_pos), from the
 // frame's registers, bands, main code's HPOS and SIZE writes, and PM memory now.
+// the registers by line buildSprites' lines read (the others' bands end no scan)
+inline bool pmBandReg(uint8_t r)
+{
+    return r == kDmactl || r == kGractl || r == kPmbase || r == kPrior;
+}
+
 const char* buildSprites(int list)
 {
     const PresentInput& in = *s_in;
@@ -1398,27 +1404,47 @@ const char* buildSprites(int list)
     bool stale = true;              // the objects' values below are from older segments
     uint16_t ph[4], mh[4], mword[4][4];
     uint8_t pmode[4];               // 0 normal or quad-size width, 1 double-width (2, 3), 2 a stop
-    Cursor cu;
-    cu.begin(in.top, s_band, s_nband);
-    const uint8_t* regs = cu.regs;
+    // The lines read DMACTL, GRACTL, PMBASE and PRIOR of the registers by line (HPOS and SIZE
+    // come from the segments): only their bands end a scan.
+    uint8_t dmactl = in.top[kDmactl], gractl = in.top[kGractl], pmbase = in.top[kPmbase];
+    uint8_t prior = in.top[kPrior];
+    const Band* bp = s_band;
+    const Band* bend = s_band + s_nband;
+    while (bp < bend && !pmBandReg(bp->reg))
+        bp++;
     bool pl = false, mi = false, priorOk = false;
     bool regsNew = true;
     for (int s = kPresentFirst; s < kLast; s++) {
-        if (cu.to(s) || regsNew) {
+        for (; bp < bend && bp->line <= s; ) {
+            regsNew = true;
+            uint8_t r = bp->reg, v = bp->value;
+            if (r == kDmactl)
+                dmactl = v;
+            else if (r == kGractl)
+                gractl = v;
+            else if (r == kPmbase)
+                pmbase = v;
+            else
+                prior = v;
+            do
+                bp++;
+            while (bp < bend && !pmBandReg(bp->reg));
+        }
+        if (regsNew) {
             regsNew = false;
-            uint8_t dmactl = regs[kDmactl], gractl = regs[kGractl];
             pl = (dmactl & 0x08) && (gractl & 0x02);
             mi = (dmactl & 0x04) && (gractl & 0x01);
             if (pl || mi) {
                 if (!(dmactl & 0x10))
                     return "the presenter: double-line players and missiles (DMACTL bit 4)";
-                if ((regs[kPmbase] & 0xF8) != 0xA0)
+                if ((pmbase & 0xF8) != 0xA0)
                     return "the presenter: a PMBASE other than $A0, whose memory the translator does not mark";
             }
-            priorOk = (regs[kPrior] & 0x3F) == 0x11;
+            priorOk = (prior & 0x3F) == 0x11;
         }
-        // to the next line with data before the next band's line (the registers hold till then)
-        int stop = cu.b < cu.end ? cu.b->line : kLast;
+        // to the next line with data before the next such band's line (the registers hold till
+        // then)
+        int stop = bp < bend ? bp->line : kLast;
         if (stop <= s)
             stop = s + 1;
         if (!pl && !mi) {
