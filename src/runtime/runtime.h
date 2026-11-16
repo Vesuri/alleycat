@@ -388,6 +388,7 @@ struct PresentStats {
     uint16_t lineMoves;         // the most MOVEs after one WAIT in the display, in its copper list
     uint16_t steps, bands;      // its DLI steps, and the register changes they placed
     uint32_t spritesKept;       // the builds whose sprite blocks stayed (their inputs unchanged)
+    uint32_t placed, placedKept;    // the DLIs timed and placed, and those whose bands were kept
 };
 extern PresentStats g_presentStats;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
@@ -476,6 +477,8 @@ const char* presentPmBegin(const PresentInput& in);
 // first from line 8; and the DMA list, at least one entry, the first from line 8.
 const PmSeg* presentPmSegs(int reg, int& n);
 const PmDma* presentPmDmas(int& n);
+// The bands presentPmBegin placed, its line, register and value each (tests/place_cache_diff.py).
+const uint8_t* presentPmBands(int& n);
 
 // ---- the collision model (collide.cpp, docs/runtime.md "Collisions") ------------------------
 // The player-player and missile-player registers (P0PL-P3PL, M0PL-M3PL) as GTIA accumulates

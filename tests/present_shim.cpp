@@ -111,6 +111,49 @@ const char* present_time_dli(int line, int x0, const uint8_t* steps, int n, uint
     }
     return presentTimeDli(line, x0, s, n, regs[0], regs[1], lines, cycles);
 }
+// placeDlis through presentPmBegin (tests/place_cache_diff.py): a frame of `ndli` DLIs, each
+// (first, n, x0) of the steps (kind, reg, value, cycles) x nsteps, with registers `top`, placed
+// at the walk's lines present_walk_lines set; out: its bands (line, register, value) x *nbands,
+// at most `room`; the stop's text, or 0
+const char* present_pm_place(const uint8_t* top, const uint8_t* steps, int nsteps,
+                             const uint16_t* dlis, int ndli, uint8_t* out, int room, int* nbands)
+{
+    static PresentInput in;
+    memset(&in, 0, sizeof in);
+    *nbands = 0;
+    if (nsteps > kPresentDliSteps || ndli > kPresentMaxDli)
+        return "present_pm_place: too many steps or DLIs";
+    memcpy(in.top, top, sizeof in.top);
+    for (int i = 0; i < nsteps; i++) {
+        in.step[i].kind = steps[4 * i];
+        in.step[i].reg = steps[4 * i + 1];
+        in.step[i].value = steps[4 * i + 2];
+        in.step[i].cycles = steps[4 * i + 3];
+    }
+    in.nsteps = (uint16_t)nsteps;
+    for (int k = 0; k < ndli; k++) {
+        in.dli[k].first = dlis[3 * k];
+        in.dli[k].n = dlis[3 * k + 1];
+        in.dli[k].x0 = (uint8_t)dlis[3 * k + 2];
+    }
+    in.dlis = (uint8_t)ndli;
+    const char* why = presentPmBegin(in);
+    if (why)
+        return why;
+    int n;
+    const uint8_t* b = presentPmBands(n);
+    if (3 * n > room)
+        return "present_pm_place: more bands than the room";
+    memcpy(out, b, (size_t)(3 * n));
+    *nbands = n;
+    return 0;
+}
+// the DLIs timed and placed, and those whose bands were kept
+void present_placed(uint32_t* out)
+{
+    out[0] = g_presentStats.placed;
+    out[1] = g_presentStats.placedKept;
+}
 const uint8_t* present_planes() { return s_planes; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }
 const uint16_t* present_sprites(int list) { return s_sprites[list]; }

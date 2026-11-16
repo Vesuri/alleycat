@@ -167,9 +167,9 @@ static void report(uint16_t kind)
     out(" wsync=");
     outHex(g_pace.wsyncs, 6);
     flush();
-    // the presenter and the DLIs: frames presented, slots converted, DLIs delivered, the last
-    // frame's DLI requests and colour changes, and the VERTBs that came while the deferred VBI
-    // or the presenter still ran
+    // the presenter and the DLIs: frames presented, slots converted, the DLIs placed and those
+    // whose bands were kept, DLIs delivered, the last frame's DLI requests and colour changes,
+    // and the VERTBs that came while the deferred VBI or the presenter still ran
     out("AlleyCat: present: frames=");
     outHex(g_presentStats.frames, 6);
     out(" unchanged=");
@@ -180,6 +180,10 @@ static void report(uint16_t kind)
     outHex(g_presentStats.converted, 6);
     out(" sprites-kept=");
     outHex(g_presentStats.spritesKept, 6);
+    out(" placed=");
+    outHex(g_presentStats.placed, 6);
+    out(" placed-kept=");
+    outHex(g_presentStats.placedKept, 6);
     out(" dlis=");
     outHex(g_dliCount, 6);
     out(" evaluated=");

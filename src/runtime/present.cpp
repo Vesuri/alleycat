@@ -387,6 +387,55 @@ inline bool structural(uint8_t r)
            r == kPrior || r == kGractl || r == kPmbase;
 }
 
+// placeDlis' cache of each DLI's bands, one for the frame presented's (s_band) and one for the
+// collision model's (s_cband): a DLI whose steps, first cycle, and DMACTL and HSCROL on entry
+// are those of the DLI at its index when the cache was filled, over the same walk (s_walk: its
+// lines' instructions and fetches, and the DLIs' scanlines), has the same bands and leaves the
+// same DMACTL and HSCROL. Its bands are kept in line order, as placing them one by one after
+// the bands of their line puts them. PLACE_CACHE_OFF times and places every DLI (a matched
+// measurement; tests/place_cache_diff.py's reference).
+typedef uint32_t __attribute__((may_alias)) StepWord;    // a PresentStep, compared as a long
+static_assert(sizeof(PresentStep) == sizeof(StepWord), "a step is a long");
+struct DliPlaced {
+    uint16_t walk, first, n, nb;                     // walk 0: empty
+    uint8_t x0, dmactl, hscrol, dmactlOut, hscrolOut;
+};
+struct PlaceCache {
+    DliPlaced dli[kPresentMaxDli];
+    StepWord step[kPresentDliSteps];                 // the steps, at their frame's indices
+    Band band[kPresentDliSteps];                     // a DLI's bands, from its first step's index
+};
+PlaceCache s_place[2];
+uint16_t s_walk = 1;        // s_ir, s_fetched and s_dliAt's generation: a walk sets them anew
+
+void newWalk()
+{
+    if (!++s_walk)
+        s_walk = 1;
+}
+
+bool samePlaced(const DliPlaced& c, const StepWord* cached, const PresentDli& d,
+                uint8_t dmactl, uint8_t hscrol, const StepWord* st)
+{
+#if defined(PLACE_CACHE_OFF)
+    (void)c;
+    (void)cached;
+    (void)d;
+    (void)dmactl;
+    (void)hscrol;
+    (void)st;
+    return false;
+#else
+    if (c.walk != s_walk || c.first != d.first || c.n != d.n || c.x0 != d.x0 ||
+        c.dmactl != dmactl || c.hscrol != hscrol)
+        return false;
+    for (uint16_t i = d.n; i; i--)
+        if (*cached++ != *st++)
+            return false;
+    return true;
+#endif
+}
+
 // Frame `in`'s DLIs' steps placed at the walk's lines (the DLIs the walk found and the frame
 // recorded), as bands in line order: a DLI's jumps from the line after its own, its writes
 // from the line they show on.
@@ -395,6 +444,7 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     nout = 0;
     if (in.stepOver)
         return "the presenter: more DLI steps in a frame than it holds";
+    PlaceCache& pc = s_place[out == s_cband ? 1 : 0];
     uint8_t dmactl = in.top[kDmactl], hscrol = (uint8_t)(in.top[kHscrol] & 15);
     int ndli = in.dlis < s_sigReq ? in.dlis : s_sigReq;
     if (ndli > kPresentMaxDli)
@@ -403,34 +453,79 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         const PresentDli& d = in.dli[k];
         const PresentStep* st = in.step + d.first;
         int L = s_dliAt[k];
-        for (uint16_t i = 0; i < d.n; i++)
-            if (st[i].kind == kStepJump) {
-                if (st[i].reg == kDmactl)
-                    dmactl = st[i].value;
-                else if (st[i].reg == kHscrol)
-                    hscrol = (uint8_t)(st[i].value & 15);
+        DliPlaced& c = pc.dli[k];
+        Band* b = pc.band + d.first;
+        if (samePlaced(c, pc.step + d.first, d, dmactl, hscrol, (const StepWord*)st)) {
+            g_presentStats.placedKept++;
+        } else {
+            g_presentStats.placed++;
+            // the slots this DLI fills are no other DLI's any more
+            c.walk = 0;
+            for (int o = 0; o < kPresentMaxDli; o++) {
+                DliPlaced& e = pc.dli[o];
+                if (e.walk && e.first < d.first + d.n && d.first < e.first + e.n)
+                    e.walk = 0;
             }
-        const char* why = presentTimeDli(L, d.x0, st, d.n, dmactl, hscrol, s_tLine, s_tCycle);
-        if (why)
-            return why;
-        for (uint16_t i = 0; i < d.n; i++) {
-            const PresentStep& s = st[i];
-            if ((s.kind != kStepJump && s.kind != kStepWrite) || !presented(s.reg))
-                continue;
-            int at = s.kind == kStepJump ? L + 1 : s_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0);
-            if (at >= kLast)            // after the display: the next frame's top holds it
-                continue;
-            if (nout == kMaxBands)
-                return "the presenter: more DLI register changes in a frame than it holds";
-            // in line order, after the bands of its line already placed
+            c.dmactl = dmactl;
+            c.hscrol = hscrol;
+            for (uint16_t i = 0; i < d.n; i++)
+                if (st[i].kind == kStepJump) {
+                    if (st[i].reg == kDmactl)
+                        dmactl = st[i].value;
+                    else if (st[i].reg == kHscrol)
+                        hscrol = (uint8_t)(st[i].value & 15);
+                }
+            const char* why = presentTimeDli(L, d.x0, st, d.n, dmactl, hscrol, s_tLine, s_tCycle);
+            if (why)
+                return why;
+            uint16_t nb = 0;
+            for (uint16_t i = 0; i < d.n; i++) {
+                const PresentStep& s = st[i];
+                if ((s.kind != kStepJump && s.kind != kStepWrite) || !presented(s.reg))
+                    continue;
+                int at = s.kind == kStepJump ? L + 1 : s_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0);
+                if (at >= kLast)            // after the display: the next frame's top holds it
+                    continue;
+                // in line order, after the bands of its line already placed
+                uint16_t j = nb++;
+                while (j && b[j - 1].line > at) {
+                    b[j] = b[j - 1];
+                    j--;
+                }
+                b[j].line = (uint8_t)at;
+                b[j].reg = s.reg;
+                b[j].value = s.value;
+            }
+            const StepWord* from = (const StepWord*)st;
+            StepWord* to = pc.step + d.first;
+            for (uint16_t i = d.n; i; i--)
+                *to++ = *from++;
+            c.first = d.first;
+            c.n = d.n;
+            c.nb = nb;
+            c.x0 = d.x0;
+            c.dmactlOut = dmactl;
+            c.hscrolOut = hscrol;
+            c.walk = s_walk;
+        }
+        dmactl = c.dmactlOut;
+        hscrol = c.hscrolOut;
+        if (nout + c.nb > kMaxBands)
+            return "the presenter: more DLI register changes in a frame than it holds";
+        if (!c.nb)
+            continue;
+        if (!nout || out[nout - 1].line <= b[0].line) {     // after every band placed
+            for (uint16_t i = 0; i < c.nb; i++)
+                out[nout++] = b[i];
+            continue;
+        }
+        for (uint16_t i = 0; i < c.nb; i++) {               // among them, after its line's
             uint16_t j = nout++;
-            while (j && out[j - 1].line > at) {
+            while (j && out[j - 1].line > b[i].line) {
                 out[j] = out[j - 1];
                 j--;
             }
-            out[j].line = (uint8_t)at;
-            out[j].reg = s.reg;
-            out[j].value = s.value;
+            out[j] = b[i];
         }
     }
     return 0;
@@ -1769,6 +1864,7 @@ uint8_t s_nins;
 // fetch, and the DLIs' lines.
 const char* walkList(const uint8_t* regs, bool on)
 {
+    newWalk();
     for (int l = 0; l < kLines; l++)
         s_ir[l] = s_fetched[l] = 0;
     s_nins = 0;
@@ -2055,6 +2151,7 @@ const char* presentFrame(int list)
 void presentWalkLines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* dliLines, int n)
 {
     s_sigValid = false;
+    newWalk();
     for (int l = 0; l < kLines; l++) {
         s_ir[l] = ir[l];
         s_fetched[l] = fetched[l];
@@ -2114,4 +2211,11 @@ const PmDma* presentPmDmas(int& n)
 {
     n = s_ndma;
     return s_dma;
+}
+
+static_assert(sizeof(Band) == 3, "a band is its line, register and value");
+const uint8_t* presentPmBands(int& n)
+{
+    n = s_ncband;
+    return &s_cband[0].line;
 }

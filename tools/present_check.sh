@@ -14,7 +14,9 @@
 #     steps, on the host 68000 core against the library's rt_present_dli_w, and its plants;
 #     tests/dli_replay_diff.py: entries.s's rt_dli_replay, the DLIs' cache, against its contract
 #     (T17 point 5), and its plants; tests/dli_run_diff.py: entries.s's rt_dli_run, the DLIs that
-#     replay in a run, against dliEvalTo's path, and its plants.
+#     replay in a run, against dliEvalTo's path, and its plants; tests/place_cache_diff.py:
+#     placeDlis' cache of the DLIs' bands against present.cpp built without it (PLACE_CACHE_OFF),
+#     and its plants.
 #  5. The plants: present.cpp with one deliberate error each; each must fail somewhere.
 # usage: present_check.sh [OUTDIR]   (default tmp/present)
 set -u
@@ -124,6 +126,20 @@ for p in due nmien handler top bound full stale-dli jump first count entry; do
 		ok "rt_dli_run plant $p fails ($(tail -1 "$out/dli-run-$p.log" | sed 's/.*(//; s/)$//'))"
 	else
 		bad "rt_dli_run plant $p (see $out/dli-run-$p.log)"
+	fi
+done
+
+if python3 tests/place_cache_diff.py --tmp "$out" > "$out/place-cache.log" 2>&1; then
+	ok "placeDlis' cache against the presenter without it ($(tail -1 "$out/place-cache.log" | sed 's/^[^(]*(//; s/)$//'))"
+else
+	tail -4 "$out/place-cache.log"; bad "placeDlis' cache (see $out/place-cache.log)"
+fi
+for p in walk first steps x0 entry overlap out-state merge; do
+	if python3 tests/place_cache_diff.py --tmp "$out" --plant "$p" --expect-fail \
+		> "$out/place-cache-$p.log" 2>&1; then
+		ok "placeDlis' cache plant $p fails ($(tail -1 "$out/place-cache-$p.log" | sed 's/.*fails (//; s/;.*//'))"
+	else
+		bad "placeDlis' cache plant $p (see $out/place-cache-$p.log)"
 	fi
 done
 

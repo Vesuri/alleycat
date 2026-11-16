@@ -492,7 +492,13 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   cycle 106 (on a later line once past it); a run splits across those limits, a write or a
   WSYNC does not. On the A500 the handler starts at cycle 32 (`kPresentDliX0`) and counts base
   cycles. The writes become bands: (line, register, value), in line order, the frame's
-  registers by line for the copper, the sprites, the walk and the collision model. Main code's
+  registers by line for the copper, the sprites, the walk and the collision model.
+  `placeDlis` keeps each DLI's bands, one cache for the frame presented and one for the
+  collision model's: a DLI whose steps, first cycle, and DMACTL and HSCROL on entry are the
+  same as its index's the last time, over the same walk (its lines' instructions and fetches,
+  and the DLIs' lines), takes them again untimed; a DLI that fills other slots than its index's
+  last drops the entries it overlaps. The report counts the DLIs placed and kept (`placed`,
+  `placed-kept`); `PLACE_CACHE_OFF` builds it without. Main code's
   writes on lines 248–261 come after the VBI that starts
   the frame. They show from the display's first line while nothing shows that the display has
   begun, that is, no DLI and no main-code write on lines 0–247 since the VBI. Once something
@@ -555,6 +561,15 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    steps with their overflow, the cycles and the stores; with ten plants.
    `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the
    input, the latch, guest memory and the counts, with eleven plants.
+   `tests/place_cache_diff.py`: `placeDlis`' cache against `present.cpp` built with
+   `PLACE_CACHE_OFF`, over 300 random walks of 13 or more frames each: a frame again, over a
+   changed walk, with a DLI's first cycle, a step's cycles or the top's DMACTL or HSCROL
+   changed, its DLIs' steps moved a slot later or earlier, a DLI's slots filled by the one
+   before it with the same steps; DLIs with one step repeated or random ones, some with a
+   narrow playfield's stop. Its bands and stops must match, and the cache must keep some DLIs'
+   bands and place others. Eight plants: the walk, the slots' first index, the steps, the first
+   cycle, the entry's DMACTL and HSCROL left out of the key, the overlapped entries kept, the
+   exit's DMACTL and HSCROL not restored, a DLI's bands appended out of line order.
 6. Twenty-five plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, a skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double

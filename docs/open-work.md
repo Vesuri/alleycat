@@ -120,7 +120,7 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         `--runtime` now costs main code's runtime calls per pass, at their entries' measured
         cost a call, and leaves the DLIs' translated code to the profile; it had the calls'
         bodies in the measured runtime and again at 60 a call, and the DLIs' code in both. With
-        this build's profiles it puts the title at 174.3% of the A500 (a runtime of 126,200
+        the CONSOL build's profiles it puts the title at 174.3% of the A500 (a runtime of 126,200
         cycles a field: the DLIs 44,000, the presenter 42,000, the OS's VBI 17,000; main code at
         12% of the NTSC pass rate) and the alley at 158.0% (140,000 a field: the DLIs 68,000,
         the presenter 43,000, the collisions 13,000; main code at 0%), where the old model gave
@@ -130,8 +130,19 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         divide it differently (`buildSprites` 20,000 and 5,000 cycles a field), as the guest's
         work in their windows differs. With main code and its calls at 85% of the A500, the
         title's runtime would have to fit about 21,000 cycles a field.
-        Next in the alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
-        bands, `setColours`, `emitCopper`;
+        Done: `placeDlis` keeps a DLI's bands while its steps, first cycle, entry state and the
+        walk are those of the last time ([runtime](runtime.md), "The presenter"). MEASURED by
+        `make profile`'s alley before and after: a call 183,000 cycles and 45,000, with 116 calls
+        of `presentTimeDli` (4,400 cycles a call) in the window and none; the presenter 42,800
+        cycles a field and 24,000. The alley's VBI then comes every field, not every 1.8, and
+        its runtime stays at 139,000 a field (the DLIs 67,000, the presenter 24,000, the
+        collisions 22,000, the OS's VBI 17,000; main code 800); `make feasibility` gives 170.2%
+        against 158.0%, from the VBI every field and from main code's RANDOM reads, which this
+        window has (3,200 cycles a call) and the one before did not (60). On the title main code
+        gets 12,500 cycles a field against 9,600 (14% of the NTSC pass rate), at 172.3%.
+        Next in the alley: the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
+        collision walk, the OS's VBI, a kept DLI in `placeDlis` (1,800 cycles: its key and steps
+        compared, its bands copied), `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup
