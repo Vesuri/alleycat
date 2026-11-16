@@ -170,6 +170,7 @@ plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
 plant band-colours 'int nb = cu.next();' 'int nb = kLast;'
 plant band-same 'regs[b->reg] == b->value))' 'regs[b->reg] != b->value))'
+plant colour-care 'uint16_t care = all ? (uint16_t)0xFFFF : s_care;' 'uint16_t care = all ? (uint16_t)0xFFFF : (uint16_t)(s_care & 0xFFFE);'
 plant same-bands 'if (!sameBands())' 'if (!sameBands() && false)'
 plant same-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
         if (*a++ != *b++)' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)

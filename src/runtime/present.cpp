@@ -1690,18 +1690,22 @@ void setColours(int line, const uint8_t* regs, bool all)
 {
     uint8_t c[kPresentColours];
     colourBytes(regs, c);
-    bool any = all;
-    for (int i = 0; i < kPresentColours && !any; i++)
-        any = ((s_care >> i) & 1) && c[i] != s_col[i];
-    if (!any)
+    // one pass: each colour the care bits name (all of them for `all`) that changed, after the
+    // line's WAIT before the first
+    static_assert(kPresentColours == 16, "a care bit a colour");
+    uint16_t care = all ? (uint16_t)0xFFFF : s_care;
+    bool moved = false;
+    for (int i = 0; care; i++, care = (uint16_t)(care >> 1)) {
+        if (!(care & 1) || (!all && c[i] == s_col[i]))
+            continue;
+        if (!moved && !all)
+            waitLine(line);
+        moved = true;
+        MOVE(kColor00 + 2 * kColourReg[i], kAtariPalette[c[i]]);
+        s_col[i] = c[i];
+    }
+    if (!moved)
         return;
-    if (!all)
-        waitLine(line);
-    for (int i = 0; i < kPresentColours; i++)
-        if (all || (((s_care >> i) & 1) && c[i] != s_col[i])) {
-            MOVE(kColor00 + 2 * kColourReg[i], kAtariPalette[c[i]]);
-            s_col[i] = c[i];
-        }
     if (g_presentStats.changes < kPresentMaxChanges) {
         PresentChange& ch = g_presentChanges[g_presentStats.changes];
         ch.line = (uint8_t)line;
