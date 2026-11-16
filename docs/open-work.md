@@ -76,8 +76,8 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
       - the title and attract mode: 96.1% of the 68000 with the runtime estimate, the guest
-        clock and the pacing hook (a pass 411 cycles against a budget of 430), but 174.6% with
-        the A500 profile's measured runtime (below): the runtime fills the field, not the
+        clock and the pacing hook (a pass 411 cycles against a budget of 430), but 176.2% with
+        this build's A500 title profile (below): the runtime fills the field, not the
         translated code (83.0%). Done: the CONSOL write and read at `$7488` and `$748B`, 464 of
         the 466 runtime calls a frame, are moves of the runtime's bytes (T8, "Inline
         registers");
@@ -109,12 +109,19 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         a runtime of 128,000 cycles a field on the title (the presenter 51,000, the DLIs 36,000,
         the OS's VBI 15,000) and 141,000 in the alley (the DLIs 69,000, the presenter 44,000).
         Done in the translator: no return-address compare at an RTS, the stack page guarded at
-        the stores (T10); then CONSOL inline (T8). `make feasibility` with those profiles'
-        runtime (`--runtime title=... --runtime alley=...`) put the title at 216.3% of the A500
-        and the alley at 174.1% before both, 197.4% and 167.7% after T10, 174.6% and 165.9%
-        after CONSOL; the title's generated code alone 105.1%, 86.2%, 83.0%. With the generated
-        code at 83%, the title's runtime would have to fit about 24,000 cycles a field, against
-        128,000 measured.
+        the stores (T10); then CONSOL inline (T8). `make feasibility` with those two profiles'
+        runtime (`--runtime title=... --runtime alley=...`) and the runtime calls at its
+        INFERRED 60 cycles put the title at 216.3% of the A500 and the alley at 174.1% before
+        both, 197.4% and 167.7% after T10, 174.6% and 165.9% after CONSOL; the title's
+        generated code alone 105.1%, 86.2%, 83.0%. MEASURED by `make profile`'s title on the T10
+        build and on CONSOL's: a call of the CONSOL poll at `$7486` takes 156 cycles before and
+        76 after, where the static cost and the inferred calls gave 212 and 76: the static cost
+        is the A500's to a cycle, and each entry's body takes 32 cycles a call, not 60. This
+        build's title profile gives a runtime of 130,600 cycles a field (the DLIs 44,000, the
+        presenter 42,000, the OS's VBI 17,000) and the title at 176.2%. The two title profiles
+        of one runtime divide it differently (`buildSprites` 20,000 and 5,000 cycles a field),
+        as the guest's work in their windows differs. With the generated code at 83%, the
+        title's runtime would have to fit about 24,000 cycles a field.
         Next in the alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
         bands, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
