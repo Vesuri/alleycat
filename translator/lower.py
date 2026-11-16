@@ -48,7 +48,9 @@ REG = {"A": "d0", "X": "d1", "Y": "d2"}
 INDEX = {"abx": "d1", "aby": "d2", "zpx": "d1", "zpy": "d2"}
 INTENA = "rt_intena"  # T13: the runtime's INTENA address (Amiga $DFF09A), writable in user mode
 MASK, UNMASK = f"move.w\t#$4000,{INTENA}", f"move.w\t#$c000,{INTENA}"
-STOPS = ("rt_stop_brk", "rt_stop_site", "rt_stop_dispatch", "rt_stop_ret", "rt_stop_code")
+STOPS = ("rt_stop_brk", "rt_stop_site", "rt_stop_dispatch", "rt_stop_stack", "rt_stop_code")
+# page one: the guest stack, whose pending return addresses no return site checks (T10)
+STACK_PAGE = (0x0100, 0x01FF)
 OS_EFFECT = Effect(frozenset({"d0", "d1", "d2", "d6", "d7", "a0", "a1"}), True, True,
                    frozenset({"G_V", "G_D", "G_I"}), True)
 
@@ -318,6 +320,8 @@ class Body:
                 return "chip"
             if chips.in_rom(o) and rw != "r":
                 raise LowerError(f"${i.addr:04X}: {i.text()}: a store into ROM (T8)")
+            if rw != "r" and STACK_PAGE[0] <= o <= STACK_PAGE[1]:
+                raise LowerError(f"${i.addr:04X}: {i.text()}: a store into the stack page (T10)")
             return "const"
         if m in ("zpx", "zpy"):
             return "zpi"
@@ -325,6 +329,9 @@ class Body:
             if o > 0xFF00:
                 raise LowerError(f"${i.addr:04X}: {i.text()}: an indexed base above $FF00 (T5)")
             hi = o + 0xFF
+            if rw != "r" and o <= STACK_PAGE[1] and hi >= STACK_PAGE[0]:
+                raise LowerError(f"${i.addr:04X}: {i.text()}: a store whose range meets the stack "
+                                 f"page (T10)")
             if chips.in_chips(o):
                 if rw == "rmw":
                     raise LowerError(f"${i.addr:04X}: {i.text()}: a chip read-modify-write")
@@ -422,15 +429,20 @@ class Body:
             self.emit(f"move.b\t{src},{op}")
             self.marks(k)
             return
-        # one test on the way to RAM: below PM memory's start. At or above it, out of line: the
-        # chips and ROM ($C000 on), PM memory (rt_pm_store first, T9), and RAM after it.
+        # two tests on the way to RAM: below PM memory's start, and above the stack page. At or
+        # above PM memory, out of line: the chips and ROM ($C000 on), PM memory (rt_pm_store
+        # first, T9), and RAM after it. Below $0200, out of line: page zero is stored, page one
+        # stops (T10).
         if len(PM_RANGES) != 1 or not PM_RANGES[0][1] < 0xC000:
             raise LowerError(f"${i.addr:04X}: the pointer store's test takes one PM range below "
                              f"$C000, not {PM_RANGES}")
         lo, hi = PM_RANGES[0]
         high, store, chip, back = self.local(), self.local(), self.local(), self.local()
+        low = self.local()
         self.emit(f"cmpi.w\t#{hx(lo)},d7")
         self.emit(f"bcc.w\t{high}")
+        self.emit(f"cmpi.w\t#{hx(STACK_PAGE[1] + 1)},d7")
+        self.emit(f"bcs.w\t{low}")
         self.at(store)
         self.emit("eori.w\t#$8000,d7")
         self.emit(f"move.b\t{src},{op}")
@@ -441,8 +453,11 @@ class Body:
                         "\tmove.w\td7,d6", f"\tjsr\t{PM_STORE}", f"\tbra.w\t{store}",
                         f"{chip}:", "\tmove.w\td7,d6", f"\tmove.b\t{src},d7",
                         f"\tjsr\t{chips.POINTER_W}", f"\tbra.w\t{back}"])
+        self.cold_path([f"{low}:", f"\tcmpi.w\t#{hx(STACK_PAGE[0])},d7", f"\tbcs.w\t{store}",
+                        f"\tmove.w\t#{hx(i.addr)},d7", "\tjmp\trt_stop_stack"])
         self.stats["pointer check"] += 1
         self.stats["PM store check"] += 1
+        self.stats["stack page check"] += 1
 
     def rmw(self, op: Callable[[str], None]) -> str:
         """A read-modify-write of the operand (INC, DEC, the memory shifts); returns the kind
@@ -677,15 +692,8 @@ class Body:
                 lab, live = ctx.target(i.target)
                 self.canonical(set(live) | set(ctx.live))
                 self.emit(f"jsr\t{lab}")
-                rm = f"{ctx.label}_rm"
-                self.emit(f"cmpi.b\t#{hx(ret & 0xFF)},d7")
-                self.emit(f"bne.w\t{rm}")
-                self.emit(f"cmpi.b\t#{hx(ret >> 8)},d6")
-                self.emit(f"bne.w\t{rm}")
-                self.cold += [f"{rm}:", f"\tmove.w\t#{hx(i.addr)},d7", "\tjmp\trt_stop_ret"]
                 self.fs = State.canonical(ctx.live)
                 self.mv = Mover(self.fs, self.emit)
-                self.stats["return check"] += 1
         elif mn == "RTS":
             if ctx.mode == "test":
                 self.out += self.exit_canonical(TRACKED)
@@ -700,8 +708,7 @@ class Body:
                 self.chain(ctx.dispatch)
             else:
                 self.canonical(ctx.live)
-                self.emit("move.b\t(a4)+,d7")
-                self.emit("move.b\t(a4)+,d6")
+                self.emit("lea\t2(a4),a4")          # its JSR's address, not compared (T10)
                 self.emit("rts")
                 self.falls = False
         elif mn == "RTI":

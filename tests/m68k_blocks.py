@@ -35,8 +35,15 @@ memory operand, the address and the byte; after each that stores to it, the addr
 stored; the chips' timed stores not logged.
 
 The return protocol (T10): a block that ends at a JSR's callee then returns through the
-native return address the jsr pushed, once with the right guest bytes in d7/d6, which must reach
-the return site's label, and once with a wrong byte, which must reach rt_stop_ret.
+native return address the jsr pushed, with d7 and d6 at random, and must reach the return
+site's label: no return site compares the guest bytes. A native return (an RTS at depth 0)
+must leave its JSR's address in the guest stack it dropped.
+
+The stack page (T10): a store through a run-time address into $0100-$01FF must reach
+rt_stop_stack with its guest address in d7; a third of the states aim the block's pointer
+stores into PM memory and a sixth at page one and its edges. Then every block whose first
+pointer store, a STA (zp),Y, comes before any change of Y runs aimed exactly at $0100 and at
+$01FF.
 """
 
 from __future__ import annotations
@@ -73,6 +80,8 @@ RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
 SENTINELS = 4                    # native return sentinels (a PLA drop takes one, T10)
 STEPS = 400
 DISPATCH_RUNS = 32               # extra runs of each depth-2 RTS site's block
+STACK_EDGES = (0x0100, 0x01FF)   # the stack page's edges, aimed at exactly by STACK_RUNS (T10)
+STACK_RUNS = 4                   # extra runs of each such block per edge
 
 
 class Program:
@@ -194,6 +203,7 @@ class Program:
 class Runner:
     def __init__(self, pg: Program, rng: random.Random):
         self.pg, self.rng = pg, rng
+        self.aim = None              # the stack-page pass's one aim (T10), else None
         c = self.c = M.Core()
         c.map(0, 0x100000)
         c.map(D.GUEST, 0x10000)
@@ -284,30 +294,39 @@ class Runner:
         for k in range(0x100, 0x200):
             if k > 0x100 + s:
                 mem[k] = rng.getrandbits(8)       # what the block may pull
-        if rng.random() < 0.33:                   # the block's pointer stores into PM (T9)
-            self.pm_pointers(n, a, mem, rng)
+        a_, x, y, p = (rng.getrandbits(8) for _ in range(4))
+        pick = rng.random()
+        if self.aim is not None:                  # the stack-page pass: one edge, exactly
+            self.pm_pointers(n, a, mem, rng, (self.aim,), y, exact=True)
+        elif pick < 0.33:                           # the block's pointer stores into PM (T9)
+            self.pm_pointers(n, a, mem, rng, (0xA300, 0xA7FF, 0xA700, 0xA6FF, None), y)
+        elif pick < 0.5:                          # into the stack page and its edges (T10)
+            self.pm_pointers(n, a, mem, rng, (0x00FF, 0x0100, 0x01FF, 0x0200, 0x0180), y,
+                             exact=True)
         targets = pg.dispatch_targets[n]
         if targets and rng.random() < 0.5:        # a depth-2 RTS that finds its table (T11)
             t = rng.choice(targets) - 1
             mem[0x101 + s], mem[0x102 + s] = t & 0xFF, t >> 8 & 0xFF
-        a_, x, y, p = (rng.getrandbits(8) for _ in range(4))
         p &= 0xCF
         ds = pg.prog.d[n][a]
         if ds in ({0}, {1}):
             p = p & ~0x08 | (0x08 if ds == {1} else 0)
         return mem, (a_, x, y, s, p)
 
-    def pm_pointers(self, n: str, a: int, mem, rng) -> None:
-        """Point the zero-page pointers of the block's indirect stores into PM memory, at a
-        random byte of $A300-$A7FF (less a Y the state does not know yet: off by up to $FF
-        either way), so the checked stores' PM test meets PM bytes, the edges among them."""
+    def pm_pointers(self, n: str, a: int, mem, rng, aims, y: int, exact: bool = False) -> None:
+        """Point the zero-page pointers of the block's indirect stores at one of aims (None: a
+        random byte of $A300-$A7FF): for (zp),Y less the state's Y (exact while the block keeps
+        Y) or, half the time unless exact, as it is (off by up to $FF), so the checked stores'
+        tests meet their ranges, the edges among them."""
         g = self.pg.prog.cfgs[n]
         while a in g.insns:
             i = g.insns[a]
             if i.mnem == "STA" and i.mode in ("izy", "izx"):
-                t = rng.choice((0xA300, 0xA7FF, 0xA700, 0xA6FF, rng.randrange(0xA300, 0xA800)))
-                if i.mode == "izy":
-                    t -= rng.randrange(0x100)
+                t = rng.choice(aims)
+                if t is None:
+                    t = rng.randrange(0xA300, 0xA800)
+                if i.mode == "izy" and (exact or rng.random() < 0.5):
+                    t = (t - y) & 0xFFFF
                 zp = i.operand & 0xFF
                 mem[zp], mem[(zp + 1) & 0xFF] = t & 0xFF, t >> 8 & 0xFF
             nxt = a + i.size
@@ -371,6 +390,13 @@ class Runner:
                     return "self-write", r, last
             if i.mnem == "BRK":
                 return "brk", r, i
+            ob = pg.prog.forms.operand.get((n, pc))
+            if i.mnem in STORES and (i.mode in ("izy", "izx") or ob):
+                om = o.memory()
+                opnd = om[pc + 1] | om[pc + 2] << 8 if ob else i.operand
+                sea = X.effective(om, i.mode, opnd, r.x, r.y)
+                if sea is not None and 0x0100 <= sea <= 0x01FF:
+                    return "stack store", r, i
             ea = None
             if i.addr in logged and i.mode in MEMORY_MODES and i.mnem not in ("JMP", "JSR"):
                 ea = X.effective(None, i.mode, i.operand, r.x, r.y)
@@ -478,7 +504,9 @@ class Runner:
                     prog.cfgs[n].os_calls:
                 diffs = self.protocol(n, last)
         elif why == "rts" and stub == "T_NRET":
-            pc = ((c.r("d6") & 0xFF) << 8 | (c.r("d7") & 0xFF)) + 1 & 0xFFFF
+            sp = c.r("a4")
+            lo, hi = c.read(sp - 2, 2)
+            pc = (hi << 8 | lo) + 1 & 0xFFFF
             out = "native return"
             diffs = [] if pc == r.pc else [f"return to ${pc:04X}, core ${r.pc:04X}"]
             diffs += self.compare(name, r, prog.live[n].live_out(last.addr) & set(TRACKED))
@@ -503,10 +531,14 @@ class Runner:
         elif why == "brk" and stub == "rt_stop_brk":
             out = "brk stop"
             diffs = []
+        elif why == "stack store" and stub == "rt_stop_stack":
+            out = "stack-page stop"
+            diffs = [] if c.r("d7") & 0xFFFF == last.addr else [
+                f"stack-page stop at ${c.r('d7') & 0xFFFF:04X}, the store at ${last.addr:04X}"]
         else:
             return self.fail(f"{name}: core {why} at ${r.pc:04X}, 68000 at "
                              f"{stub or (lab and f'{lab[0]} ${lab[1]:04X}') or hex(at or 0)}")
-        if not diffs and out not in ("code-write stop", "brk stop"):
+        if not diffs and out not in ("code-write stop", "brk stop", "stack-page stop"):
             diffs = self.clock(n, a, (c.r("a5") - a5) & 0xFFFFFFFF, a5, last)
         if not diffs:
             diffs = self.dli_log()
@@ -564,41 +596,46 @@ class Runner:
     def protocol(self, n: str, jsr) -> list[str]:
         """Return through the native frame the jsr pushed (T10)."""
         c, pg = self.c, self.pg
-        ret = jsr.addr + 2
         a7 = c.r("a7")
         nat = int.from_bytes(c.read(a7, 4), "big")
         diffs = []
-        for wrong in (None, "lo", "hi"):
-            lo, hi = ret & 0xFF, ret >> 8
-            if wrong == "lo":
-                lo ^= 1 << self.rng.randrange(8)
-            elif wrong == "hi":
-                hi ^= 1 << self.rng.randrange(8)
-            c.w("d7", self.rng.getrandbits(24) << 8 | lo)
-            c.w("d6", self.rng.getrandbits(24) << 8 | hi)
-            self.entry = None
-            sr = c.r("sr")
-            fault = c.run(nat, 0xFFFFF0, sr=sr, sp=a7 + 4, count=200)
-            at = c.reached
-            stub = {v: k for k, v in pg.stub_at.items()}.get(at)
-            lab = pg.stopped(at, jsr.addr + 3)
-            if fault:
-                diffs.append(f"return ({wrong or 'right'} bytes): {fault}")
-            elif wrong is None:
-                if lab is None or lab[:2] != (n, jsr.addr + 3):
-                    diffs.append(f"the right return reached {stub or lab}")
-                else:
-                    self.counts["returns resumed"] += 1
-            elif stub != "rt_stop_ret":
-                diffs.append(f"a wrong {wrong} byte reached {stub or lab}")
-            else:
-                self.counts["return mismatches stopped"] += 1
+        c.w("d7", self.rng.getrandbits(32))
+        c.w("d6", self.rng.getrandbits(32))
+        self.entry = None
+        sr = c.r("sr")
+        fault = c.run(nat, 0xFFFFF0, sr=sr, sp=a7 + 4, count=200)
+        at = c.reached
+        stub = {v: k for k, v in pg.stub_at.items()}.get(at)
+        lab = pg.stopped(at, jsr.addr + 3)
+        if fault:
+            diffs.append(f"return: {fault}")
+        elif lab is None or lab[:2] != (n, jsr.addr + 3):
+            diffs.append(f"the return reached {stub or lab}")
+        else:
+            self.counts["returns resumed"] += 1
         return diffs
 
     def fail(self, text: str) -> None:
         self.counts["bad"] += 1
         if len(self.bad) < 30:
             self.bad.append(text)
+
+
+def first_izy_exact(pg: Program, n: str, a: int) -> bool:
+    """The block's straight line reaches a STA (zp),Y before anything changes Y, so that
+    pm_pointers' exact aim is the store's address."""
+    g = pg.prog.cfgs[n]
+    while a in g.insns:
+        i = g.insns[a]
+        if i.mnem == "STA" and i.mode == "izy":
+            return True
+        if i.mnem in ("INY", "DEY", "LDY", "TAY") or i.mnem in STORES \
+                or i.mnem in K.ENDS or i.mnem == "JSR" or i.mnem in L.BRANCHES:
+            return False
+        a += i.size
+        if a in pg.leaders[n]:
+            return False
+    return False
 
 
 def blocks(pg: Program, survey: Path) -> list[tuple[str, int]]:
@@ -641,24 +678,34 @@ def main(argv=None) -> int:
     for n, addr in focus:
         for _ in range(DISPATCH_RUNS):
             run.block(n, addr)
+    # the stack page's edges (T10): every block whose first pointer store comes before any
+    # change of Y, its pointer aimed at each edge exactly
+    edge = [(n, x) for n, x in todo if first_izy_exact(pg, n, x)]
+    for t in STACK_EDGES:
+        run.aim = t
+        for n, addr in edge:
+            for _ in range(STACK_RUNS):
+                run.block(n, addr)
+    run.aim = None
     for b in run.bad:
         print("MISMATCH " + b)
     k = run.counts
     print(f"blocks: {len(todo)} executed leaders x {a.per} and {len(focus)} depth-2 RTS blocks x "
-          f"{DISPATCH_RUNS}: {k['blocks']} blocks, {k['bad']} mismatches")
+          f"{DISPATCH_RUNS} and {len(edge)} pointer-store blocks x {len(STACK_EDGES)} stack-page "
+          f"edges x {STACK_RUNS}: {k['blocks']} blocks, {k['bad']} mismatches")
     print("blocks: ended at " + ", ".join(f"{x} {k[x]}" for x in (
         "leader", "native return", "handler return", "dispatcher stop", "os entry",
-        "stop site", "code-write stop", "brk stop") if k[x]))
+        "stop site", "code-write stop", "brk stop", "stack-page stop") if k[x]))
     print(f"blocks: {k['dispatched']} depth-2 returns dispatched through their table; "
           f"{k['random self-writes skipped']} random self-writes skipped")
     print(f"blocks: guest clock: {k['clock: blocks counted']} main blocks counted, "
           f"{k['clock: VBI handler blocks']} VBI handler blocks, {k['clock reads timed']} clock "
           f"reads and {k['DLI writes timed']} DLI writes timed")
-    print(f"blocks: return protocol: {k['returns resumed']} resumed, "
-          f"{k['return mismatches stopped']} mismatches stopped; "
+    print(f"blocks: return protocol: {k['returns resumed']} resumed; "
+          f"{k['stack-page stop']} stack-page stores stopped; "
           f"{k['display bytes marked']} display bytes marked, {k['PM bytes checked']} PM bytes "
           f"with rt_pm_store first; {k['DLI log entries checked']} DLI log entries checked")
-    need = ("leader", "native return", "os entry", "returns resumed", "return mismatches stopped",
+    need = ("leader", "native return", "os entry", "returns resumed", "stack-page stop",
             "dispatched", "dispatcher stop", "clock: blocks counted",
             "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked",
             "DLI log entries checked")

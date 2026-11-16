@@ -6,4 +6,4 @@ code-write check,4,"the opcode writers of annotations/self-modifying.csv: $1EFE,
 decimal helper,11,"the ADC and SBC sites where D is statically set (T7)"
 run-time D,48,"ADC and SBC sites whose D the decimal analysis leaves open, the handlers' among them: D comes from the interrupted code (T7)"
 masked shift,6,"the RTCLOK shifts LSR $12/ROR $13/ROR $14 twice at $376A-$3774: the runtime's VBI writes RTCLOK and a 68000 has no byte shift of memory (T13)"
-flag save,141,"flags saved to their carriers before a lowering that clobbers their place, as the lowering of this commit makes them (T6)"
+flag save,140,"flags saved to their carriers before a lowering that clobbers their place, as the lowering of this commit makes them (T6)"

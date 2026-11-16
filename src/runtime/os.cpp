@@ -186,6 +186,9 @@ extern "C" uint8_t rt_os_siov()
         rt_stop_service("SIOV: DSTATS is not a read");
     if (bytes != 128)
         rt_stop_service("SIOV: a read of other than 128 bytes");
+    // page one holds the pending return addresses, which no return site checks (T10)
+    if ((uint16_t)(buffer + 127) >= 0x0100 && buffer < 0x0200)
+        rt_stop_service("SIOV: a buffer in the stack page");
     const uint8_t* data = atrSector(sector);
     if (!data)
         rt_stop_service("SIOV: a sector the disk does not have");

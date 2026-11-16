@@ -34,9 +34,12 @@ goes on to the last dumped state of the log:
 - **The monitor** (T13, "The host monitor") checks every 68000 access to guest memory: in main
   code no second touch of the interrupt footprint after an interruptible boundary in one guest
   instruction's lowering, inside a handler no store outside the footprint and page one, and
-  nowhere a read of page one an interrupt's frame or pushes may have written below its S. One
-  code hook, on every instruction, runs it and dispatches the stubs and the labels the events
-  watch (docs/m68k-core.md).
+  nowhere a read of page one an interrupt's frame or pushes may have written below its S. An
+  RTS at depth 0 reads no guest memory on the 68000 (T10), but the 6502's reads S+1 and S+2 and
+  the native return is right only while they hold what the JSR pushed: the monitor checks them
+  as read at the lowering's `lea`, after any interrupt delivered there. One code hook, on every
+  instruction, runs it and dispatches the stubs and the labels the events watch
+  (docs/m68k-core.md).
 - **The stress run** (`--stress SEED`, T13, "The stress run") delivers each NMI the reference
   takes in translated code after a drawn number of 68000 instructions, or before the first cut
   (a guest-memory operand, a write of rt_intena, a stub, a watched label), with the stub given
@@ -219,6 +222,17 @@ class Resumed:
 REGS68 = tuple(f"d{k}" for k in range(8)) + tuple(f"a{k}" for k in range(8)) + ("sr",)
 
 
+def rts_lowering(b: bytes) -> bool:
+    """b starts a depth-0 RTS lowering (T10): [lea n(a5),a5 | addq.l #n,a5] then
+    [lea 2(a4),a4 | addq.l #2,a4] then rts."""
+    w = int.from_bytes(b[:2], "big")
+    if w == 0x4BED:
+        b = b[4:]
+    elif w & 0xF1FF == 0x508D:
+        b = b[2:]
+    return b.startswith(bytes.fromhex("49ec00024e75")) or b.startswith(bytes.fromhex("548c4e75"))
+
+
 class Host:
     """The run. Interrupts and states are taken inside the hook at their label: Unicorn keeps
     the 68000's condition codes lazily inside a block, and neither a register read there nor a
@@ -345,6 +359,11 @@ class Host:
         self.intena_on = True
         self.cur = 0
         self.label_set = set(pg.labels_at)
+        # each depth-0 RTS lowering (T10): at a label, the guest clock's lea n(a5),a5 if any,
+        # then lea 2(a4),a4; rts (vasm's optimiser writes either lea as an addq)
+        self.rts_at = {h for h in pg.labels_at if rts_lowering(pg.code[h - D.CODE:][:10])}
+        if not self.rts_at:
+            raise HostError("no depth-0 RTS lowering found for the monitor (T10)")
         self.stub_addrs = set(pg.stub_at.values())
         self.hooked = hooked
         U = M.U
@@ -376,6 +395,16 @@ class Host:
                 if f(c):
                     c.reached = addr
                     M.U.uc.uc_emu_stop(c.e.h)
+            if addr in self.rts_at and self.error is None:
+                # after any interrupt delivered here: S+1 and S+2 must be live (T10, T13)
+                top = (self.c.r("a4") - D.GUEST - 0x100) & 0xFF
+                for b in (top, (top + 1) & 0xFF):
+                    self.counts["monitor: page-one reads"] += 1
+                    if self.dead[b]:
+                        self.monitor_fail(f"an RTS's read of ${0x100 + b:04X}, page one below "
+                                          f"the S an interrupt came at, which its frame and "
+                                          f"pushes may have written (T13)")
+                        return
 
         @U.MEM_CB
         def mem(h, kind, addr, size, value, user):

@@ -64,7 +64,7 @@ static const char* stopName(uint16_t kind)
     case kStopReturned: return "the entry label returned";
     case kStopSite: return "a stop site ran";
     case kStopDispatch: return "an indirect transfer outside the traced targets";
-    case kStopReturn: return "a return to another address than its call's";
+    case kStopStack: return "a store into the stack page through a pointer";
     case kStopCode: return "a code write that changes an opcode";
     case kStopBrk: return "BRK";
     case kStopEntry: return "not built yet:";

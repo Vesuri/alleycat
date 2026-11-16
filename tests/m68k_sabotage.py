@@ -83,14 +83,17 @@ def text_plant(fn):
     return lower
 
 
-def wrong_return_check(i, ctx, out):
-    k = next((j for j, ln in enumerate(out) if re.match(r"\tjsr\t[bg]_", ln)), None)
-    if k is not None and k + 1 < len(out):
-        m = re.match(r"\tcmpi\.b\t#(\$?[0-9a-f]+),d7$", out[k + 1])
-        if m:
-            v = int(m.group(1).lstrip("$"), 16 if "$" in m.group(1) else 10) ^ 1
-            out = out[:k + 1] + [f"\tcmpi.b\t#${v:x},d7"] + out[k + 2:]
-    return out
+def no_stack_test(i, ctx, out):
+    """A pointer store's stack-page test dropped: page one stored (T10)."""
+    k = next((j for j, ln in enumerate(out) if ln == "\tcmpi.w\t#$200,d7"), None)
+    if k is None or not out[k + 1].startswith("\tbcs.w\t"):
+        return out
+    return out[:k] + out[k + 2:]
+
+
+def short_stack_test(i, ctx, out):
+    """A pointer store's stack-page test a byte short: $01FF stored (T10)."""
+    return [ln.replace("cmpi.w\t#$200,d7", "cmpi.w\t#$1ff,d7") for ln in out]
 
 
 def cold_plant(fn):
@@ -219,8 +222,10 @@ PLANTS = [
      lambda: patched(L, "lower", binary_decimal)),
     ("opcode-check", "blocks", "a writer's opcode check compares another value (T12)",
      lambda: patched(L, "lower", text_plant(wrong_opcode_check))),
-    ("return-check", "program", "a JSR's return check compares another low byte (T10)",
-     lambda: patched(L, "lower", text_plant(wrong_return_check))),
+    ("stack-page-test", "program", "a pointer store's stack-page test dropped (T10)",
+     lambda: patched(L, "lower", text_plant(no_stack_test))),
+    ("stack-page-edge", "program", "a pointer store's stack-page test a byte short (T10)",
+     lambda: patched(L, "lower", text_plant(short_stack_test))),
     ("dispatch-chain", "program", "a depth-2 RTS compares other targets (T11)",
      lambda: patched(L, "lower", text_plant(wrong_chain))),
     ("pm-store-late", "program", "rt_pm_store after the store, not before it (T9)",

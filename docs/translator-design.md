@@ -347,9 +347,20 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   - `$308C` is the shared RTS (below).
   - One static call cycle (`$3A6D`) runs through an always-taken branch's fall-through.
   - The check fails on any other conflict.
-- **RTS at depth 0:** it pulls the two bytes, adds 1, and makes a native `rts`. The return
-  site compares the guest address with its own. A mismatch is a loud stop, because the stack
-  analysis rules every legitimate case out.
+- **RTS at depth 0** drops the two bytes (`lea 2(a4),a4`, which keeps the CCR) and makes a
+  native `rts`; the return site does not compare them. The stack analysis rules out every path
+  that pulls or pushes other bytes in between, so the pending return addresses can change only
+  by a store into page one, and the stores are guarded instead:
+  - generation fails on a constant or indexed store, or read-modify-write, whose range meets
+    `$0100–$01FF` (MEASURED: none of the 2,439 store sites of the two images; zero-page
+    indexed stores wrap within page zero);
+  - a store through a run-time address (T8's checked path) tests for page one, and a hit is a
+    loud stop (`rt_stop_stack`, the store's guest address in `d7`); one into page zero is made;
+  - the runtime's own writes into guest memory stay out of page one: SIOV stops on a buffer
+    that meets it, and the VBI service writes fixed OS addresses.
+  - The interrupt delivery pushes below S, so it never reaches a pending address.
+  - MEASURED on the budget tapes: the game runs 25 JSRs per store through a pointer in the
+    alley and 100 on the title, so the test costs far less than the compare.
 - **RTS at depth 2** dispatches through the table (T11) and leaves the native stack alone. The
   pushed address it pulls is not a native frame.
 - **An RTS reached at both depths** is emitted once per depth. The predecessors at depth 2
@@ -511,7 +522,9 @@ names the guest instruction when:
   guest RAM byte outside the footprint and page one;
 - **dead stack is read:** when an interrupt returns, page one at and below the interrupted S
   (`$0100`–`$0100+S`) is dead, since the delivery does not write the frame exactly; a 68000
-  store revives a byte, and a 68000 read of a dead byte stops.
+  store revives a byte, and a 68000 read of a dead byte stops. An RTS at depth 0 reads no guest
+  memory (T10), but counts as reading S+1 and S+2 at its `lea`, after any interrupt delivered
+  there: the native return is right only while they hold what the JSR pushed.
 
 The run reports how many touches, handler stores and page-one reads it checked; zero of any
 fails. Plants, each of which must stop: `monitor-split` (the footprint all of RAM, so an indirect

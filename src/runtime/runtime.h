@@ -47,7 +47,7 @@ enum StopKind : uint16_t {
     kStopReturned,   // a native rts out of the entry label: no guest code returns there
     kStopSite,       // rt_stop_site: a stop site of annotations/stops.csv ran
     kStopDispatch,   // rt_stop_dispatch: an indirect target outside the traced set (T11)
-    kStopReturn,     // rt_stop_ret: a guest return to another address than its JSR's (T10)
+    kStopStack,      // rt_stop_stack: a store through a pointer into page one, the guest stack (T10)
     kStopCode,       // rt_stop_code: a code write that changes an opcode (T12)
     kStopBrk,        // rt_stop_brk: BRK (T14)
     kStopEntry,      // an entry point whose service or chip model is not built yet

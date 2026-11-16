@@ -29,7 +29,9 @@ the generated code wrote in a display range (T9) has its dirty mark.
 
 Refused cases: the lowering fails generation on what the contracts rule out: a base above $FF00
 (T5), a store into ROM or a chip read-modify-write (T8), a chip-page address that is no
-register. A refusal of another kind fails; refusals are counted. The boundary corpus's 16-bit
+register, a fixed or indexed store that can reach the stack page (T10). A refusal of another
+kind fails; refusals are counted. A store through a pointer into the stack page must end at
+rt_stop_stack with the store's address in d7.w (T10). The boundary corpus's 16-bit
 index wraps must be refused (T5). A stack wrap (T4: S stays in page one) must leave a4 outside
 page one, which the host monitor stops on; it counts as caught.
 """
@@ -68,7 +70,7 @@ CODE = 0x200000
 BATCH = 800
 REFUSALS = ("an indexed base above $FF00 (T5)", "a store into ROM (T8)",
             "a chip read-modify-write", "meets the chips or ROM (T8)", "is no chip register",
-            "register (T8)", "a read-modify-write of the chips")
+            "register (T8)", "a read-modify-write of the chips", "the stack page (T10)")
 FLAGS6 = ("N", "V", "D", "I", "Z", "C")
 
 
@@ -305,7 +307,17 @@ class Runner:
         o.load(case.mem)
         r = X.Regs(case.insns[0].addr, a, x, y, s, p)
         code_stop = False
+        stack_store = None
         for i in case.insns:
+            if i.mnem in ("STA", "STX", "STY"):
+                ob = case.forms.operand.get((case.variant, i.addr)) if case.forms else None
+                if i.mode in ("izy", "izx") or ob:
+                    om = o.memory()
+                    opnd = om[i.addr + 1] | om[i.addr + 2] << 8 if ob else i.operand
+                    sea = X.effective(om, i.mode, opnd, r.x, r.y)
+                    if sea is not None and 0x0100 <= sea <= 0x01FF:
+                        stack_store = i
+                        break
             st = o.step(r)
             if st != X.A8_OK:
                 self.fail(corpus, f"{name}: the 6502 core returned {st}")
@@ -320,6 +332,14 @@ class Runner:
             # the random state made the block store into its own code, which the map shows
             # never happens (T12): the 6502 then runs other bytes
             self.counts[f"{corpus}:self-write skipped"] += 1
+            return
+        if stack_store or at == "rt_stop_stack":
+            if stack_store and at == "rt_stop_stack" and c.r("d7") & 0xFFFF == stack_store.addr:
+                self.counts[f"{corpus}:stack-page stops"] += 1
+            else:
+                self.fail(corpus, f"{name}: stack-page stop expected at "
+                          f"{stack_store and hex(stack_store.addr)}, got {at} "
+                          f"d7.w ${c.r('d7') & 0xFFFF:04X}")
             return
         if code_stop or at == "rt_stop_code":
             if code_stop and at == "rt_stop_code":
@@ -519,6 +539,8 @@ def summary(run: Runner, corpora) -> tuple[bool, list[str]]:
             line += f", {run.counts[f'{c}:self-write skipped']} random self-writes skipped"
         if run.counts[f"{c}:code-write stops"]:
             line += f", {run.counts[f'{c}:code-write stops']} code-write stops (T12)"
+        if run.counts[f"{c}:stack-page stops"]:
+            line += f", {run.counts[f'{c}:stack-page stops']} stack-page stops (T10)"
         if run.counts[f"{c}:masked"]:
             line += f", {run.counts[f'{c}:masked']} masked shifts (T13)"
         if run.counts[f"{c}:marks"]:

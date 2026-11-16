@@ -77,7 +77,7 @@ rt_guest + $0101 + S`, C in X, N in `d3`, Z as `d4` (0 when Z is set), V, D and 
 
 | Kind | From |
 |---|---|
-| stop site, dispatch, return, code write, BRK | the generated program's `rt_stop_*` (T10–T14), with the guest address in `d7` |
+| stop site, dispatch, stack-page store, code write, BRK | the generated program's `rt_stop_*` (T10–T14), with the guest address in `d7` |
 | not built yet | an entry whose service or chip model does not exist yet: its name and the 68000 address of the call |
 | no chip register | an indexed or pointer access to a chip-page address without a register in that direction, or a ROM access (T8) |
 | a service stopped | `rt_stop_service`, from C: a request the service does not implement; or the VBI service, the same way |
@@ -129,8 +129,9 @@ delivery reads. A masked VBI waits and runs after it.
 `rt_os_siov` serves a disk read from the ATR:
 
 - **The request** must be a 128-byte read from D1: (DDEVIC + DUNIT − 1 = `$31`, DCOMND `$52`,
-  DSTATS `$40`). Anything else, or a sector the disk does not have, is a loud stop. MEASURED:
-  the boot reads nothing else ([runtime image](runtime-image.md)).
+  DSTATS `$40`). Anything else, a buffer that meets the stack page (T10: the guest's return
+  addresses are guarded at the stores), or a sector the disk does not have, is a loud stop.
+  MEASURED: the boot reads nothing else ([runtime image](runtime-image.md)).
 - **The sector** goes to DBUF, every store marking its granule (T9).
 - **SIO's state** is left as SIO leaves it:
   - the command frame: CDEVIC, CCOMND, CAUX1–2;

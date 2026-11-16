@@ -9,7 +9,7 @@
 ; but d6, d7, a0 and a1; the CCR and X are not kept (translator/chips.py).
 
 	xdef	rt_intena,rt_native_top,rt_run,rt_cpu,rt_guest,rt_stop
-	xdef	rt_stop_site,rt_stop_dispatch,rt_stop_ret,rt_stop_code,rt_stop_brk,rt_stop_service
+	xdef	rt_stop_site,rt_stop_dispatch,rt_stop_stack,rt_stop_code,rt_stop_brk,rt_stop_service
 	xdef	os_siov,os_setvbv,os_xitvbv
 	xdef	rt_chip_rx,rt_chip_wx,rt_ind_r8,rt_ind_w8
 	xdef	rt_chip_latch,rt_level3,rt_level1,rt_level2,rt_os_level1,rt_os_level2,rt_irq_owed,rt_os_regs
@@ -176,7 +176,7 @@ rt_intena	equ	$dff09a
 STOP_RETURNED	equ	1
 STOP_SITE	equ	2
 STOP_DISPATCH	equ	3
-STOP_RETURN	equ	4
+STOP_STACK	equ	4
 STOP_CODE	equ	5
 STOP_BRK	equ	6
 STOP_ENTRY	equ	7
@@ -255,7 +255,7 @@ STOPSITE	macro
 	endm
 	STOPSITE	rt_stop_site,STOP_SITE
 	STOPSITE	rt_stop_dispatch,STOP_DISPATCH
-	STOPSITE	rt_stop_ret,STOP_RETURN
+	STOPSITE	rt_stop_stack,STOP_STACK
 	STOPSITE	rt_stop_code,STOP_CODE
 	STOPSITE	rt_stop_brk,STOP_BRK
 stop_guest:

@@ -105,9 +105,13 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         kept while their sources are unchanged, `buildSprites` 387,000 cycles a call before and
         44,000 after on the title (181,000 and 61,000 in the alley). With them the profiles give
         a runtime of 128,000 cycles a field on the title (the presenter 51,000, the DLIs 36,000,
-        the OS's VBI 15,000) and 141,000 in the alley (the DLIs 69,000, the presenter 44,000),
-        and `make feasibility` the title at 216% of the A500 and the alley at 174%. Next in the
-        alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
+        the OS's VBI 15,000) and 141,000 in the alley (the DLIs 69,000, the presenter 44,000).
+        Done in the translator: no return-address compare at an RTS; the stack page is guarded
+        at the stores (T10). `make feasibility` with those profiles' runtime put the title at
+        216.3% of the A500 and the alley at 174.1% before, 197.4% and 167.7% after; the title's
+        generated code alone 105.1% before, 86.2% after. With the generated code at 86%, the
+        title's runtime would have to fit about 20,000 cycles a field, against 128,000 measured.
+        Next in the alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
         bands, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
