@@ -630,7 +630,6 @@ struct Cursor {
         }
         return any;
     }
-    bool at(int line) const { return b < end && b->line <= line; }
 };
 
 // The bands that change one of COLPM0 to PRIOR (the registers colourBytes reads), in line
@@ -656,7 +655,7 @@ struct ColourCursor {
                            regs[b->reg] == b->value))
             b++;
     }
-    bool at(int line) const { return b < end && b->line <= line; }
+    int next() const { return b < end ? b->line : kLast; }
     void to(int line)
     {
         while (b < end && b->line <= line) {
@@ -1755,47 +1754,48 @@ const char* emitCopper(int list, bool on)
     MOVE(kColor00 + 2 * 7, 0);
     ColourCursor cu;
     cu.begin(in.top, s_band, s_nband);
+    // Each kind's next line: a delay change, a sprite's move, a colour change, a DLI. Each pass
+    // takes the lowest and what is due there (at least one thing, so the passes end).
     uint8_t req = 0, j = 0, dk = 0;
-    for (int s = kPresentFirst; s < kLast; s++) {
-        // to the next line with something to emit: a move, a band, a DLI or a delay change
-        int next = dk < s_ndelay ? s_delayAt[dk] : kLast;
-        if (j < s_npos && s_pos[j].line < next)
-            next = s_pos[j].line;
-        if (cu.b < cu.end && cu.b->line < next)
-            next = cu.b->line;
-        if (req < s_sigReq && s_dliAt[req] < next)
-            next = s_dliAt[req];
-        if (next >= kLast)
+    int nd = s_ndelay ? s_delayAt[0] : kLast;
+    int np = s_npos ? s_pos[0].line : kLast;
+    int nb = cu.next();
+    int nq = s_sigReq ? s_dliAt[0] : kLast;
+    for (;;) {
+        int s = nd < np ? nd : np;
+        if (nb < s)
+            s = nb;
+        if (nq < s)
+            s = nq;
+        if (s >= kLast)
             break;
-        if (next > s)
-            s = next;
-        bool pos = j < s_npos && s_pos[j].line == s;
-        bool bands = cu.at(s);
-        bool dli = req < s_sigReq && s_dliAt[req] == s;
-        bool dly = dk < s_ndelay && s_delayAt[dk] == s;
-        if (!pos && !bands && !dli && !dly)
-            continue;
         if (s_cop + kLineWords > s_copEnd)
             return "the presenter: the copper list is full";
-        if (dly) {
+        if (nd == s) {
             waitLine(s);
             MOVE(kBplcon1, s_delay[s - kPresentFirst]);
             dk++;
+            nd = dk < s_ndelay ? s_delayAt[dk] : kLast;
         }
-        for (; j < s_npos && s_pos[j].line == s; j++) {
-            waitLine(s);
-            MOVE(kSpr0pos + 8 * s_pos[j].sprite, (kPresentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
+        if (np == s) {
+            for (; j < s_npos && s_pos[j].line == s; j++) {
+                waitLine(s);
+                MOVE(kSpr0pos + 8 * s_pos[j].sprite, (kPresentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
+            }
+            np = j < s_npos ? s_pos[j].line : kLast;
         }
-        if (bands) {
+        if (nb == s) {
             cu.to(s);
             setColours(s, cu.regs, false);
+            nb = cu.next();
         }
-        if (dli) {
+        if (nq == s) {
             if (g_presentDliIrq) {      // the handler runs at a copper interrupt
                 waitLine(s);
                 MOVE(kIntreq, 0x8010);
             }
             req++;
+            nq = req < s_sigReq ? s_dliAt[req] : kLast;
         }
     }
     countMoves();
