@@ -86,12 +86,18 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 - Keep every selected check, oracle and tolerance. Scope by dependencies, never by
   whether a test passes. Run the full gate suite only when the impact spans its suites or
   the owner asks. Green results for unchanged inputs stand.
+- Each commit runs its selected checks once, on the final tree (`docs/checks.md`: the checks
+  of each file, their cost). Iterate with the narrowest command; never rerun a check whose
+  inputs have not changed since it passed. Profiles only for a performance figure.
+- Checks stay short: a plant stops at its first finding, independent runs go in parallel,
+  and a check that grows past a few minutes is made shorter, not run less carefully.
 
 ## Docs
 
 | Doc | Read it when |
 |---|---|
 | `docs/open-work.md` | always first: the work queue |
+| `docs/checks.md` | before running any check: which checks a change needs, and their cost |
 | `docs/design.md` | owner decisions, the target, the feasibility risk |
 | `docs/architecture.md` | the target shape: runtime surfaces and their donors, validation layers |
 | `docs/translator-design.md` | translator, runtime or test contract: T1–T16, all decided, and the measurements behind them |

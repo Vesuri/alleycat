@@ -1,0 +1,66 @@
+# Checks: what to run, and when
+
+`AGENTS.md`, "Validation scope", sets the rule: run the checks of what changed, and its consumers.
+This doc maps each changed file to its checks and gives what each check costs, so that each commit
+runs the fewest checks that cover it, and each check once.
+
+## The selection
+
+| Changed | Run |
+|---|---|
+| `src/runtime/present.cpp`, `runtime.h`, `palette.h` | `make test-present`, `make test-collide` (it builds `present.cpp`), `make test-amiga` |
+| `src/runtime/collide.cpp` | `make test-collide`, `make test-amiga` |
+| `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run` and `rt_pm_store`), `make test-pace` (its rows), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
+| `src/runtime/dlieval.cpp` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts), `make test-amiga` |
+| `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga` |
+| `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga` |
+| `src/runtime/sound.cpp` | `make test-sound`, `make test-amiga` |
+| `src/runtime/chips.cpp`, `os.cpp`, `atr.cpp`, `labels.cpp`, `src/platform/amiga/` | `make test-amiga` |
+| `translator/` (the lowering, the emitter, the analysis), `annotations/` | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-amiga` |
+| `translator/dlipath.py` | `make test-blocks` (each cacheable handler whole), `make test-amiga` |
+| interrupt delivery, the sync points, NMI placement (T13) | as `translator/`, and `make test-stress` |
+| a test or a check script alone | that check |
+| docs alone | none: read the diff against the code and the reports it cites |
+
+`make test-amiga` builds the Amiga executable itself (`make gen` and the build): it replaces
+`make amiga`, which is for a build without the checks. `make profile` and `make feasibility`
+measure; they verify nothing, and run only for a performance figure (below).
+
+## Once a commit
+
+- While developing, run the narrowest command that tests the change: one state of
+  `tests/present_diff.py`, one tape, one plant (`--plant NAME --expect-fail`). A check script
+  names its commands in its header.
+- Run the selected checks once, on the tree as it will be committed. A check that passed stands
+  while its inputs are unchanged: a reworded message, a docs edit, or a change to another
+  file's checks does not rerun it. After a fix, rerun only the checks of what the fix changed.
+- Independent checks run at the same time: each writes its own `tmp/` directory and
+  `build/` library. `make test-amiga` and `make profile` share the A500 setup and the
+  executable: run them one after the other.
+- A new plant runs alone first, to show that it fails; then with its suite.
+
+## Performance figures
+
+A figure needs matched profiles (`AGENTS.md`, "Rules"): `make profile` (both scenes, 14 seconds)
+once on the build before and once after, and the report's per-call figures. `make feasibility`
+with `RUNTIME=...` (seconds) only for a load or pass-rate figure. A change that claims no figure
+runs no profile.
+
+## Costs
+
+Wall time on the development machine (18 cores), with the reference runs already in `tmp/`.
+
+| Check | Time | What takes it |
+|---|---|---|
+| `make test-present` | 1.5 min | the frames and DLI timing of 7 references in parallel; 32 presenter plants, 33 plants of the 68000 tests, the bands' cache and its 14 plants, as 12 jobs |
+| `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 14 plants, `rt_pm_store` and its 12 plants |
+| `make test-sound` | 4 min | the dividers, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 20 plants |
+| `make test-host` | 2 min | 7 tapes' lockstep, in parallel |
+| `make test-stress` | 55 min | the attract tape's stress run (192,742 NMIs moved a seed) |
+| `make test-pace` | 2.4 min | |
+| `make test-os` | 36 s | |
+| `make test-amiga` | 36 s | the build, the launch and quit runs and the boot to the title in warp, their controls |
+| `make profile` | 14 s | the title and alley scenes in warp |
+
+A plant stops at the first check that finds it, and a random-case test at its first failing
+case under a plant: a plant shows that its check can fail, once.
