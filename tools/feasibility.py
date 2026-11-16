@@ -8,7 +8,7 @@ BUDGETDIR is `make budget`'s output (tools/budget.sh): per NTSC tape, the game p
 (per screen, class and address of game code, the instructions run and the branches taken) and
 its frames. CYCLES is build/gen/cycles.csv (`make gen`): per guest instruction, the static
 68000 cycles of its lowering, not taken and taken, also rounded up to the Chip bus's 4-cycle
-grid, and its runtime calls.
+grid, and its runtime calls with the entries they call.
 
 Per tape and screen (alley, room, title, and the frames without a main loop):
 - translated main code: the busy class, sum of count x cost (taken branches at their taken
@@ -36,11 +36,18 @@ and without the taken branches' cycle. The per-frame percentiles are INFERRED: e
 work instructions times its screen's mean cycles per instruction.
 
 --runtime SCREEN=PROFILE (repeatable) weighs the screen with the runtime MEASURED on the A500
-(tools/a500_profile.py, `make profile`): the profile's cycles a field on every surface but main
-code, the guest's VBI and the waits, in place of the INFERRED items but the runtime calls,
-whose bodies the profile counts in main code. The runtime's cycles a field are fixed, so main
-code gets what they and the interrupts leave: the pass rate is the budget over the cycles a
-pass, at most 100%.
+(tools/a500_profile.py, `make profile`) in place of the INFERRED items:
+- per field, the profile's cycles on every surface but main code, the guest's VBI and the
+  waits, less the bodies of main code's runtime calls; and the translated VBI and IRQ code by
+  its static cost. The DLIs' translated code and the interrupts' runtime calls are in the
+  profile's surfaces (the DLIs replayed or evaluated, the calls under the delivery);
+- per pass, main code's static cycles and its runtime calls, each call (the reference's count
+  per pass, by the entry its row names) at its entry's MEASURED cost a call from main code in
+  the profile (tools/a500_profile.py main_calls, without the work under it that is the
+  frame's: the delivery's service, the collision walk, the DLIs' evaluation), else at the
+  INFERRED 60.
+The runtime's cycles a field are fixed, so main code gets what they and the interrupts leave:
+the pass rate is the budget over the cycles a pass, at most 100%.
 """
 import collections
 import csv
@@ -95,8 +102,10 @@ def load_cycles(path):
     with open(path, newline='') as f:
         for r in csv.DictReader(f):
             a = int(r['address'][1:], 16)
+            if 'entries' not in r:
+                raise CostError('%s: no entries column (run make gen)' % path)
             v = (int(r['cycles']), int(r['taken']), int(r['cycles_bus']), int(r['taken_bus']),
-                 int(r['runtime_calls']), r['instruction'])
+                 int(r['runtime_calls']), r['instruction'], tuple(r['entries'].split()))
             img = rows[r['image']]
             # a depth-2 copy (T10) has a second row: count the dearer
             if a not in img or v[:4] > img[a][:4]:
@@ -114,9 +123,10 @@ class Tally:
         self.cyc = collections.Counter()      # class -> 68000 cycles
         self.bus = collections.Counter()
         self.calls = 0
+        self.entries = collections.Counter()  # entry -> main code's calls of it
 
     def add(self, cls, n, taken, row):
-        cyc, tk, cb, tb, rt, text = row
+        cyc, tk, cb, tb, rt, text, entries = row
         if taken and text.split()[0] not in BRANCHES:
             raise CostError('%s taken %d times' % (text, taken))
         self.n[cls] += n
@@ -124,6 +134,9 @@ class Tally:
         self.bus[cls] += (n - taken) * cb + taken * tb
         if cls in MAIN + INTR:
             self.calls += n * rt
+        if cls in MAIN:
+            for e in entries:
+                self.entries[e] += n
 
 
 def tally(run, costs):
@@ -186,6 +199,8 @@ def figures(frames, t, bus):
     return {
         'frames': nf, 'insns': (nmain + nintr) / nf, 'cpi': cpi,
         'main': main / nf, 'intr': intr / nf, 'rt': rt, 'rt_frame': sum(rt.values()),
+        'intr_by': {c: cyc[c] / nf for c in INTR},
+        'calls_pass': {e: k / p for e, k in t.entries.items()} if p else {},
         'passes': p / nf * NTSC_HZ if p else 0.0, 'per_pass': main / p if p else 0.0,
         'translated': (main_s + intr_s) / AMIGA, 'load': (main_s + intr_s + rt_s) / AMIGA,
         'load_half': (main_s + intr_s + rt_s / 2) / AMIGA,
@@ -221,6 +236,7 @@ def report(runs, rows):
                     acc[1].cyc[c] += t[scr].cyc[c]
                     acc[1].bus[c] += t[scr].bus[c]
                 acc[1].calls += t[scr].calls
+                acc[1].entries.update(t[scr].entries)
     hdr = ('%-10s %-7s %6s %6s %5s %7s %6s %7s %6s %8s %8s %7s %6s %6s %6s %6s' % (
         'tape', 'screen', 'frames', 'insns', 'cpi', 'main/f', 'intr/f', 'rt/f', 'pass/s',
         'per-pass', 'budget', 'transl', 'load', 'p95', 'max', 'bus'))
@@ -343,33 +359,57 @@ def measured(out, prof):
     print('## The measured runtime (--runtime: the A500 profiles named)')
     print()
     print('The runtime per 50 Hz frame MEASURED on the A500 (every surface but main code, the')
-    print("guest's VBI and the waits), the runtime calls at their INFERRED cost; all tapes.")
+    print("guest's VBI and the waits, less main code's runtime calls) with the VBI and IRQ code's")
+    print("static cycles; a pass with main code's runtime calls at their entries' MEASURED cost a")
+    print('call from main code, else INFERRED (60); all tapes.')
     print()
-    print('%-7s %-28s %8s %8s %8s %7s %8s %8s %10s' % (
-        'screen', 'profile', 'measured', 'calls', 'rt/f', 'load', 'per-pass', 'budget',
-        'pass rate'))
+    print('%-7s %-14s %8s %8s %8s %8s %7s %8s %8s %10s' % (
+        'screen', 'profile', 'runtime', 'vbi+irq', 'rt/f', 'calls/p', 'load', 'per-pass',
+        'budget', 'pass rate'))
     res = {}
     for scr, path in prof:
         if ('all', scr) not in out:
             raise CostError('--runtime %s: no %s frames in the budget' % (scr, scr))
         s = out[('all', scr)][0]
         m, surf = a500_profile.runtime_per_field(Path(path))
+        try:
+            _, ent, body = a500_profile.main_calls(Path(path))
+        except ValueError as e:
+            raise CostError('--runtime %s: %s' % (scr, e))
         rt = sum(c for k, c in surf.items() if k not in a500_profile.NOT_RUNTIME)
-        rt_f = rt + s['rt']['call']
-        main_s = s['main'] * NTSC_HZ
-        intr_s = s['intr'] * AMIGA_HZ
-        rt_s = rt_f * AMIGA_HZ
+        rt -= sum(body.values())
+        intr = s['intr_by']['vbi'] + s['intr_by']['irq']
+        cost = {}
+        for e, k in s['calls_pass'].items():
+            n, c = ent.get(e, (0, 0))
+            cost[e] = (k, c / n if n else unit_call(), bool(n))
+        calls_p = sum(k * c for k, c, _ in cost.values())
+        per_pass = s['per_pass'] + calls_p
+        main_s = per_pass * s['passes']
+        intr_s = intr * AMIGA_HZ
+        rt_s = rt * AMIGA_HZ
         load = (main_s + intr_s + rt_s) / AMIGA
         bud = (AMIGA - intr_s - rt_s) / s['passes'] if s['passes'] else 0.0
-        rate = max(0.0, min(1.0, bud / s['per_pass'])) if s['per_pass'] else 1.0
-        res[scr] = dict(load=load, budget=bud, rate=rate, rt=rt_f)
-        print('%-7s %-28s %8.0f %8.0f %8.0f %6.1f%% %8.0f %8.0f %9.0f%%' % (
-            scr, '%s+%s' % (m['state'], m['after']), rt, s['rt']['call'], rt_f, 100 * load,
-            s['per_pass'], bud, 100 * rate))
+        rate = max(0.0, min(1.0, bud / per_pass)) if per_pass else 1.0
+        res[scr] = dict(load=load, budget=bud, rate=rate, rt=rt, calls_pass=calls_p)
+        print('%-7s %-14s %8.0f %8.0f %8.0f %8.0f %6.1f%% %8.0f %8.0f %9.0f%%' % (
+            scr, '%s+%s' % (m['state'], m['after']), rt, intr, rt + intr, calls_p, 100 * load,
+            per_pass, bud, 100 * rate))
+        left = dict(surf)
+        for k, c in body.items():
+            left[k] = left.get(k, 0) - c
         print('%-7s   by surface: %s' % ('', ', '.join(
-            '%s %.0f' % (k, c) for k, c in sorted(surf.items(), key=lambda x: -x[1])
+            '%s %.0f' % (k, c) for k, c in sorted(left.items(), key=lambda x: -x[1])
             if k not in a500_profile.NOT_RUNTIME and c >= 1)))
+        print('%-7s   main code\'s calls a pass: %s' % ('', ', '.join(
+            '%s %.2f x %.0f%s' % (e, k, c, '' if seen else ' (INFERRED)')
+            for e, (k, c, seen) in sorted(cost.items(), key=lambda x: -x[1][0] * x[1][1])
+            if k * c >= 0.5) or 'none'))
     return res
+
+
+def unit_call():
+    return next(c for k, _, c, _ in RUNTIME if k == 'call')
 
 
 def main(argv):

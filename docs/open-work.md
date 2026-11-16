@@ -68,19 +68,19 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Later: phases 7 and 8
 
-25. **Performance.** The meter is built: `make profile`'s A500 scenes, deterministic to the
-    cycle at every PC, are the bench for runtime steps (judged by cycles a call), and
-    `RUNTIME=... make feasibility` weighs a screen with a profile's measured runtime
+25. **Performance.** The meter is built: `make profile`'s A500 scenes, nearly deterministic
+    (to 18 cycles in 2.84 million), are the bench for runtime steps (judged by cycles a call),
+    and `RUNTIME=... make feasibility` weighs a screen with a profile's measured runtime
     ([Amiga build](amiga-build.md), "Profiles").
     Change only the runtime, the translator or HLE rows.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
       - the title and attract mode: 96.1% of the 68000 with the runtime estimate, the guest
-        clock and the pacing hook (a pass 411 cycles against a budget of 430), but 176.2% with
-        this build's A500 title profile (below): the runtime fills the field, not the
-        translated code (83.0%). Done: the CONSOL write and read at `$7488` and `$748B`, 464 of
-        the 466 runtime calls a frame, are moves of the runtime's bytes (T8, "Inline
-        registers");
+        clock and the pacing hook (a pass 411 cycles against a budget of 430), but 174.3% with
+        this build's A500 title profile, main code at 12% of the NTSC pass rate (below): the
+        runtime fills the field, not the translated code (83.0%). Done: the CONSOL write and
+        read at `$7488` and `$748B`, 464 of the 466 runtime calls a frame, are moves of the
+        runtime's bytes (T8, "Inline registers");
       - screen changes: 218.0%, mostly the presenter's screen and character-set granules.
         MEASURED on the A500 (the boot check's report): the title's first conversions take
         about 11,800 lines, 38 frames;
@@ -116,12 +116,20 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         generated code alone 105.1%, 86.2%, 83.0%. MEASURED by `make profile`'s title on the T10
         build and on CONSOL's: a call of the CONSOL poll at `$7486` takes 156 cycles before and
         76 after, where the static cost and the inferred calls gave 212 and 76: the static cost
-        is the A500's to a cycle, and each entry's body takes 32 cycles a call, not 60. This
-        build's title profile gives a runtime of 130,600 cycles a field (the DLIs 44,000, the
-        presenter 42,000, the OS's VBI 17,000) and the title at 176.2%. The two title profiles
-        of one runtime divide it differently (`buildSprites` 20,000 and 5,000 cycles a field),
-        as the guest's work in their windows differs. With the generated code at 83%, the
-        title's runtime would have to fit about 24,000 cycles a field.
+        is the A500's to a cycle, and each entry's body takes 32 cycles a call, not 60.
+        `--runtime` now costs main code's runtime calls per pass, at their entries' measured
+        cost a call, and leaves the DLIs' translated code to the profile; it had the calls'
+        bodies in the measured runtime and again at 60 a call, and the DLIs' code in both. With
+        this build's profiles it puts the title at 174.3% of the A500 (a runtime of 126,200
+        cycles a field: the DLIs 44,000, the presenter 42,000, the OS's VBI 17,000; main code at
+        12% of the NTSC pass rate) and the alley at 158.0% (140,000 a field: the DLIs 68,000,
+        the presenter 43,000, the collisions 13,000; main code at 0%), where the old model gave
+        176.2% and 165.8% on the same profiles. From main code, a RANDOM read costs 3,200
+        cycles a call and a collision read or HITCLR 2,000 to 2,200: the alley's calls add 636
+        cycles to its pass of 3,049, most of them these. The two title profiles of one runtime
+        divide it differently (`buildSprites` 20,000 and 5,000 cycles a field), as the guest's
+        work in their windows differs. With main code and its calls at 85% of the A500, the
+        title's runtime would have to fit about 21,000 cycles a field.
         Next in the alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
         bands, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only

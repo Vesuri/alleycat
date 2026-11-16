@@ -159,14 +159,16 @@ class Attr:
 
 
 class Profile(Reduction):
-    """amigaxdev.callprofile's reduction, which also keeps the cycles per (stack, PC), so a
-    stack's own instructions can be owned by their function, and keeps a stack per CPU mode: main
-    code and the runtime it calls run in user mode, the interrupts in supervisor mode on their
-    own stack (SR's S bit in each record), which starts empty at each entry from user mode."""
+    """amigaxdev.callprofile's reduction, which also keeps the cycles and the executions per
+    (stack, PC), so a stack's own instructions can be owned by their function and a call from
+    main code counted, and keeps a stack per CPU mode: main code and the runtime it calls run in
+    user mode, the interrupts in supervisor mode on their own stack (SR's S bit in each record),
+    which starts empty at each entry from user mode."""
 
     def __init__(self):
         super().__init__()
         self.at = collections.Counter()      # (stack, PC) -> cycles
+        self.nat = collections.Counter()     # (stack, PC) -> executions
 
     def feed(self, trace):
         import struct
@@ -179,7 +181,7 @@ class Profile(Reduction):
         stack, sps, pend, pos = self._stack, self._sps, self._pend, self.pos
         sup = getattr(self, "_sup", None)       # the user stack while in supervisor mode
         mode = getattr(self, "_mode", None)
-        stacks, selfc, counts, at = self.stacks, self.self, self.counts, self.at
+        stacks, selfc, counts, at, nat = self.stacks, self.self, self.counts, self.at, self.nat
         for f in t.fields:
             off, end = f.insn_off, f.insn_end
             tot = nopc = gap = 0
@@ -228,6 +230,7 @@ class Profile(Reduction):
                 counts[pc] += 1
                 stacks[stack] += c
                 at[(stack, pc)] += c
+                nat[(stack, pc)] += 1
                 pend = _opkind(t, pc, cache)
             self.fields.append(dict(cycles=f.cycles, idle=f.idle, total=tot, nopc=nopc, gap=gap))
         self._stack, self._sps, self._pend, self.pos = stack, sps, pend, pos
@@ -272,6 +275,71 @@ def runtime_per_field(path: Path) -> tuple[dict, dict]:
     m, red, at = load(path)
     n = max(1, len(red.fields))
     return m, {s: c / n for s, c in buckets(red, at).items()}
+
+
+def call_frame(at: Attr, st: tuple):
+    """The frame of a runtime call from main code that a user-mode stack is in: the first
+    runtime frame right under a frame of generated code, with no surface's frame beneath it
+    (a DLI's evaluation runs generated code under rt_dli_eval_call). None in an interrupt's
+    stack and outside such a call."""
+    under = False
+    for fr in st:
+        if not isinstance(fr, int):
+            return None
+        gen = at.func(fr)[1] == "program.o"
+        if not gen:
+            if under:
+                return fr
+            if at.owner(fr) not in ("", "other"):
+                return None
+        under = gen
+    return None
+
+
+def for_the_frame(at: Attr, fr) -> bool:
+    """Work under a call from main code that is not the call's: the delivery's service, which
+    runs in user mode under the code it interrupted, and the collision walk and the DLIs'
+    evaluation, which visit each line once a frame, up to the access that needs it or at the
+    VBI (docs/runtime.md, "Collisions"); and an interrupt's frame."""
+    if not isinstance(fr, int):
+        return True
+    name, obj = at.func(fr)
+    return at.owner(fr) == "delivery" or (obj == "collide.o" and "walk" in name) or \
+        "dliEvalTo" in name
+
+
+def main_calls(path: Path) -> tuple[dict, dict, dict]:
+    """The runtime calls main code makes in a profile (tools/feasibility.py --runtime): per
+    entry, its calls a field and their bodies' cycles a field, and those cycles by surface. A
+    body is every instruction under the call's frame but main code's, the guest VBI's and the
+    waits' (NOT_RUNTIME), and but those under or in a function for_the_frame; a call is an
+    execution of the entry's first instruction in its frame."""
+    m, red, at = load(path)
+    if not hasattr(red, "nat"):
+        raise ValueError(f"{path}: no executions per stack (a profile from before they were "
+                         f"kept): run make profile again")
+    n = max(1, len(red.fields))
+    calls, body, surf, memo = (collections.Counter(), collections.Counter(),
+                               collections.Counter(), {})
+    for (st, pc), c in red.at.items():
+        if st not in memo:
+            fr = call_frame(at, st)
+            memo[st] = (fr, fr is not None and any(
+                for_the_frame(at, f) for f in st[st.index(fr):]))
+        fr, frame_work = memo[st]
+        if fr is None:
+            continue
+        name = at.func(fr)[0]
+        if pc == fr and st[-1] == fr:
+            calls[name] += red.nat[(st, pc)]
+        own = owner(at, st, pc)
+        if own in NOT_RUNTIME or frame_work or for_the_frame(at, pc):
+            continue
+        body[name] += c
+        surf[own] += c
+    names = set(calls) | set(body)
+    return (m, {k: (calls[k] / n, body[k] / n) for k in names},
+            {k: v / n for k, v in surf.items()})
 
 
 def drive(scene: str, out: Path) -> int:

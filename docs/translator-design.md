@@ -91,8 +91,8 @@ audit rejects any 64-byte block of the ATR, forwards or reversed, in any member.
   Motorola's timing tables). It also holds both with every 68000 instruction rounded up to a
   multiple of 4 cycles, an upper bound for the A500's Chip bus, where the 68000's accesses take
   alternate slots. The support helpers count by their straight path; the runtime entries are
-  not counted (their calls are). `make feasibility` weighs it ([design](design.md),
-  "Feasibility").
+  not counted, but their calls are, with the entries each row calls on its main path (its
+  `entries` column). `make feasibility` weighs it ([design](design.md), "Feasibility").
 - `make gen` prints the coverage (G6), the HLE table (G3) and the audits against
   `tests/audit.csv`, where a count above its expected value fails. They are full-flag
   materialisations, dispatcher exits, stop sites, code-write checks, decimal helpers, run-time D

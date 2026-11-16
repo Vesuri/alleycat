@@ -154,7 +154,7 @@ def write_all(out: Path, images, prog, units, proof) -> None:
         b = body.encode()
         (out / f"{name}.s").write_bytes(header(name, inputs_digest(name, images), b) + b)
     rows = [("image", "address", "instruction", "cycles", "taken", "cycles_bus", "taken_bus",
-             "runtime_calls", "clock")]
+             "runtime_calls", "clock", "entries")]
     for n in image.IMAGES:
         for a, text, *rest in units[n].cycles:
             rows.append((n, f"${a:04X}", text, *rest))

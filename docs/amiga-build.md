@@ -117,22 +117,37 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   stacks rebuilt by AmigaXDev's `amigaxdev.callprofile`) that a surface owns, by the runtime's
   names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,
   the waits, the interrupt delivery. Generated code that no surface owns is main code, under
-  the delivery the guest's VBI. The report lists the surfaces' cycles a field and the
-  functions by self cycles, with their entries a field.
-- **Deterministic.** The A500 model is cycle-exact and the input comes at vertical blanks.
-  MEASURED: two runs of the alley scene on one build gave the same cycles at every one of 2,144
-  PCs (`a500_profile.py same`). A scene is therefore the fixed-work bench for runtime steps, and
-  `a500_profile.py compare` gives a step's change by surface. The guest's work in a scene
+  the delivery the guest's VBI; runtime code that none owns, such as a chip entry, is other.
+  The report lists the surfaces' cycles a field and the functions by self cycles, with their
+  entries a field.
+- **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
+  blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
+  same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18
+  cycles in 2,840,000, with 40 PCs run a different number of times, as the boot reached the
+  game's entry at the 371st vertical blank in one and the 372nd in the other. A scene is
+  therefore the fixed-work bench for runtime steps, and `a500_profile.py compare` gives a
+  step's change by surface. The guest's work in a scene
   changes when main code gets more time, so a step is judged by the changed surface's cycles a
   call, not by the scene's total.
 - **The generated code's meter** is `make feasibility`: the reference's instruction counts times
   the lowerings' static cycles, exact and layout-blind ([design](design.md), "Feasibility").
   `RUNTIME="title=tmp/profile/base-title.pkl.gz alley=tmp/profile/base-alley.pkl.gz" make
   feasibility` weighs those screens with the runtime a profile measured
-  (`tools/feasibility.py --runtime`): every surface but main code, the guest's VBI and the
-  waits, with the runtime calls' bodies, which the profile counts in main code, at their
-  inferred cost. The runtime's cycles a field are fixed, so the pass rate it gives is the pass
-  budget they leave over the cycles a pass.
+  (`tools/feasibility.py --runtime`):
+  - per field, every surface but main code, the guest's VBI and the waits, less the bodies of
+    main code's runtime calls, and the translated VBI's static cycles. The DLIs' translated
+    code and the interrupts' runtime calls are in the profile's surfaces;
+  - per pass, main code's static cycles and its runtime calls, each at its entry's cost a call
+    from main code in the profile (`a500_profile.py`'s `main_calls`), else at the inferred 60.
+    A call from main code is a user-mode runtime frame right under generated code with no
+    surface's frame beneath, so a DLI's evaluation under `rt_dli_eval_call` is not one. Its
+    cost leaves out the work under it that is the frame's: the delivery's service, which runs
+    in user mode under the code it interrupted, and the collision walk and the DLIs'
+    evaluation, which visit each line once a frame, up to the access that needs it or at the
+    VBI.
+
+  The runtime's cycles a field are fixed, so the pass rate it gives is the pass budget they
+  leave over the cycles a pass.
 
 ## make test-amiga
 

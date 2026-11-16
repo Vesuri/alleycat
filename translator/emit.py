@@ -58,7 +58,7 @@ class Unit:
     lines: list[str] = field(default_factory=list)
     stats: Counter = field(default_factory=Counter)
     # (address, text, cycles, taken, cycles on the bus, taken on the bus, runtime calls, the
-    # guest clock's share of the cycles)
+    # guest clock's share of the cycles, the runtime entries called, space-separated)
     cycles: list[tuple] = field(default_factory=list)
     entries: list[tuple[int, str]] = field(default_factory=list)   # dispatch table rows
     main: dict[int, list[str]] = field(default_factory=dict)       # address -> main-path lines
@@ -282,7 +282,7 @@ class Program:
                 out += [f"{lab}:", f"\tmove.w\t#${a:x},d7", "\tjmp\trt_stop_site"]
                 u.stats["stop site"] += 1
                 u.sites.setdefault("stop site", []).append(a)
-                u.cycles.append((a, "stop", 0, 0, 0, 0, 0, 0))
+                u.cycles.append((a, "stop", 0, 0, 0, 0, 0, 0, ""))
                 fs, prev_falls_to = None, None
                 out += cold
                 cold = []
@@ -290,7 +290,7 @@ class Program:
             i = ins[a]
             pl = self.hle[n]
             if a in pl.skipped:                 # inside a replaced range (T15)
-                u.cycles.append((a, i.text(), 0, 0, 0, 0, 0, 0))
+                u.cycles.append((a, i.text(), 0, 0, 0, 0, 0, 0, ""))
                 continue
             if a in pl.replace:
                 entry, head, turn, ex = pl.replace[a]
@@ -301,7 +301,7 @@ class Program:
                 u.stats["hle range"] += 1
                 u.sites.setdefault("hle range", []).append(a)
                 u.cycles.append((a, i.text(), cycles.path(lines), 0,
-                                 cycles.path(lines, bus=True), 0, 1, 0))
+                                 cycles.path(lines, bus=True), 0, 1, 0, entry))
                 fs = State.canonical(self.tracked(n, ex))
                 if min((x for x in order if x > a and x not in pl.skipped), default=None) == ex:
                     prev_falls_to = ex
@@ -335,15 +335,16 @@ class Program:
                 u.stats.update(lw.stats)
                 for c_, v in lw.stats.items():
                     u.sites.setdefault(c_, []).extend([a] * v)
-                runtime = sum(1 for x in lw.out if x.strip().startswith("jsr")
-                              and not x.split()[-1].startswith(("b_", "g_", "rt_adc", "rt_sbc")))
+                runtime = [x.split()[-1] for x in lw.out if x.strip().startswith("jsr")
+                           and not x.split()[-1].startswith(("b_", "g_", "rt_adc", "rt_sbc"))]
                 taken = taken_bus = 0
                 if i.mnem in BRANCHES:
                     taken, taken_bus = self.taken_cost(lw), self.taken_cost(lw, bus=True)
                 u.cycles.append((a, i.text(), cycles.path(lw.out) + self.helper_cost(lw.out),
                                  taken, cycles.path(lw.out, bus=True)
-                                 + self.helper_cost(lw.out, bus=True), taken_bus, runtime,
-                                 clock.LEA_CYCLES if a in self.clock[n].charge else 0))
+                                 + self.helper_cost(lw.out, bus=True), taken_bus, len(runtime),
+                                 clock.LEA_CYCLES if a in self.clock[n].charge else 0,
+                                 " ".join(runtime)))
                 if depth == 0:
                     keep = lw
             if self.copies(n, a):

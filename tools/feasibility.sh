@@ -12,6 +12,7 @@
 #     profiled address without a cycles row.
 #  4. Control: a cycles.csv that names the title's branch at $5732 a NOP fails on taken
 #     counts at a non-branch.
+#  5. Control: a cycles.csv without its entries column fails.
 # usage: feasibility.sh [OUTDIR [BUDGETDIR [MAPDIR]]]   (defaults tmp/feasibility, tmp/budget,
 #        tmp/map)
 set -u
@@ -64,6 +65,12 @@ grep -v '^game,\$55E3,' "$cycles" > "$out/no-row.csv"
 control no-row "without a cycles row" "$out/no-row.csv"
 sed 's/^game,\$5732,BNE /game,$5732,NOP /' "$cycles" > "$out/not-branch.csv"
 control not-branch "taken" "$out/not-branch.csv"
+python3 -c 'import csv, sys
+r = csv.reader(open(sys.argv[1]))
+w = csv.writer(sys.stdout, lineterminator="\n")
+for row in r:
+    w.writerow(row[:-1])' "$cycles" > "$out/no-entries.csv"
+control no-entries "no entries column" "$out/no-entries.csv"
 
 echo "feasibility: $pass passed, $fail failed (report: $out/report.txt)"
 [ $fail -eq 0 ]
