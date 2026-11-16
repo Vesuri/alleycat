@@ -218,6 +218,7 @@ class Program:
         c.opcode_check = self.forms.opcode.get((n, a))
         c.atomic = a in self.atomic[n]
         c.log = a in self.logged[n]
+        c.inline_chips = a not in self.dli_code[n]
         return c
 
     def dli_cacheable(self, n: str) -> dict[int, int]:

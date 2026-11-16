@@ -21,7 +21,8 @@ with the live flags in their homes. The two sides share only the case's bytes an
 Guest memory is the case's 64 KB at GUEST (a6 = GUEST + $8000); the guest registers enter with
 random bits where the contract leaves them undefined (A's bits 8-31, X's and Y's bits 16-31,
 the carriers' other bits, the CCR's N, Z, V and C). The runtime entries run as stubs with plain
-RAM semantics, as the core's memory is plain RAM.
+RAM semantics, as the core's memory is plain RAM; an inline register's byte (T8, chips.INLINE)
+is the register's guest address, the same model.
 
 Compared: A, X, Y (and that X's and Y's bits 8-15 are 0), S, the PC, the flags live after the
 case (D and I always), all 64 KB of memory. Checked on the 68000 side alone: every guest byte
@@ -102,7 +103,14 @@ def prelude() -> list[str]:
     out += [f"{n}\tequ\t${a:x}" for n, a in G.items()]
     out.append(f"rt_dirty\tequ\t${DIRTY:x}")
     out.append(f"{L.INTENA}\tequ\t${INTENA:x}")
+    out += inline_equs()
     return out
+
+
+def inline_equs() -> list[str]:
+    """The inline registers' bytes (T8, chips.INLINE) at their guest addresses: the registers'
+    plain-RAM model, as the stubs give the entries."""
+    return [f"{n}\tequ\t${GUEST + a:x}" for n, a in chips.inline_at().items()]
 
 
 def ends(lw: L.Lowered, live, nxt: int) -> list[str]:

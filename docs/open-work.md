@@ -75,10 +75,12 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     Change only the runtime, the translator or HLE rows.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
-      - the title and attract mode: 138.5% of the 68000 with the runtime estimate, the guest
-        clock and the pacing hook, so about 72% of the NTSC pass rate. A pass costs 523 cycles
-        against a budget of 326. Its two JSR/RTS pairs cost about 116 cycles each, and the CONSOL write and read
-        at `$7488` and `$748B` make 464 of the 466 runtime calls a frame;
+      - the title and attract mode: 96.1% of the 68000 with the runtime estimate, the guest
+        clock and the pacing hook (a pass 411 cycles against a budget of 430), but 174.6% with
+        the A500 profile's measured runtime (below): the runtime fills the field, not the
+        translated code (83.0%). Done: the CONSOL write and read at `$7488` and `$748B`, 464 of
+        the 466 runtime calls a frame, are moves of the runtime's bytes (T8, "Inline
+        registers");
       - screen changes: 218.0%, mostly the presenter's screen and character-set granules.
         MEASURED on the A500 (the boot check's report): the title's first conversions take
         about 11,800 lines, 38 frames;
@@ -106,11 +108,13 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         44,000 after on the title (181,000 and 61,000 in the alley). With them the profiles give
         a runtime of 128,000 cycles a field on the title (the presenter 51,000, the DLIs 36,000,
         the OS's VBI 15,000) and 141,000 in the alley (the DLIs 69,000, the presenter 44,000).
-        Done in the translator: no return-address compare at an RTS; the stack page is guarded
-        at the stores (T10). `make feasibility` with those profiles' runtime put the title at
-        216.3% of the A500 and the alley at 174.1% before, 197.4% and 167.7% after; the title's
-        generated code alone 105.1% before, 86.2% after. With the generated code at 86%, the
-        title's runtime would have to fit about 20,000 cycles a field, against 128,000 measured.
+        Done in the translator: no return-address compare at an RTS, the stack page guarded at
+        the stores (T10); then CONSOL inline (T8). `make feasibility` with those profiles'
+        runtime (`--runtime title=... --runtime alley=...`) put the title at 216.3% of the A500
+        and the alley at 174.1% before both, 197.4% and 167.7% after T10, 174.6% and 165.9%
+        after CONSOL; the title's generated code alone 105.1%, 86.2%, 83.0%. With the generated
+        code at 83%, the title's runtime would have to fit about 24,000 cycles a field, against
+        128,000 measured.
         Next in the alley: `presentTimeDli` (4,400 a DLI at each build), `placeDlis`' insertion of the
         bands, `setColours`, `emitCopper`;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only

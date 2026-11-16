@@ -66,6 +66,11 @@ DLI_UNTIMED = ("pokey_w_audf1", "pokey_w_audc1", "pokey_w_audf2", "pokey_w_audc2
                "pokey_w_audf3", "pokey_w_audc3", "pokey_w_audf4", "pokey_w_audc4",
                "pokey_w_audctl")
 TIMED_SUFFIX = "_t"
+
+# registers whose entry only moves one byte: a constant-address access at the register's own
+# address, outside DLI code, lowers to that move instead (T8, "Inline registers"). The entry ->
+# the runtime's byte (src/runtime/entries.s, src/runtime/chips.cpp)
+INLINE = {"gtia_w_consol": "rt_latch_consol", "gtia_r_consol": "rt_in_consol"}
 INDEXED_WT = "rt_chip_wx_t"
 
 
@@ -107,6 +112,28 @@ def entry(addr: int, rw: str) -> str:
         raise ChipError(f"${addr:04X} ({chip}) has no {'write' if rw == 'w' else 'read'} "
                         f"register (T8)")
     return f"{chip}_{rw}_{name.lower()}"
+
+
+def inline(addr: int, rw: str) -> str | None:
+    """The runtime byte an access lowers to instead of its entry (INLINE), or None."""
+    c = CHIP.get(addr >> 8)
+    if c is None or addr != (addr & 0xFF00) | (addr & c[1]):
+        return None
+    try:
+        return INLINE.get(entry(addr, rw))
+    except ChipError:
+        return None
+
+
+def inline_at() -> dict[str, int]:
+    """Each INLINE symbol's register address (the host harnesses put the symbol there)."""
+    out = {}
+    for base in NAMES:
+        for rw in "wr":
+            sym = inline(base, rw)
+            if sym:
+                out[sym] = base
+    return out
 
 
 def all_entries() -> list[str]:

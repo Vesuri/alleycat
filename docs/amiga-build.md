@@ -139,8 +139,9 @@ surface in named scenes of the current build: the instrument of item 25's speed 
 1. `tools/link_audit_check.sh`: a clean object passes the link audit, and each of seven plants
    fails it: `__mulsi3`, `__divdi3`, `__mulsf3`, `_start` not at 0, and, compiled
    `-m68020`, `muls.l` and a scaled index.
-2. `tools/runtime_entries_check.py`: the runtime's chip tables and latches follow
-   `translator/chips.py`; its plants, two entries swapped and a latch moved, fail.
+2. `tools/runtime_entries_check.py`: the runtime's chip tables and latches, and the inline
+   registers' bytes, follow `translator/chips.py`; its plants, two entries swapped, a latch, a
+   timed latch and an inline byte moved, fail.
    `tests/ind_read_diff.py`: `rt_ind_r8` on the host 68000 core at every address from `$C000`:
    the font from guest memory, the chip page to `rt_chip_rx`, any other ROM address a stop; its
    five plants fail.

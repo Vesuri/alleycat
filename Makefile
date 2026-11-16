@@ -181,6 +181,7 @@ test-amiga: $(REFRUN) $(ATR)
 	! python3 tools/runtime_entries_check.py --plant > /dev/null
 	! python3 tools/runtime_entries_check.py --plant-latch > /dev/null
 	! python3 tools/runtime_entries_check.py --plant-timed > /dev/null
+	! python3 tools/runtime_entries_check.py --plant-inline > /dev/null
 	python3 tests/ind_read_diff.py --tmp tmp
 	for p in font-top font-base unbiased no-chip no-stop; do \
 		python3 tests/ind_read_diff.py --tmp tmp --plant $$p --expect-fail > /dev/null || exit 1; done

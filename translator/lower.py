@@ -116,6 +116,8 @@ class Ctx:
                                                # footprint twice runs with interrupts masked
     log: bool = False                          # T17 point 5: a cacheable DLI handler's code
                                                # logs its operand accesses through a2
+    inline_chips: bool = True                  # T8: chips.INLINE registers as moves (not in
+                                               # DLI code, whose chip accesses go by entry)
 
 
 @dataclass
@@ -383,6 +385,11 @@ class Body:
             return
         k, op = self.prepare("r")
         if k == "chip":
+            sym = chips.inline(i.operand, "r") if self.ctx.inline_chips else None
+            if sym:
+                use(self.emit, sym)
+                self.stats["chip access inline"] += 1
+                return
             self.emit(f"jsr\t{chips.entry(i.operand, 'r')}")
             self.stats["chip access"] += 1
             use(self.emit, "d7")
@@ -414,6 +421,11 @@ class Body:
         i = self.i
         k, op = self.prepare("w")
         if k == "chip":
+            sym = chips.inline(i.operand, "w") if self.ctx.inline_chips else None
+            if sym:
+                self.emit(f"move.b\t{src},{sym}")
+                self.stats["chip access inline"] += 1
+                return
             if src != "d7":
                 self.emit(f"move.b\t{src},d7")
             self.emit(f"jsr\t{chips.entry(i.operand, 'w')}")

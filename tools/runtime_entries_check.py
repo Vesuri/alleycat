@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The runtime's chip tables against the translator's register map (make test-amiga).
 
-Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant | --plant-latch | --plant-timed]
+Usage: tools/runtime_entries_check.py [ENTRIES.S] [--plant | --plant-latch | --plant-timed |
+       --plant-inline]
 
 src/runtime/entries.s dispatches indexed and pointer chip accesses (rt_chip_rx, rt_chip_wx)
 through a table per chip and direction, by register index. Each table must name, at every
@@ -13,7 +14,10 @@ the same entry as the constant path. Each LATCH and PMLATCH entry must latch at 
 entry). A DLI's timed entries (TLATCH, translator/chips.py DLI_TIMED) are the same, one for
 every register of DLI_TIMED but WSYNC, whose antic_w_wsync_t records index $4A. --plant swaps
 two GTIA write entries in a copy, --plant-latch moves COLBK's latch to COLPF3's, --plant-timed
-COLBK's timed latch, so the check's controls fail.
+COLBK's timed latch, so the check's controls fail. Each register the generated program accesses
+inline (chips.py INLINE, T8) must use the byte its entry does: a write's symbol is defined as
+rt_chip_latch at the LATCH entry's index, a read's entry is a move of the symbol into d7.
+--plant-inline moves rt_latch_consol a byte down.
 """
 import re
 import sys
@@ -69,6 +73,26 @@ def check_latches(text):
         bad += 1
     return bad, n
 PAGES = re.compile(r"^chip_([wr])_pages:$")
+
+
+def check_inline(text):
+    bad = 0
+    latches = {m.group(2): int(m.group(3), 16) for m in
+               (LATCH.match(ln.split(";", 1)[0]) for ln in text.splitlines()) if m}
+    for name, sym in sorted(chips.INLINE.items()):
+        if "_w_" in name:
+            m = re.search(rf"^{sym}\s+equ\s+rt_chip_latch\+\$([0-9a-fA-F]+)\s*$", text, re.M)
+            if not m or name not in latches or int(m.group(1), 16) != latches[name]:
+                print(f"entries: FAIL {sym} is not {name}'s latch byte "
+                      f"({m and m.group(1)}, the entry ${latches.get(name, 0):02X})")
+                bad += 1
+            if not re.search(rf"^\s+xdef\s+.*\b{sym}\b", text, re.M):
+                print(f"entries: FAIL {sym} is not exported")
+                bad += 1
+        elif not re.search(rf"^{name}:\n\s+move\.b\s+{sym},d7\n\s+rts$", text, re.M):
+            print(f"entries: FAIL {name} is not a move of {sym} into d7")
+            bad += 1
+    return bad, len(chips.INLINE)
 
 
 def parse(text):
@@ -135,11 +159,13 @@ def check(text):
                       f"chips.py says {want[0]} {want[1]}")
                 bad += 1
     lb, ln = check_latches(text)
-    return bad + lb, n + ln
+    ib, inn = check_inline(text)
+    return bad + lb + ib, n + ln + inn
 
 
 def main(argv):
-    args = [a for a in argv[1:] if a not in ("--plant", "--plant-latch", "--plant-timed")]
+    args = [a for a in argv[1:] if a not in ("--plant", "--plant-latch", "--plant-timed",
+                                         "--plant-inline")]
     path = Path(args[0]) if args else ROOT / "src/runtime/entries.s"
     text = path.read_text()
     if "--plant" in argv:
@@ -148,6 +174,8 @@ def main(argv):
         text = text.replace("\tLATCH\tgtia_w_colbk,$1a", "\tLATCH\tgtia_w_colbk,$19", 1)
     if "--plant-timed" in argv:
         text = text.replace("TLATCH\tgtia_w_colbk,$1a", "TLATCH\tgtia_w_colbk,$19", 1)
+    if "--plant-inline" in argv:
+        text = text.replace("rt_latch_consol\tequ\trt_chip_latch+$1f", "rt_latch_consol\tequ\trt_chip_latch+$1e", 1)
     bad, n = check(text)
     if n == 0 or bad:
         print(f"entries: FAIL {bad} of {n} table entries differ from translator/chips.py")

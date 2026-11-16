@@ -12,6 +12,7 @@
 	xdef	rt_stop_site,rt_stop_dispatch,rt_stop_stack,rt_stop_code,rt_stop_brk,rt_stop_service
 	xdef	os_siov,os_setvbv,os_xitvbv
 	xdef	rt_chip_rx,rt_chip_wx,rt_ind_r8,rt_ind_w8
+	xdef	rt_latch_consol
 	xdef	rt_chip_latch,rt_level3,rt_level1,rt_level2,rt_os_level1,rt_os_level2,rt_irq_owed,rt_os_regs
 	xdef	antic_w_chactl_t
 	xdef	antic_w_chbase_t
@@ -1747,3 +1748,6 @@ g_vbiLate:	ds.l	1		; VBIs in the presenter's conversions: their frames dropped
 ; PIA $30-$33, ANTIC $40-$4F; even, for present.cpp's word and long compares
 	even
 rt_chip_latch:	ds.b	$50
+; the latch bytes the generated program stores into itself (translator/chips.py INLINE, T8):
+; the same bytes as their LATCH entries
+rt_latch_consol	equ	rt_chip_latch+$1f

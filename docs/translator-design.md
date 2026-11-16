@@ -252,6 +252,18 @@ summary (the flags it reads first, and those it writes on every path).
   registers read back something else than was written.
   - The guest memory bytes of the chip page are never used.
   - MEASURED: 297 constant-address stores in the game, and 3 in the boot.
+- **Inline registers** (`chips.INLINE`): a register whose entry only moves one byte is accessed
+  by that move when the access is by constant address at the register's own address and outside
+  DLI code: a CONSOL write is `move.b src,rt_latch_consol`, CONSOL's latch byte, and a CONSOL read
+  uses `rt_in_consol`, the input's byte, as its operand. The flag model takes the move's own
+  effects; an entry's call keeps none.
+  - Why: the title's console poll (the write at `$7488`, the read at `$748B`) made 464 of its 466
+    runtime calls a frame, each a `jsr` and an `rts`, 36 cycles over the move.
+  - DLI code keeps the entries: the DLIs' recorder and replay see chip accesses there (T17).
+  - `tools/runtime_entries_check.py` holds each symbol to its entry's byte. The host harnesses
+    put the symbol at the register's guest address: the differential and the block runs' plain
+    RAM, as their stubs model the entries; the host run replays the access from its memory hook
+    against the reference's, as an entry's.
 - **Indexed accesses with a constant base in the chip page** lower to the chip's indexed entry
   with the computed address. The runtime decodes the register, and stops loudly outside the
   chip page.

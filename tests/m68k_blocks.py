@@ -112,6 +112,7 @@ class Program:
         src += [f"{k}\tequ\t${a:x}" for k, a in D.G.items()]
         src += [f"rt_dirty\tequ\t${D.DIRTY:x}", f"{L.INTENA}\tequ\t${D.INTENA:x}",
                 f"rt_native_top\tequ\t${NATIVE_TOP:x}"]
+        src += D.inline_equs()
         src += [f"\torg\t${D.CODE:x}", "labels:"] + [f"\tdc.l\t{x}" for x in labels]
         src += [f"\tdc.l\t{x}" for x in defined]
         src += body + [SUPPORT, extra]

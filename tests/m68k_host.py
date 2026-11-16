@@ -21,7 +21,10 @@ goes on to the last dumped state of the log:
 - **The chips** are the reference's accesses replayed: every chip read of either side takes the
   next access of `host-io.bin`, and every write is checked against it, with its address, its
   direction, the instruction it belongs to and, on the 68000 side's per-register entries, its PC.
-  At each event every access before it must have been made. A mismatch is a loud stop.
+  An inline register (T8, chips.INLINE), which the program has at its guest address, is
+  replayed from the memory hook the same way, with the PC of the lowering it is in, and a read's
+  value put in the byte before the read. At each event every access before it must have been
+  made. A mismatch is a loud stop.
 - **Interrupts** are delivered at the reference's points: the hook at the label of the
   interrupted guest instruction fires on the given visit (or the 6502 core reaches the PC on it).
   The delivery runs inside that hook (`Host`): it saves the CPU context whole and the state
@@ -359,6 +362,7 @@ class Host:
         self.intena_on = True
         self.cur = 0
         self.label_set = set(pg.labels_at)
+        self.inline_at = set(chips.inline_at().values())   # T8's inline registers
         # each depth-0 RTS lowering (T10): at a label, the guest clock's lea n(a5),a5 if any,
         # then lea 2(a4),a4; rts (vasm's optimiser writes either lea as an addq)
         self.rts_at = {h for h in pg.labels_at if rts_lowering(pg.code[h - D.CODE:][:10])}
@@ -412,6 +416,13 @@ class Host:
                 return True
             write = kind == 17                       # UC_MEM_WRITE
             for b in range(addr - D.GUEST, addr - D.GUEST + size):
+                if b in self.inline_at:
+                    try:
+                        self.inline_access(b, write, value)
+                    except HostError as e:
+                        self.error = e
+                        M.U.uc.uc_emu_stop(self.c.e.h)
+                    continue
                 if 0x100 <= b < 0x200:
                     if write:
                         self.dead[b - 0x100] = 0
@@ -787,7 +798,26 @@ class Host:
             return True
         return stop
 
-    def chip68(self, name: str, rw: str, addr: int, pc: int | None) -> None:
+    def inline_access(self, b: int, write: bool, value: int) -> None:
+        """An inline register's byte (T8, chips.INLINE), which the program has at the register's
+        guest address: the access replays as its entry's would, from the instruction whose
+        lowering makes it; a read's value is put in the byte before the read."""
+        rw = "w" if write else "r"
+        n, a = self.pg.owner(self.cur + 1)        # owner() takes an address after a start
+        i = self.pg.prog.cfgs[n].insns[a]
+        if i.mode != "abs" or i.operand != b or chips.inline(b, rw) is None:
+            raise HostError(f"an access to the inline register ${b:04X} at {self.near(self.cur)} (${self.cur:x}) from the lowering of "
+                            f"${a:04X} {i.text()}")
+        v = self.chip68(chips.entry(b, rw), rw, b, a, inline=True, stored=value & 0xFF)
+        if not write:
+            self.mem[b] = v
+        self.counts["inline chip accesses"] += 1
+
+    def chip68(self, name: str, rw: str, addr: int, pc: int | None, inline: bool = False,
+               stored: int = 0) -> int:
+        """One chip access of the 68000 side against the reference's next one: a read's value
+        into d7.b, or only returned when the access is inline (stored: an inline write's
+        byte)."""
         c = self.c
         self.s68()
         insn, gpc, recs = self.io.group()
@@ -804,12 +834,15 @@ class Host:
         if ev is not None and insn > ev.instructions:
             raise HostError(f"{where}: the reference made this access after its "
                             f"{ev.where()}, which the host has not reached")
+        got = stored if inline else c.r("d7") & 0xFF
         if rw == "r":
-            c.w("d7", c.r("d7") & ~0xFF | v)
-        elif c.r("d7") & 0xFF != v:
-            raise HostError(f"{where}: writes ${c.r('d7') & 0xFF:02X}, the reference ${v:02X} "
+            if not inline:
+                c.w("d7", c.r("d7") & ~0xFF | v)
+        elif got != v:
+            raise HostError(f"{where}: writes ${got:02X}, the reference ${v:02X} "
                             f"(instruction {insn})")
         self.counts["chip accesses, 68000 side"] += 1
+        return v
 
     def run68(self, begin: int, sp: int) -> int | None:
         """Run the program from `begin`, at the start of a block; returns the stub it stopped
@@ -820,6 +853,7 @@ class Host:
         c.reached = None
         c.w("sr", self.sr)
         c.w("a7", sp)
+        cur = self.cur
         err = c.e.start(begin, 0xFFFFF0, 0, 0)
         self.counts["68000 runs"] += 1
         if self.depth:
@@ -828,6 +862,9 @@ class Host:
             # address turns them on again. (Writing PC inside a hook would make Unicorn leave
             # the block that runs, so the PC this run stopped at is not written back.)
             c.e.start(CLEAR, CLEAR + 2, 0, 0)
+            # the outer run goes on inside the instruction it was at, whose code hook has run:
+            # it is the current instruction again (an inline register's access names it)
+            self.cur = cur
         if self.error is not None:
             raise self.error
         if c.fault:
@@ -1202,7 +1239,8 @@ def main(argv=None) -> int:
     print(f"host: {a.ref.name} from {a.start}: {done} of {len(host.events)} events "
           f"({k['nmi events']} NMIs, {k['irq events']} IRQs, {k['state events']} states; "
           f"{k['states compared']} dumps compared, {k['leader flags compared']} at leaders)")
-    print(f"host: {k['chip accesses, 68000 side']} chip accesses replayed on the 68000 side, "
+    print(f"host: {k['chip accesses, 68000 side']} chip accesses replayed on the 68000 side "
+          f"({k['inline chip accesses']} inline), "
           f"{k['chip accesses, OS side']} on the OS side ({host.io.used} of the reference's); "
           f"{k['OS instructions']} OS instructions on the 6502 core; {k['68000 runs']} 68000 "
           f"runs; {k['handler entries']} handler entries ({k['handler exits through RTI']} RTI, "

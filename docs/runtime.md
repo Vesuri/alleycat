@@ -172,7 +172,9 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM 
 - **NMIEN** latches too, and the VBI's and the DLIs' gates read it.
 - **HITCLR and the collision reads** (P0PL–P3PL, M0PL–M3PL) go to the collision model at their
   guest time (below, "Collisions").
-- **CONSOL** reads the console keys (below, "Input"). **ALLPOT** reads `$FF`, MEASURED in the
+- **CONSOL** reads the console keys (below, "Input"). Outside DLI code the generated program
+  reads `rt_in_consol` and writes CONSOL's latch byte, `rt_latch_consol`, itself (T8, "Inline
+  registers"); `tools/runtime_entries_check.py` holds them to the entries' bytes. **ALLPOT** reads `$FF`, MEASURED in the
   game on every tape (read once through a drawing routine's pointer).
 - **RANDOM, VCOUNT and WSYNC** read and move the guest clock (below, "Pacing").
 - **A read through a pointer** at `$E000–$E3FF` reads the OS character set from guest memory
