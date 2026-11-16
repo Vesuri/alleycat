@@ -10,7 +10,8 @@
 #     -pokeyrec, a record a frame) into OUTDIR/tapes, unless there already; tests/sound_diff.py
 #     streams over all of them: every state the game makes, a stop a failure.
 #  5. The plants: sound.cpp with one deliberate error each; each must fail the divider test, the
-#     sweep or the streams.
+#     sweep or the streams, and stops at the first that finds it.
+# tests/sound_diff.py checks a run's states in parallel (--jobs, 12 by default).
 # usage: sound_check.sh [OUTDIR]   (default tmp/sound)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"

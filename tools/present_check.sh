@@ -17,7 +17,10 @@
 #     replay in a run, against dliEvalTo's path, and its plants; tests/place_cache_diff.py:
 #     placeDlis' cache of the DLIs' bands against present.cpp built without it (PLACE_CACHE_OFF),
 #     and its plants.
-#  5. The plants: present.cpp with one deliberate error each; each must fail somewhere.
+#  5. The plants: present.cpp with one deliberate error each; each must fail somewhere. A plant's
+#     checks run in order until one finds it, and the tests of step 4 stop at the first failing
+#     case. Step 3's checks run in parallel, steps 4 and 5 as jobs (tools/jobs.sh, CHECK_JOBS at
+#     a time, 12 by default), their lines printed in order at the end.
 # usage: present_check.sh [OUTDIR]   (default tmp/present)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,22 +64,51 @@ for t in $TAPES; do
 	reference "$out/ref-$tape" "$full${spr:+,$spr}" "reference/input/${rest%%:*}" --max-frames "$limit"
 done
 
-# diff_run NAME LIB [--expect-fail]: every check into OUTDIR/NAME.log; without --expect-fail each
-# must pass, with it at least one must find the plant.
-diff_run() {
-	local name="$1" lib="$2" log="$out/$1.log" t tape rest found=1 failed=0
+# the checks against atari800, in order: present-loading and present-title, then each tape's pm
+# states; each present_diff.py followed by its run's dli_timing.py
+checks=$((2 + 2 * $(echo $TAPES | wc -w)))
+run_check() { # K LIB [options]: check K of 0 .. checks - 1
+	local k="$1" lib="$2" i=2 t tape rest states full spr
 	shift 2
-	python3 tests/present_diff.py "$lib" "$ref" present-loading present-title "$@" > "$log" 2>&1 &&
-		found=0 || failed=1
-	if python3 tests/dli_timing.py "$lib" "$ref" "$@" >> "$log" 2>&1; then found=0; else failed=1; fi
+	case $k in
+	0) python3 tests/present_diff.py "$lib" "$ref" present-loading present-title "$@"; return ;;
+	1) python3 tests/dli_timing.py "$lib" "$ref" "$@"; return ;;
+	esac
 	for t in $TAPES; do
 		tape="${t%%:*}"; rest="${t#*:}"; states="${rest#*:}"; full="${states%%:*}"; spr="${states#*:}"
-		if python3 tests/present_diff.py "$lib" "$out/ref-$tape" $(echo "$full" | tr , ' ') \
-			${spr:+--sprites "$spr"} "$@" >> "$log" 2>&1; then found=0; else failed=1; fi
-		if python3 tests/dli_timing.py "$lib" "$out/ref-$tape" "$@" >> "$log" 2>&1; then
-			found=0; else failed=1; fi
+		if [ "$k" -eq $i ]; then
+			python3 tests/present_diff.py "$lib" "$out/ref-$tape" $(echo "$full" | tr , ' ') \
+				${spr:+--sprites "$spr"} "$@"
+			return
+		fi
+		if [ "$k" -eq $((i + 1)) ]; then python3 tests/dli_timing.py "$lib" "$out/ref-$tape" "$@"; return; fi
+		i=$((i + 2))
 	done
-	if [ $# -gt 0 ]; then return $found; fi
+	return 2
+}
+
+# diff_run NAME LIB [--expect-fail]: the checks into OUTDIR/NAME.log. Without --expect-fail every
+# check runs, in parallel, and each must pass; with it they run in order until one finds the plant.
+diff_run() {
+	local name="$1" lib="$2" log="$out/$1.log" k=0 pids="" failed=0
+	shift 2
+	if [ $# -gt 0 ]; then
+		: > "$log"
+		while [ $k -lt $checks ]; do
+			if run_check $k "$lib" "$@" >> "$log" 2>&1; then return 0; fi
+			k=$((k + 1))
+		done
+		return 1
+	fi
+	while [ $k -lt $checks ]; do
+		run_check $k "$lib" > "$log.$k" 2>&1 &
+		pids="$pids $!"
+		k=$((k + 1))
+	done
+	for k in $pids; do wait "$k" || failed=1; done
+	: > "$log"
+	k=0
+	while [ $k -lt $checks ]; do cat "$log.$k" >> "$log"; rm -f "$log.$k"; k=$((k + 1)); done
 	return $failed
 }
 if diff_run diff build/present/libpresent.dylib; then
@@ -87,65 +119,67 @@ else
 	bad "the host model against atari800 (see $out/diff.log)"
 fi
 
-if python3 tests/dli_record_diff.py build/present/libpresent.dylib > "$out/dli-record.log" 2>&1; then
-	ok "dli_record against rt_present_dli_w ($(tail -1 "$out/dli-record.log" | sed 's/.*(//; s/)$//'))"
-else
-	tail -4 "$out/dli-record.log"; bad "dli_record (see $out/dli-record.log)"
-fi
+# The rest run as jobs (tools/jobs.sh), their lines printed in order at the end.
+. "$root/tools/jobs.sh"
+job_init "$out/jobs" '^present: FAIL'
+
+# case_run NAME WHAT TEST [args]: a 68000 entry's test; case_plant NAME WHAT TEST --plant P: one
+# of its plants, which must fail (the test stops at its first failing case)
+case_run() {
+	local name="$1" what="$2"
+	shift 2
+	if python3 "$@" > "$out/$name.log" 2>&1; then
+		ok "$what ($(tail -1 "$out/$name.log" | sed 's/.*(//; s/)$//'))"
+	else
+		tail -4 "$out/$name.log"; bad "$what (see $out/$name.log)"
+	fi
+}
+case_plant() {
+	local name="$1" what="$2"
+	shift 2
+	if python3 "$@" --cases 1500 --expect-fail > "$out/$name.log" 2>&1; then
+		ok "$what fails ($(tail -1 "$out/$name.log" | sed 's/.*(//; s/)$//'))"
+	else
+		bad "$what (see $out/$name.log)"
+	fi
+}
+L=build/present/libpresent.dylib
+job dli-record case_run dli-record "dli_record against rt_present_dli_w" tests/dli_record_diff.py $L
 for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-index note-full slow-count; do
-	if python3 tests/dli_record_diff.py build/present/libpresent.dylib --cases 1500 --plant "$p" \
-		--expect-fail > "$out/dli-record-$p.log" 2>&1; then
-		ok "dli_record plant $p fails ($(tail -1 "$out/dli-record-$p.log" | sed 's/.*(//; s/)$//'))"
-	else
-		bad "dli_record plant $p (see $out/dli-record-$p.log)"
-	fi
+	job dli-record-$p case_plant dli-record-$p "dli_record plant $p" tests/dli_record_diff.py $L --plant $p
 done
-
-if python3 tests/dli_replay_diff.py > "$out/dli-replay.log" 2>&1; then
-	ok "rt_dli_replay against the cache's contract ($(tail -1 "$out/dli-replay.log" | sed 's/.*(//; s/)$//'))"
-else
-	tail -4 "$out/dli-replay.log"; bad "rt_dli_replay (see $out/dli-replay.log)"
-fi
+job dli-replay case_run dli-replay "rt_dli_replay against the cache's contract" tests/dli_replay_diff.py
 for p in reads room copy latch regs noted-full noted-base at stores keep-d2; do
-	if python3 tests/dli_replay_diff.py --cases 1500 --plant "$p" --expect-fail \
-		> "$out/dli-replay-$p.log" 2>&1; then
-		ok "rt_dli_replay plant $p fails ($(tail -1 "$out/dli-replay-$p.log" | sed 's/.*(//; s/)$//'))"
-	else
-		bad "rt_dli_replay plant $p (see $out/dli-replay-$p.log)"
-	fi
+	job dli-replay-$p case_plant dli-replay-$p "rt_dli_replay plant $p" tests/dli_replay_diff.py --plant $p
 done
-
-if python3 tests/dli_run_diff.py > "$out/dli-run.log" 2>&1; then
-	ok "rt_dli_run against dliEvalTo's replay path ($(tail -1 "$out/dli-run.log" | sed 's/.*(//; s/)$//'))"
-else
-	tail -4 "$out/dli-run.log"; bad "rt_dli_run (see $out/dli-run.log)"
-fi
+job dli-run case_run dli-run "rt_dli_run against dliEvalTo's replay path" tests/dli_run_diff.py
 for p in due nmien handler top bound full stale-dli jump first count entry; do
-	if python3 tests/dli_run_diff.py --cases 1500 --plant "$p" --expect-fail \
-		> "$out/dli-run-$p.log" 2>&1; then
-		ok "rt_dli_run plant $p fails ($(tail -1 "$out/dli-run-$p.log" | sed 's/.*(//; s/)$//'))"
-	else
-		bad "rt_dli_run plant $p (see $out/dli-run-$p.log)"
-	fi
+	job dli-run-$p case_plant dli-run-$p "rt_dli_run plant $p" tests/dli_run_diff.py --plant $p
 done
 
-if python3 tests/place_cache_diff.py --tmp "$out" > "$out/place-cache.log" 2>&1; then
-	ok "placeDlis' cache against the presenter without it ($(tail -1 "$out/place-cache.log" | sed 's/^[^(]*(//; s/)$//'))"
-else
-	tail -4 "$out/place-cache.log"; bad "placeDlis' cache (see $out/place-cache.log)"
-fi
+place_cache() {
+	if python3 tests/place_cache_diff.py --tmp "$out" > "$out/place-cache.log" 2>&1; then
+		ok "placeDlis' cache against the presenter without it ($(tail -1 "$out/place-cache.log" | sed 's/^[^(]*(//; s/)$//'))"
+	else
+		tail -4 "$out/place-cache.log"; bad "placeDlis' cache (see $out/place-cache.log)"
+	fi
+}
+place_plant() {
+	if python3 tests/place_cache_diff.py --tmp "$out" --plant "$1" --expect-fail \
+		> "$out/place-cache-$1.log" 2>&1; then
+		ok "placeDlis' cache plant $1 fails ($(tail -1 "$out/place-cache-$1.log" | sed 's/.*fails (//; s/;.*//'))"
+	else
+		bad "placeDlis' cache plant $1 (see $out/place-cache-$1.log)"
+	fi
+}
+job place-cache place_cache
 for p in walk first steps x0 entry overlap out-state merge frame-walk frame-ndli frame-entry \
 	frame-n frame-x0 frame-steps; do
-	if python3 tests/place_cache_diff.py --tmp "$out" --plant "$p" --expect-fail \
-		> "$out/place-cache-$p.log" 2>&1; then
-		ok "placeDlis' cache plant $p fails ($(tail -1 "$out/place-cache-$p.log" | sed 's/.*fails (//; s/;.*//'))"
-	else
-		bad "placeDlis' cache plant $p (see $out/place-cache-$p.log)"
-	fi
+	job place-cache-$p place_plant $p
 done
 
 # plant NAME OLD NEW: present.cpp with OLD (which must occur once) replaced by NEW must fail.
-plant() {
+plant_run() {
 	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib"
 	if ! python3 - "$2" "$3" src/runtime/present.cpp "$src" <<'PY'
 import sys
@@ -163,6 +197,7 @@ PY
 		bad "plant $1 (see $out/plant-$1.log)"
 	fi
 }
+plant() { job "plant-$1" plant_run "$@"; }
 plant mode2-glyph 'p1[b] = (uint8_t)~g;' 'p1[b] = g;'
 plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (uint8_t)((c[2] & 0xF0) | (c[3] & 0x0F));'
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'
@@ -206,4 +241,5 @@ plant scroll-chars 'off = 3 - (pt.hscrol >> 2);' 'off = 4 - (pt.hscrol >> 2);'
 plant scroll-delay 'uint8_t d = (uint8_t)(2 * (hs & 3));' 'uint8_t d = (uint8_t)(hs & 3);'
 plant delay-list 'if (d != above)' 'if (d != above && false)'
 plant scroll-edge 'uint8_t m = (uint8_t)((1 << (2 * (pt.hscrol & 3))) - 1);' 'uint8_t m = 0xFF;'
+job_wait || fail=1
 exit $fail

@@ -30,7 +30,10 @@ Modes:
   streams REC...: every distinct state of atari800's POKEY recorder streams (refrun --trace
     pokey); a stop fails.
 
-usage: sound_diff.py LIB ORACLE (sweep | streams REC...) [--expect-fail]
+The states are checked in parallel, in contiguous chunks (--jobs=N, at most 12 by default); a
+plant (--expect-fail) stops each chunk at its first failing channel.
+
+usage: sound_diff.py LIB ORACLE (sweep | streams REC...) [--expect-fail] [--jobs=N]
 Last line "sound: ok (...)" or "sound: FAIL ...".
 """
 import ctypes
@@ -474,23 +477,51 @@ def stream_states(paths):
     return order
 
 
-def main():
-    argv = sys.argv[1:]
-    expect_fail = "--expect-fail" in argv
-    pos = [a for a in argv if not a.startswith("--")]
-    model, oracle, mode = Model(pos[0]), Oracle(pos[1]), pos[2]
-    ch = Checker(model, oracle)
-    if mode == "sweep":
-        states = list(sweep_states())
-        stops_fail = False
-        ch.beat_enforced = False
-    else:
-        states = stream_states(pos[3:])
-        stops_fail = True
+def run_chunk(job):
+    """one worker: the states of a chunk on a fresh model and oracle; the checker's tallies"""
+    model_path, oracle_path, mode, states, expect_fail = job
+    ch = Checker(Model(model_path), Oracle(oracle_path))
+    stops_fail = mode != "sweep"
+    ch.beat_enforced = mode != "sweep"
     for regs in states:
         ch.check(regs, stops_fail)
         if len(ch.failures) > 12 or (expect_fail and ch.failures):
             break
+    return (ch.counts, ch.stops, ch.failures, ch.worst_db, ch.worst_beat_db, ch.worst_splice,
+            ch.beat_dbs, ch.beat_over)
+
+
+def main():
+    argv = sys.argv[1:]
+    expect_fail = "--expect-fail" in argv
+    jobs = int(next((a.split("=", 1)[1] for a in argv if a.startswith("--jobs=")),
+                    min(12, os.cpu_count() or 1)))
+    pos = [a for a in argv if not a.startswith("--")]
+    mode = pos[2]
+    states = list(sweep_states()) if mode == "sweep" else stream_states(pos[3:])
+    # the states in contiguous chunks, one per worker; each state is checked from the registers
+    # alone, so a chunk's model starts fresh
+    k = max(1, min(jobs, len(states)))
+    chunks = [states[i * len(states) // k:(i + 1) * len(states) // k] for i in range(k)]
+    work = [(pos[0], pos[1], mode, c, expect_fail) for c in chunks]
+    if k == 1:
+        parts = [run_chunk(work[0])]
+    else:
+        import multiprocessing
+        with multiprocessing.get_context("spawn").Pool(k) as pool:
+            parts = pool.map(run_chunk, work)
+    ch = Checker(None, None)
+    for counts, stops, failures, wdb, wbdb, wsp, bdbs, bover in parts:
+        for key, v in counts.items():
+            ch.counts[key] = ch.counts.get(key, 0) + v
+        for key, v in stops.items():
+            ch.stops[key] = ch.stops.get(key, 0) + v
+        ch.failures += failures
+        ch.worst_db = max(ch.worst_db, wdb)
+        ch.worst_beat_db = max(ch.worst_beat_db, wbdb)
+        ch.worst_splice = max(ch.worst_splice, wsp)
+        ch.beat_dbs += bdbs
+        ch.beat_over += bover
     counts = ", ".join(f"{k} {n}" for k, n in sorted(ch.counts.items()))
     stops = "; ".join(f"{n} {w}" for w, n in sorted(ch.stops.items()))
     print(f"sound: {mode}: {len(states)} states; channels {counts}; noise power within "

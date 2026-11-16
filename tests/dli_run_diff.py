@@ -24,7 +24,8 @@ while the next DLI is due (its line before the access's, or the access's at or a
 
 then rt_dli_state.next at the DLI it stopped at, every register kept, nothing else written.
 
---plant NAME: rt_dli_run with one deliberate error; the run must then fail (--expect-fail).
+--plant NAME: rt_dli_run with one deliberate error; the run must then fail
+(--expect-fail), and stops at the first case that does.
 
 usage: dli_run_diff.py [--cases N] [--seed S] [--plant NAME] [--expect-fail] [--tmp DIR]
 Last line "dli-run: ok (...)" or "dli-run: FAIL ...".
@@ -245,6 +246,8 @@ def main(argv=None) -> int:
             if len(bad) < 8:
                 bad.append(f"case {case}: {nd} DLIs from {st[0]}, line {line} cycle {cycle}, "
                            f"{got_n} replayed, stopped: {why}: " + "; ".join(got))
+            if a.expect_fail:   # a plant: its first failing case is the finding
+                break
         n["cases"] += 1
         n["DLIs replayed"] += got_n
         n["runs of 3 or more"] += int(got_n >= 3)
@@ -257,7 +260,7 @@ def main(argv=None) -> int:
     print(f"dli-run: {summary}")
     nbad = n.get("bad", 0)
     if a.expect_fail:
-        print(f"dli-run: {'ok, the plant fails' if nbad else 'FAIL nothing differs'} ({nbad} cases)")
+        print(f"dli-run: {'ok, the plant fails' if nbad else 'FAIL nothing differs'} (at case {n['cases']})")
         return 0 if nbad else 1
     short = [k for k, v in n.items() if k != "bad" and v < 20]
     if nbad or short:

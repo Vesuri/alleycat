@@ -18,7 +18,8 @@ entry once. Against the model:
 - every register and the CCR are kept, INTENA ends enabled ($C000 last) whenever the entry
   masked it, and the stack is balanced.
 
---plant NAME: the entry with one deliberate error; the run must then fail (--expect-fail).
+--plant NAME: the entry with one deliberate error; the run must then fail
+(--expect-fail), and stops at the first case that does.
 
 usage: pm_store_diff.py [--cases N] [--seed S] [--plant NAME] [--expect-fail] [--tmp DIR]
 Last line "pm-store: ok (...)" or "pm-store: FAIL ...".
@@ -271,6 +272,8 @@ def main(argv=None) -> int:
                        f"vbi {vbi} dli {dli}: " + "; ".join(got))
         if got:
             n["bad"] = n.get("bad", 0) + 1
+            if a.expect_fail:   # a plant: its first failing case is the finding
+                break
 
     summary = ", ".join(f"{v} {k}" for k, v in n.items())
     for b in bad:
@@ -279,7 +282,7 @@ def main(argv=None) -> int:
     nbad = n.get("bad", 0)
     if a.expect_fail:
         print(f"pm-store: {'ok, the plant fails' if nbad else 'FAIL nothing differs'} "
-              f"({nbad} cases)")
+              f"(at case {n['cases']})")
         return 0 if nbad else 1
     short = [k for k in ("kept", "C calls", "already kept", "not fetched", "outside") if n[k] < 20]
     if nbad or short:

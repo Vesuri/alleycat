@@ -19,7 +19,8 @@ modelled here:
 
 and every register but d0, d1, a0 and a1 kept, the stack balanced, nothing else written.
 
---plant NAME: rt_dli_replay with one deliberate error; the run must then fail (--expect-fail).
+--plant NAME: rt_dli_replay with one deliberate error; the run must then fail
+(--expect-fail), and stops at the first case that does.
 
 usage: dli_replay_diff.py [--cases N] [--seed S] [--plant NAME] [--expect-fail] [--tmp DIR]
 Last line "dli-replay: ok (...)" or "dli-replay: FAIL ...".
@@ -241,6 +242,8 @@ def main(argv=None) -> int:
             if len(bad) < 8:
                 bad.append(f"case {case}: reads {nr} stores {nst} steps {ns} writes {nw} noted "
                            f"{nn}, input steps {nsteps} noted {nnoted}: " + "; ".join(got))
+            if a.expect_fail:   # a plant: its first failing case is the finding
+                break
         n["cases"] += 1
         n["replayed"] += want_d0
         n["a read differs"] += int(not hit)
@@ -256,7 +259,7 @@ def main(argv=None) -> int:
     nbad = n.get("bad", 0)
     if a.expect_fail:
         print(f"dli-replay: {'ok, the plant fails' if nbad else 'FAIL nothing differs'} "
-              f"({nbad} cases)")
+              f"(at case {n['cases']})")
         return 0 if nbad else 1
     short = [k for k in ("replayed", "a read differs", "no room", "noted full", "stores", "empty")
              if n[k] < 20]

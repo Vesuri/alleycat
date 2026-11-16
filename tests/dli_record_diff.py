@@ -20,7 +20,8 @@ the count and the write on the library. Against it:
 The PresentInput's list of the steps the collision model reads (noted) is part of it: HPOS, SIZE
 and the DMA registers' writes are added to it, or past its end mark it over.
 
---plant NAME: the entries with one deliberate error; the run must then fail (--expect-fail).
+--plant NAME: the entries with one deliberate error; the run must then fail
+(--expect-fail), and stops at the first case that does.
 
 usage: dli_record_diff.py LIB [--cases N] [--seed S] [--plant NAME] [--expect-fail] [--tmp DIR]
 Last line "dli-record: ok (...)" or "dli-record: FAIL ...".
@@ -228,6 +229,8 @@ def main(argv=None) -> int:
                        + "; ".join(got))
         if got:
             n["bad"] = n.get("bad", 0) + 1
+            if a.expect_fail:   # a plant: its first failing case is the finding
+                break
         n["cases"] += 1
         w_n = int.from_bytes(w_inp[O_NSTEPS:O_NSTEPS + 2], "little")
         if w_inp[O_NNOTED] > inp[O_NNOTED]:
@@ -255,7 +258,7 @@ def main(argv=None) -> int:
     nbad = n.get("bad", 0)
     if a.expect_fail:
         print(f"dli-record: {'ok, the plant fails' if nbad else 'FAIL nothing differs'} "
-              f"({nbad} cases)")
+              f"(at case {n['cases']})")
         return 0 if nbad else 1
     short = [k for k in ("runs", "long gaps", "clamped", "WSYNC", "steps full", "DLIs full",
                          "near the end", "noted", "notes full")

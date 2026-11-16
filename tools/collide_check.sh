@@ -11,6 +11,8 @@
 #     some tape.
 #  6. tests/pm_store_diff.py: rt_pm_store (entries.s) on the host 68000 core against collideKeep's
 #     rule, and its plants, each of which must fail.
+# Step 3's tapes run in parallel; the control and each plant run the tapes in order until one
+# differs, and the plants and step 6 run as jobs (tools/jobs.sh), their lines printed in order.
 # usage: collide_check.sh [OUTDIR]   (default tmp/collide)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,20 +45,24 @@ while read -r name input stops frames; do
 		--trace io,irq,ram,dli > "$dir.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir.log)"; exit 1; }
 done < reference/tapes.txt
 
-# diff_run NAME LIB [options]: every tape into OUTDIR/NAME.log; 0 when every tape ends ok (with
-# --expect-fail: when some tape differs)
+# diff_run NAME LIB [options]: every tape into OUTDIR/NAME.log; 0 when every tape ends ok, the
+# tapes in parallel (with --expect-fail: when some tape differs, the tapes in order until one does)
 diff_run() {
-	local name="$1" lib="$2" log="$out/$1.log" t pass=0 failed=0
+	local name="$1" lib="$2" log="$out/$1.log" t pids="" failed=0
 	shift 2
 	: > "$log"
+	case " $* " in *" --expect-fail "*)
+		for t in $tapes; do
+			if python3 tests/collide_diff.py "$lib" "$out/ref/$t" "$@" >> "$log" 2>&1; then return 0; fi
+		done
+		return 1 ;;
+	esac
 	for t in $tapes; do
-		if python3 tests/collide_diff.py "$lib" "$out/ref/$t" "$@" >> "$log" 2>&1; then
-			pass=$((pass + 1))
-		else
-			failed=$((failed + 1))
-		fi
+		python3 tests/collide_diff.py "$lib" "$out/ref/$t" "$@" > "$log.$t" 2>&1 &
+		pids="$pids $!"
 	done
-	case " $* " in *" --expect-fail "*) [ $pass -gt 0 ]; return ;; esac
+	for t in $pids; do wait "$t" || failed=1; done
+	for t in $tapes; do cat "$log.$t" >> "$log"; rm -f "$log.$t"; done
 	[ $failed -eq 0 ]
 }
 if diff_run diff build/collide/libcollide.dylib; then
@@ -75,7 +81,7 @@ fi
 
 # plant NAME FILE OLD NEW: FILE (collide.cpp or present.cpp) with OLD (once) replaced by NEW must
 # make some tape differ.
-plant() {
+plant_run() {
 	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib" c=src/runtime/collide.cpp p=src/runtime/present.cpp
 	if ! python3 - "$3" "$4" "src/runtime/$2" "$src" <<'PY'
 import sys
@@ -94,6 +100,9 @@ PY
 		bad "plant $1 (see $out/plant-$1.log)"
 	fi
 }
+. "$root/tools/jobs.sh"
+job_init "$out/jobs" '^collide: FAIL'
+plant() { job "plant-$1" plant_run "$@"; }
 plant keep collide.cpp 'rt_coll_valid[i] = 1;' 'return;'
 plant row-ahead collide.cpp '(int16_t)(addr & 0xFF) > rt_coll_row' '(int16_t)(addr & 0xFF) > rt_coll_row + 1'
 plant clear-keeps collide.cpp 's_pp[k] = s_mp[k] = 0;' '(void)k;'
@@ -109,18 +118,25 @@ plant run-pos collide.cpp 'int next = o.pos + 1 < o.posEnd ? o.pos[1].from : kLa
 plant pm-before-vbi present.cpp 'line = c.shown ? 255 : kPresentFirst;' 'line = kPresentFirst;'
 plant dli-placed present.cpp 's_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0)' 's_tLine[i] + 2'
 
-# rt_pm_store on the host 68000 core, and its plants
-if python3 tests/pm_store_diff.py --tmp "$out" > "$out/pm-store.log" 2>&1; then
-	ok "rt_pm_store: $(tail -2 "$out/pm-store.log" | head -1 | sed 's/^pm-store: //')"
-else
-	tail -6 "$out/pm-store.log"
-	bad "rt_pm_store on the host 68000 core (see $out/pm-store.log)"
-fi
-for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import pm_store_diff as P; print(" ".join(P.PLANTS))'); do
-	if python3 tests/pm_store_diff.py --tmp "$out" --plant "$p" --expect-fail > "$out/pm-store-$p.log" 2>&1; then
-		ok "rt_pm_store plant $p fails ($(tail -1 "$out/pm-store-$p.log" | sed 's/.*(\([0-9]*\) cases)/\1/') cases)"
+# rt_pm_store on the host 68000 core, and its plants (each stops at its first failing case)
+pm_store() {
+	if python3 tests/pm_store_diff.py --tmp "$out" > "$out/pm-store.log" 2>&1; then
+		ok "rt_pm_store: $(tail -2 "$out/pm-store.log" | head -1 | sed 's/^pm-store: //')"
 	else
-		bad "rt_pm_store plant $p (see $out/pm-store-$p.log)"
+		tail -6 "$out/pm-store.log"
+		bad "rt_pm_store on the host 68000 core (see $out/pm-store.log)"
 	fi
+}
+pm_plant() {
+	if python3 tests/pm_store_diff.py --tmp "$out" --plant "$1" --expect-fail > "$out/pm-store-$1.log" 2>&1; then
+		ok "rt_pm_store plant $1 fails ($(tail -1 "$out/pm-store-$1.log" | sed 's/.*(\(.*\))/\1/'))"
+	else
+		bad "rt_pm_store plant $1 (see $out/pm-store-$1.log)"
+	fi
+}
+job pm-store pm_store
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import pm_store_diff as P; print(" ".join(P.PLANTS))'); do
+	job pm-store-$p pm_plant $p
 done
+job_wait || fail=1
 exit $fail
