@@ -155,6 +155,26 @@ Line s_line[kPresentLines];
 uint32_t s_used[kPresentLines][4];
 // each slot's BPLCON1: 2 x (HSCROL % 4) for both playfields' planes on an HSCROL line, else 0
 uint8_t s_delay[kPresentLines];
+// the scanlines whose BPLCON1 differs from the line above's (the first's from 0), in order:
+// emitCopper's BPLCON1 moves. The walk sets them with s_delay, every line in order (setDelay).
+uint8_t s_delayAt[kPresentLines];
+uint8_t s_ndelay;
+int s_delayNext;        // the scanline the walk sets next
+
+void delayBegin()
+{
+    s_ndelay = 0;
+    s_delayNext = kPresentFirst;
+}
+
+void setDelay(int line, uint8_t d)
+{
+    uint8_t above = line == kPresentFirst ? 0 : s_delay[line - kPresentFirst - 1];
+    s_delay[line - kPresentFirst] = d;
+    if (d != above)
+        s_delayAt[s_ndelay++] = (uint8_t)line;
+    s_delayNext = line == s_delayNext ? line + 1 : kLast + 1;   // out of order: walkKeys stops
+}
 
 // mode 4: a glyph byte's four pixels as the three planes' bytes, without and with bit 7's COLPF3
 uint32_t s_mode4[2][256];
@@ -1617,15 +1637,10 @@ const char* emitCopper(int list, bool on)
     MOVE(kColor00 + 2 * 7, 0);
     Cursor cu;
     cu.begin(in.top, s_band, s_nband);
-    uint8_t req = 0, j = 0, delay = 0;
-    int nextDelay = kPresentFirst;          // the first line at or after it whose delay differs
+    uint8_t req = 0, j = 0, dk = 0;
     for (int s = kPresentFirst; s < kLast; s++) {
         // to the next line with something to emit: a move, a band, a DLI or a delay change
-        if (nextDelay < s)
-            nextDelay = s;
-        while (nextDelay < kLast && s_delay[nextDelay - kPresentFirst] == delay)
-            nextDelay++;
-        int next = nextDelay;
+        int next = dk < s_ndelay ? s_delayAt[dk] : kLast;
         if (j < s_npos && s_pos[j].line < next)
             next = s_pos[j].line;
         if (cu.b < cu.end && cu.b->line < next)
@@ -1639,15 +1654,15 @@ const char* emitCopper(int list, bool on)
         bool pos = j < s_npos && s_pos[j].line == s;
         bool bands = cu.at(s);
         bool dli = req < s_sigReq && s_dliAt[req] == s;
-        bool dly = s_delay[s - kPresentFirst] != delay;
+        bool dly = dk < s_ndelay && s_delayAt[dk] == s;
         if (!pos && !bands && !dli && !dly)
             continue;
         if (s_cop + kLineWords > s_copEnd)
             return "the presenter: the copper list is full";
         if (dly) {
             waitLine(s);
-            delay = s_delay[s - kPresentFirst];
-            MOVE(kBplcon1, delay);
+            MOVE(kBplcon1, s_delay[s - kPresentFirst]);
+            dk++;
         }
         for (; j < s_npos && s_pos[j].line == s; j++) {
             waitLine(s);
@@ -1960,6 +1975,7 @@ inline Part partOf(uint8_t ir, const uint8_t* regs)
 // within its lines at most), its marks, and the slots' BPLCON1.
 const char* walkKeys()
 {
+    delayBegin();
     Cursor cu;
     cu.begin(s_in->top, s_band, s_nband);
     int line = kPresentFirst;
@@ -1971,7 +1987,7 @@ const char* walkKeys()
             Line key = {0, in.h, 0, in.h, {{0, 0, 0}, {0, 0, 0}}, 0};
             showLines(in.line, key, false, 0, 0);
             for (int r = 0; r < in.h; r++)
-                s_delay[in.line - kPresentFirst + r] = 0;
+                setDelay(in.line + r, 0);
             continue;
         }
         cu.to(in.line);
@@ -2007,15 +2023,17 @@ const char* walkKeys()
         for (int r = 0; r < in.h; r++) {
             uint8_t hs = key.p[r < key.split ? 0 : 1].hscrol;
             uint8_t d = (uint8_t)(2 * (hs & 3));
-            s_delay[in.line - kPresentFirst + r] = key.scroll ? (uint8_t)(d | d << 4) : (uint8_t)0;
+            setDelay(in.line + r, key.scroll ? (uint8_t)(d | d << 4) : (uint8_t)0);
         }
     }
     if (line < kLast) {
         Line key = {0, (uint8_t)(kLast - line), 0, (uint8_t)(kLast - line), {{0, 0, 0}, {0, 0, 0}}, 0};
         showLines(line, key, false, 0, 0);
         for (int l = line; l < kLast; l++)
-            s_delay[l - kPresentFirst] = 0;
+            setDelay(l, 0);
     }
+    if (s_delayNext != kLast)
+        return "the presenter: the walk's lines are not every scanline in order";
     return 0;
 }
 
@@ -2177,6 +2195,7 @@ void presentWalkLines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* 
     }
     for (int i = 0; i < kPresentLines; i++)
         s_delay[i] = 0;
+    s_ndelay = 0;
     s_sigReq = (uint8_t)n;
     for (int i = 0; i < n; i++)
         s_dliAt[i] = dliLines[i];

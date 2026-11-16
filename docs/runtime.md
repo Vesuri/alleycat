@@ -514,8 +514,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   last frame built's as longs first, and only bands that differ are told apart, structure from
   colours (`bandDiff`).
 - **The copper list:** the display's set-up, the sprites' pointers before line 25, and the top's
-  16 colours; then down the display, at each line in order, the SPRxPOS moves from it, the
-  colours and BPLCON1 the bands give it, and at a DLI's scanline a WAIT and the copper
+  16 colours; then down the display, at each line in order, BPLCON1 where the slots' delay
+  changes (the walk lists those lines), the SPRxPOS moves from it, the colours the bands give
+  it, and at a DLI's scanline a WAIT and the copper
   interrupt (`MOVE INTREQ,#$8010`), as ANTIC raises the NMI at the last line of the
   instruction. A line moves only the colours that changed and that the playfield or a sprite
   with data uses: a MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
@@ -576,14 +577,15 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    bands and place others. Eight plants: the walk, the slots' first index, the steps, the first
    cycle, the entry's DMACTL and HSCROL left out of the key, the overlapped entries kept, the
    exit's DMACTL and HSCROL not restored, a DLI's bands appended out of line order.
-6. Twenty-eight plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+6. Twenty-nine plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the bands' compare skipped, half compared, half kept, a
    skipped conversion; for players and missiles, HSTART
    one pixel off, the pair colours swapped, no fifth player, the missile bits' order, the double
    width's right half, main code's cycle rule, the kept sprites' moves, the keep without the PM
    marks; for the timing model, WSYNC's cycle, the refresh,
    the players' DMA, the LMS fetch, mode 2's early DMA, HSCROL's load, WSYNC's release, the draw
-   cycle; for HSCROL, the screen byte, the delay, the edge mask. No test frame has a DLI's
+   cycle; for HSCROL, the screen byte, the delay, the delay's changes not listed, the edge
+   mask. No test frame has a DLI's
    display-list jump, so a jump's line (from the next line) is unexercised.
 
 MEASURED: the loading screen and the title, 80,640 pixels each, the title's 92 of them players

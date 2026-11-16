@@ -200,5 +200,6 @@ plant place-draw 's_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0)' 's_tLine[i] 
 # HSCROL
 plant scroll-chars 'off = 3 - (pt.hscrol >> 2);' 'off = 4 - (pt.hscrol >> 2);'
 plant scroll-delay 'uint8_t d = (uint8_t)(2 * (hs & 3));' 'uint8_t d = (uint8_t)(hs & 3);'
+plant delay-list 'if (d != above)' 'if (d != above && false)'
 plant scroll-edge 'uint8_t m = (uint8_t)((1 << (2 * (pt.hscrol & 3))) - 1);' 'uint8_t m = 0xFF;'
 exit $fail

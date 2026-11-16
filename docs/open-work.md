@@ -157,7 +157,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         31,300; `make feasibility` 171.0% and 164.1%, main code at 24% of the NTSC pass rate; the
         generated code alone 83.0% and 83.7% (the interrupts' static cost 3,700 cycles a frame
         and 4,600). A `DLI_CACHE_CHECK` build's title checks 308 replays against their
-        evaluation, none differ; its plant makes all 312 differ.
+        evaluation, none differ; its plant makes all 312 differ. Done: the walk lists the
+        scanlines where BPLCON1 changes, and `emitCopper` goes from one to the next where it
+        compared every line's delay. MEASURED by `make profile`'s title: those compares took
+        11,900 cycles of `emitCopper`'s own 21,700 a call; after, its own cycles are 10,300 a
+        call (10 calls each; with `setColours` 41,000 and 31,100). The window's guest work
+        differs (10 builds against 11), so the field's figures are not compared. Two title runs
+        of builds from one source reached the game's entry at vblanks 374 and 372, and in the
+        first the profile has the window's main code, `title_main_loop` at `$5726`, in
+        supervisor mode under an interrupt's frame for all 20 fields, the DLIs' level-3
+        entries nested in it: explain it (the trace, or main code left in an interrupt).
         Next in the alley: a kept DLI in `placeDlis` (1,800 cycles: its key and steps compared,
         its bands copied), the DLIs' replay (`dli_replay` 1,150 cycles a DLI, `rt_dli_run`), the
         collision walk, the OS's VBI, `setColours`, `emitCopper`;
