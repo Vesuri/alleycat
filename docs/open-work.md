@@ -236,7 +236,12 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         the segments at a data line where one starts. MEASURED by `make profile`'s title,
         windows of 4 rebuilds each (204 and 234 data lines): the lines' loop with its scans
         1,935 cycles a data line before and 1,330 after, `pmScan` called 208 and 76 times; the
-        alley's rebuilds, with no data lines, 46,600 and 45,500 a call. Next in the alley: the
+        alley's rebuilds, with no data lines, 46,600 and 45,500 a call. Done: the collision
+        walk keeps the pairs it chose while the top's HPOS and SIZE, the writes' extents and the
+        bits set are the last choice's. MEASURED by `make profile`, windows of the same walks
+        (20 on the title, 48 in the alley), none of which went past the choice: `walk` 8,500
+        cycles a call before and 2,500 after on the title, 9,000 and 6,700 in the alley (the
+        choice made again at 5 of its 29). Next in the alley: the
         recoloured frame's own costs (`emitCopper`'s 32,000, `buildSprites`' 24,500 with the split, and
         `setColours`' 16 colour bytes, 480 cycles of a call), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
         fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a

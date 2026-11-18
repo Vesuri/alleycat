@@ -74,7 +74,8 @@ inline int lineOf(int p) { return p - (kLines - kVbiLine); }
 
 int s_at = 0;           // the latest position an access of the frame was at: accesses keep order
 int s_walked = 0;       // the positions walked
-uint8_t s_pp[4], s_mp[4];       // P0PL-P3PL, M0PL-M3PL
+alignas(4) uint8_t s_pp[4];     // P0PL-P3PL
+alignas(4) uint8_t s_mp[4];     // M0PL-M3PL
 // a GRAF byte's colour clocks at width 1, 2 and 4: bit k is the k-th clock from HPOS
 struct Expand {
     uint32_t m[3][256];
@@ -273,7 +274,8 @@ struct Scan {
     uint8_t regs[0x50];         // the DMA registers as the top and the steps taken leave them
     bool on;
     const char* why;
-    uint8_t xmin[8], xmax[8], width[8];
+    alignas(4) uint8_t xmin[8];
+    uint8_t xmax[8], width[8];
 };
 Scan s_scan = {};
 
@@ -382,6 +384,54 @@ void frameExtents(const PresentInput& in, const Scan& sc, int* lo, int* hi)
     }
 }
 
+// The pairs walk tests and the objects they need, kept while what they come from is the last
+// choice's: the top's HPOS and SIZE (frameExtents), the scan's extents and the pairs not met
+// yet, compared as longs.
+typedef uint32_t __attribute__((may_alias)) Long;
+struct Choice {
+    bool valid;
+    uint8_t sizem;              // the top's SIZEM
+    Long top[3];                // its HPOS and SIZE of the players and missiles
+    Long ext[6];                // the scan's xmin, xmax and width
+    Long pp, mp;                // s_pp, s_mp
+    uint8_t pairs, need;        // walk's pp and need
+    uint16_t mps;               // its mp
+};
+Choice s_choice = {};
+static_assert(sizeof s_scan.xmin + sizeof s_scan.xmax + sizeof s_scan.width == sizeof(Long) * 6 &&
+                  __builtin_offsetof(Scan, xmax) == __builtin_offsetof(Scan, xmin) + 8 &&
+                  __builtin_offsetof(Scan, width) == __builtin_offsetof(Scan, xmin) + 16,
+              "the scan's extents are 6 longs");
+
+bool sameChoice(const PresentInput& in)
+{
+    const Choice& c = s_choice;
+    const Long* t = (const Long*)in.top;
+    const Long* e = (const Long*)s_scan.xmin;
+    return c.valid && c.top[0] == t[0] && c.top[1] == t[1] && c.top[2] == t[2] &&
+           c.sizem == in.top[12] && c.ext[0] == e[0] && c.ext[1] == e[1] && c.ext[2] == e[2] &&
+           c.ext[3] == e[3] && c.ext[4] == e[4] && c.ext[5] == e[5] &&
+           c.pp == *(const Long*)s_pp && c.mp == *(const Long*)s_mp;
+}
+
+void keepChoice(const PresentInput& in, uint8_t pp, uint8_t need, uint16_t mp)
+{
+    Choice& c = s_choice;
+    const Long* t = (const Long*)in.top;
+    const Long* e = (const Long*)s_scan.xmin;
+    for (int i = 0; i < 3; i++)
+        c.top[i] = t[i];
+    c.sizem = in.top[12];
+    for (int i = 0; i < 6; i++)
+        c.ext[i] = e[i];
+    c.pp = *(const Long*)s_pp;
+    c.mp = *(const Long*)s_mp;
+    c.pairs = pp;
+    c.need = need;
+    c.mps = mp;
+    c.valid = true;
+}
+
 // Pair (a, b), a a player, b a player or a missile, on the lines of `rows` (both may hold bytes
 // there): in runs where their HPOS, SIZE and the DMA are the same, a line in a run whose spans
 // meet is tested, until the pair meets. True if it met.
@@ -461,23 +511,30 @@ const char* walk(int to)
         return s_scan.why;
     // each object's colour clocks over the frame, from the input; the pairs whose bit is not
     // set yet and whose clocks meet, and the objects they need
-    int xlo[8], xhi[8];
-    frameExtents(in, s_scan, xlo, xhi);
     uint8_t pp = 0, need = 0;   // player pairs (kPairP, kPairQ)
     uint16_t mp = 0;            // missile k and player p: bit 4k + p
-    for (int k = 0; k < 6; k++) {
-        int p = kPairP[k], q = kPairQ[k];
-        if (!(s_pp[p] & (1 << q)) && xlo[p] < xhi[q] && xlo[q] < xhi[p]) {
-            pp = (uint8_t)(pp | (1 << k));
-            need = (uint8_t)(need | (1 << p) | (1 << q));
-        }
-    }
-    for (int k = 0; k < 4; k++)
-        for (int p = 0; p < 4; p++)
-            if (!(s_mp[k] & (1 << p)) && xlo[4 + k] < xhi[p] && xlo[p] < xhi[4 + k]) {
-                mp = (uint16_t)(mp | (1 << (4 * k + p)));
-                need = (uint8_t)(need | (1 << p) | 0x10);
+    if (sameChoice(in)) {
+        pp = s_choice.pairs;
+        need = s_choice.need;
+        mp = s_choice.mps;
+    } else {
+        int xlo[8], xhi[8];
+        frameExtents(in, s_scan, xlo, xhi);
+        for (int k = 0; k < 6; k++) {
+            int p = kPairP[k], q = kPairQ[k];
+            if (!(s_pp[p] & (1 << q)) && xlo[p] < xhi[q] && xlo[q] < xhi[p]) {
+                pp = (uint8_t)(pp | (1 << k));
+                need = (uint8_t)(need | (1 << p) | (1 << q));
             }
+        }
+        for (int k = 0; k < 4; k++)
+            for (int p = 0; p < 4; p++)
+                if (!(s_mp[k] & (1 << p)) && xlo[4 + k] < xhi[p] && xlo[p] < xhi[4 + k]) {
+                    mp = (uint16_t)(mp | (1 << (4 * k + p)));
+                    need = (uint8_t)(need | (1 << p) | 0x10);
+                }
+        keepChoice(in, pp, need, mp);
+    }
     if (!pp && !mp)
         return 0;
     // the needed objects' rows that may hold a byte as ANTIC fetched it, in [first, last):

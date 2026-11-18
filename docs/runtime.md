@@ -663,7 +663,9 @@ host model.
 - **The walk's cost:**
   - A frame with player and missile DMA off everywhere is not walked.
   - A pair whose bit is already set is passed over, and so is one whose objects' colour clocks
-    over the whole frame do not meet (HPOS's extent at the widest SIZE).
+    over the whole frame do not meet (HPOS's extent at the widest SIZE). The pairs so chosen are
+    kept while the top's HPOS and SIZE, the writes' extents and the bits set are the last
+    choice's.
   - The objects such a pair needs have their rows with a byte, a bit a row, found again only
     when their page was marked, and widened to every row with a byte kept.
   - A pair whose objects share no row stops there. For the first that does, the registers by
@@ -695,7 +697,7 @@ host model.
    Each read's value must equal the one atari800 read.
 4. The control: HPOSP0 one colour clock right in everything the model is given must make some
    read differ.
-5. Fourteen plants in `collide.cpp` and `present.cpp`, each of which must fail on some tape:
+5. Fifteen plants in `collide.cpp` and `present.cpp`, each of which must fail on some tape:
    - no byte kept;
    - the fetched rows one too many;
    - HITCLR leaving the registers;
@@ -706,6 +708,7 @@ host model.
    - the row scan testing a byte for a long;
    - no page marked by a store;
    - the frame's extents at half width, and a run's span at half width;
+   - the kept choice of pairs blind to the writes' extents;
    - a run ignoring HPOS changes;
    - main code's early HPOS writes after the display;
    - a DLI's writes a line late.
