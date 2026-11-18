@@ -74,6 +74,7 @@ PY
 		bad "plant $1 (see $out/plant-$1.log)"
 	fi
 }
+plant scale-high 'if (uh)             // most' 'if (uh > 1)             // most'
 plant vcount41 'if (v == 0x41) {' 'if (v == 0x42) {'
 plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
 plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'

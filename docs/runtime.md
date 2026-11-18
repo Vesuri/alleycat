@@ -264,14 +264,15 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
      the X bit kept, `a5` 0, `a3` the limit, and between the spin's calls the guest's A, X,
      `a3`, `a5` and C;
    - the flags live at the exits are compared too, and MEASURED none are;
-   - the clock's functions against Python: the time scale exactly, VCOUNT, RANDOM against the
+   - the clock's functions against Python: the time scale exactly (half its counts below 2^17,
+     as most of the runtime's are), VCOUNT, RANDOM against the
      polynomial's bit recurrence (s[n+17] = s[n] ⊕ s[n+5], from all ones), WSYNC, the wait's
      spin, drop and limit, the unpaced rule, the deferred VBI, and an HPOS or SIZE write
      (`rt_present_pm`): main code's at the guest time's scanline and cycle, a handler's to the
      presenter's handler path.
-4. The plants, each of which must fail: five in the runtime's text and the rows (the room's
-   bound, the alley's X, the wait's X bit, the spin's A and X, a turn's cycles), and thirteen in
-   `clock.cpp`.
+4. The plants, each of which must fail: six in the runtime's text and the rows (the room's
+   bound, the alley's X, the wait's X bit, the spin's A and X, the room's pass count, a turn's
+   cycles), and 23 in `clock.cpp`.
 
 MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
 and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC, 400 HPOS

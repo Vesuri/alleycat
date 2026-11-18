@@ -62,7 +62,9 @@ GuestTime timeScale(int32_t c, uint32_t k16)
     uint16_t uh = (uint16_t)(u >> 16), ul = (uint16_t)u;
     uint32_t lo = mul16(ul, kf);
     GuestTime t;
-    t.cyc = (mul16(uh, ki) << 16) + mul16(ul, ki) + mul16(uh, kf) + (lo >> 16);
+    t.cyc = mul16(ul, ki) + (lo >> 16);
+    if (uh)             // most counts are below 2^16: their high products are 0
+        t.cyc += (mul16(uh, ki) << 16) + mul16(uh, kf);
     t.frac = (uint16_t)lo;
     if (neg) {
         t.cyc = -t.cyc - (t.frac ? 1 : 0);

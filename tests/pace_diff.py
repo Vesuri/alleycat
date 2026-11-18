@@ -473,8 +473,12 @@ def poly_bits() -> list[int]:
 
 
 def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
-    for _ in range(cases * 8):
+    for i in range(cases * 8):
         c = rng.randrange(-(1 << 31), 1 << 31)
+        # half the counts below 2^17 in size, as most of the runtime's are: both of timeScale's
+        # paths and their boundary (from the same draw: the later cases' draws stay as they were)
+        if not i & 1:
+            c >>= 14
         k16 = rng.randrange(0x10000, 0x40000)
         p = c * k16
         want = ((p >> 16) & 0xFFFFFFFF, p & 0xFFFF)
