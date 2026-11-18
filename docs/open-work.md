@@ -246,11 +246,16 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         call before and 367 after. Done: `bandDiff` takes bands of the same lines and registers,
         band for band, in one pass. MEASURED by `make profile`'s title, 15 runs of 15 bands and
         17 of 14: 327 cycles a band before and 141 after. Next in the alley: the
-        recoloured frame's own costs (`emitCopper`'s 32,000, `buildSprites`' 24,500 with the split, and
-        `setColours`' 16 colour bytes, 480 cycles of a call), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
-        fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a
-        call, 8,200 of them its steps', which the replays could vouch for; `build`'s own
-        10,400), the collision walk, the OS's VBI;
+        DLIs' replay (35,000 cycles a field, about 1,500 a DLI: its 5 reads, 3.5 writes, 7.6
+        steps, and about 400 of fixed loads and checks), the unchanged frame's compare
+        (`placeDlis` 17,300 cycles a call, 8,100 of them its steps', which the replays could
+        vouch for: entries.s, dlieval.cpp and present.cpp), the recoloured frame's own costs
+        (`emitCopper`'s 32,000, `setColours`' 16 colour bytes, 480 cycles of a call), the
+        collision walk's frame scan (`scanStep` and `scanWrite`, 6,600 a field); on the title,
+        `placeDlis`' placing (15,000 a call), `build`'s compare of the screen's marks (4,200 a
+        call, near the bus's floor as longs); in both, the OS's VBI (16,000 a field: 19
+        `chipWrite` and 18 `chipRead` calls at 180 and 110 cycles, which the OS test's shim
+        must still see in order);
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup
