@@ -395,8 +395,8 @@ extern PresentStats g_presentStats;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
 // on, the colour bytes of the six indexes (for the checks).
 struct PresentChange {
+    alignas(4) uint8_t colour[kPresentColours];     // copied as longs
     uint8_t line;
-    uint8_t colour[kPresentColours];
 };
 extern PresentChange g_presentChanges[kPresentMaxChanges];
 // At the vertical blank: the frame collected so far is the one to present, and the next starts.

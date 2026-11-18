@@ -205,7 +205,7 @@ plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
 plant band-colours 'int nb = cu.next();' 'int nb = kLast;'
 plant band-same 'regs[b->reg] == b->value))' 'regs[b->reg] != b->value))'
-plant colour-care 'uint16_t care = all ? (uint16_t)0xFFFF : s_care;' 'uint16_t care = all ? (uint16_t)0xFFFF : (uint16_t)(s_care & 0xFFFE);'
+plant colour-care 'for (uint16_t care = s_care; care;' 'for (uint16_t care = (uint16_t)(s_care & 0xFFFE); care;'
 plant same-bands 'if (sameBands())
             s_keepGen = s_bandGen;' 'if (sameBands() || true)
             s_keepGen = s_bandGen;'

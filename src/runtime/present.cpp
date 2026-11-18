@@ -1723,34 +1723,54 @@ void colourBytes(const uint8_t* regs, uint8_t* c)
     c[15] = pm[3];
 }
 
-uint8_t s_col[kPresentColours];
-void setColours(int line, const uint8_t* regs, bool all)
+alignas(4) uint8_t s_col[kPresentColours];     // copied as longs into the change record
+void recordChange(int line)
 {
-    uint8_t c[kPresentColours];
-    colourBytes(regs, c);
-    // one pass: each colour the care bits name (all of them for `all`) that changed, after the
-    // line's WAIT before the first
-    static_assert(kPresentColours == 16, "a care bit a colour");
-    uint16_t care = all ? (uint16_t)0xFFFF : s_care;
-    bool moved = false;
-    for (int i = 0; care; i++, care = (uint16_t)(care >> 1)) {
-        if (!(care & 1) || (!all && c[i] == s_col[i]))
-            continue;
-        if (!moved && !all)
-            waitLine(line);
-        moved = true;
-        MOVE(kColor00 + 2 * kColourReg[i], kAtariPalette[c[i]]);
-        s_col[i] = c[i];
-    }
-    if (!moved)
-        return;
     if (g_presentStats.changes < kPresentMaxChanges) {
         PresentChange& ch = g_presentChanges[g_presentStats.changes];
         ch.line = (uint8_t)line;
-        for (int i = 0; i < kPresentColours; i++)
-            ch.colour[i] = s_col[i];
+        static_assert(kPresentColours == 4 * sizeof(Long), "the colours are four longs");
+        Long* d = (Long*)ch.colour;
+        const Long* c = (const Long*)s_col;
+        d[0] = c[0];
+        d[1] = c[1];
+        d[2] = c[2];
+        d[3] = c[3];
     }
     g_presentStats.changes++;
+}
+
+// the top's colours: every one, at the display's first WAIT
+void setAllColours(int line, const uint8_t* regs)
+{
+    colourBytes(regs, s_col);
+    for (int i = 0; i < kPresentColours; i++)
+        MOVE(kColor00 + 2 * kColourReg[i], kAtariPalette[s_col[i]]);
+    recordChange(line);
+}
+
+// a band line's colours: in one pass, each colour s_care names that changed, after the line's
+// WAIT before the first (a call: inline, it leaves emitCopper's cursor out of registers)
+__attribute__((noinline)) void setColours(int line, const uint8_t* regs)
+{
+    uint8_t c[kPresentColours];
+    colourBytes(regs, c);
+    static_assert(kPresentColours == 16, "a care bit a colour");
+    const uint8_t* now = c;
+    uint8_t* was = s_col;
+    const uint8_t* reg = kColourReg;
+    bool moved = false;
+    for (uint16_t care = s_care; care; care = (uint16_t)(care >> 1), now++, was++, reg++) {
+        if (!(care & 1) || *now == *was)
+            continue;
+        if (!moved)
+            waitLine(line);
+        moved = true;
+        MOVE(kColor00 + 2 * *reg, kAtariPalette[*now]);
+        *was = *now;
+    }
+    if (moved)
+        recordChange(line);
 }
 
 // The copper list: the display's set-up, the sprites' pointers, the top's colours, and down the
@@ -1791,7 +1811,7 @@ const char* emitCopper(int list, bool on)
         MOVE(kSpr0pth + 4 * sp, a >> 16);
         MOVE(kSpr0pth + 4 * sp + 2, a);
     }
-    setColours(kPresentFirst, in.top, true);
+    setAllColours(kPresentFirst, in.top);
     MOVE(kColor00 + 2 * 6, 0);
     MOVE(kColor00 + 2 * 7, 0);
     ColourCursor cu;
@@ -1828,7 +1848,7 @@ const char* emitCopper(int list, bool on)
         }
         if (nb == s) {
             cu.to(s);
-            setColours(s, cu.regs, false);
+            setColours(s, cu.regs);
             nb = cu.next();
         }
         if (nq == s) {
@@ -2211,9 +2231,9 @@ const char* build(int list)
     uint8_t dmactl = regs[kDmactl];
     bool on = (dmactl & 0x20) && (dmactl & 0x03);
     if (same == kRecolour) {
-        const char* why = checkBands(regs, s_band, s_nband);
-        if (!why)
-            why = buildSprites(list);
+        // checkBands passes: its registers are structural(), whose bands and top are the last
+        // frame built's, and that frame passed it
+        const char* why = buildSprites(list);
         if (!why)
             why = emitCopper(list, on);
         if (why) {

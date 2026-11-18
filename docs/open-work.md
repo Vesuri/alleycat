@@ -215,9 +215,17 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         where it took 317, and the steps' `cmpm.l` loop at 44 a step); `build`'s own 15,300 and
         10,400 (13 unchanged frames and 2 recoloured, against 16 and 1), its band compare of 64
         longs, 4,600 cycles a call, not run. The title, every frame recoloured with new bands,
-        the same to 2%. Next in the alley: the recoloured frame (`buildSprites` 51,000 cycles a
-        call, `pmSegments` 11,000 of them, `emitCopper`'s own 32,000 and 22 `setColours` calls,
-        `checkBands` 13,000), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
+        the same to 2%. Done: a recoloured frame skips `checkBands` (its registers are
+        structural: their bands and the top are the last frame built's, which passed it), the
+        top's colours are set by their own loop, and a band line's `setColours` compares by
+        pointer and copies the change record as longs. MEASURED by `make profile`'s alley,
+        recoloured frames of 24 and 23.7 `setColours` calls a list: `setColours` 2,233 cycles a
+        call before and 1,746 after, `emitCopper` with them 97,000 and 87,700, `checkBands`
+        14,200 not run; on the title, 4 band lines' calls a list in both, 28,200 and 23,900, and
+        `checkBands` 3,100 not run. Next in the alley: the recoloured frame (`buildSprites` 49,000
+        cycles a call, `pmSegments` 11,000 of them; `emitCopper`'s own 38,500, the top's colours
+        among them; `setColours` 1,746 a call, 480 of them its 16 colour bytes, which a line's
+        changed registers could narrow), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
         fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a
         call, 8,200 of them its steps', which the replays could vouch for; `build`'s own
         10,400), the collision walk, the OS's VBI;
