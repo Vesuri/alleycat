@@ -243,7 +243,9 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         cycles a call before and 2,500 after on the title, 9,000 and 6,700 in the alley (the
         choice made again at 5 of its 29). Done: `timeScale` skips the high half's products of a
         count below 2^16. MEASURED by `make profile`'s title, 251 and 250 calls: 441 cycles a
-        call before and 367 after. Next in the alley: the
+        call before and 367 after. Done: `bandDiff` takes bands of the same lines and registers,
+        band for band, in one pass. MEASURED by `make profile`'s title, 15 runs of 15 bands and
+        17 of 14: 327 cycles a band before and 141 after. Next in the alley: the
         recoloured frame's own costs (`emitCopper`'s 32,000, `buildSprites`' 24,500 with the split, and
         `setColours`' 16 colour bytes, 480 cycles of a call), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
         fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a

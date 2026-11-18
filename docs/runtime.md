@@ -521,7 +521,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   last built builds nothing; one whose colours alone, or players and missiles, differ builds the
   copper list and the sprites alone; any other is walked. The DLIs' bands are compared with the
   last frame built's as longs first, and only bands that differ are told apart, structure from
-  colours (`bandDiff`); the bands `placeDlis` left as they were since they last matched are not
+  colours (`bandDiff`, in one pass when both have the same lines and registers band for band);
+  the bands `placeDlis` left as they were since they last matched are not
   compared. The second tier skips the bands' checks (a GTIA mode, CHACTL's reflection, DMACTL's
   playfield bits in a DLI): their registers are structural, so their bands and the top are the
   last frame built's, which passed them.

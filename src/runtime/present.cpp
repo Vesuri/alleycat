@@ -733,6 +733,22 @@ bool sameBands()
 // differ, kColours when others do.
 uint8_t bandDiff(const Band* a, uint16_t na, const Band* b, uint16_t nb)
 {
+    // bands of the same lines and registers, band for band (most frames): one pass
+    if (na == nb) {
+        uint8_t d = 0;
+        uint16_t k = 0;
+        for (; k < na; k++) {
+            if (a[k].line != b[k].line || a[k].reg != b[k].reg)
+                break;
+            if (a[k].value != b[k].value) {
+                if (structural(a[k].reg))
+                    return kStructure;
+                d = kColours;
+            }
+        }
+        if (k == na)
+            return d;
+    }
     uint16_t i = 0, j = 0;
     for (;;) {
         while (i < na && !structural(a[i].reg))
