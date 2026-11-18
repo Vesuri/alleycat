@@ -647,40 +647,15 @@ struct Cursor {
     }
 };
 
-// The bands that change one of COLPM0 to PRIOR (the registers colourBytes reads), in line
-// order, each against the registers the ones before it leave: emitCopper's colours by line. A
-// line without one moves no colour (setColours, after the last line that had one, left s_col
-// as every colour s_care names).
+// The bands of COLPM0 to PRIOR (the registers colourBytes reads), in line order (s_colBand,
+// splitBands'): emitCopper's colours by line, each band against the registers the ones before it
+// leave, from the top's. A line whose bands change none moves no colour (setColours, after the
+// last line that had one, left s_col as every colour s_care names).
 static_assert(kColpm0 + 4 == kColpf0 && kColpf0 + 3 == kColpf3 && kColpf3 + 1 == kColbk &&
               kColbk + 1 == kPrior, "colourBytes' registers are COLPM0 to PRIOR");
-struct ColourCursor {
-    uint8_t regs[0x50];
-    const Band* b;
-    const Band* end;
-    void begin(const uint8_t* top, const Band* bands, uint16_t n)
-    {
-        copy50(regs, top);
-        b = bands;
-        end = bands + n;
-        skip();
-    }
-    void skip()
-    {
-        while (b < end && ((uint8_t)(b->reg - kColpm0) > kPrior - kColpm0 ||
-                           regs[b->reg] == b->value))
-            b++;
-    }
-    int next() const { return b < end ? b->line : kLast; }
-    void to(int line)
-    {
-        while (b < end && b->line <= line) {
-            regs[b->reg] = b->value;
-            b++;
-            skip();
-        }
-    }
-};
-
+const int kColourRegs = kPrior - kColpm0 + 1;
+Band s_colBand[kMaxBands];
+uint16_t s_ncolBand;
 const char* checkRegs(const uint8_t* regs)
 {
     if (regs[kPrior] & 0xC0)
@@ -1340,21 +1315,53 @@ uint8_t s_sprSig[kSprSig];
 
 // The registers by line buildSprites' lines read (HPOS and SIZE come from the segments): only
 // their bands end a scan, and they are what the sprites come from with the segments.
-struct PmBandRegs {
-    bool r[256];
-    constexpr PmBandRegs() : r() { r[kDmactl] = r[kGractl] = r[kPmbase] = r[kPrior] = true; }
-};
-constexpr PmBandRegs kPmBandReg{};
 Band s_pmBand[kMaxBands];       // the frame's bands of those registers, in line order
 uint16_t s_npmBand;
+Band s_hpBand[kMaxBands];       // its bands of HPOS and SIZE, in line order (pmSegments')
+uint16_t s_nhpBand;
 
-void pmBands(const Band* bands, uint16_t nbands)
+// The frame's bands split into the lists that read them: s_hpBand, s_pmBand and s_colBand,
+// each in line order (a band of a register no list reads in none; a colour band of the value
+// its register's band before it gave, which changes nothing, in none), again only when
+// placeDlis filled the bands since (s_bandGen) or the frame is walked. Counts, not pointer
+// differences (a division by 3).
+uint32_t s_splitGen = 0;
+uint16_t s_splitN;
+void splitBands()
 {
-    uint16_t n = 0;     // a count, not a pointer difference (a division by 3)
-    for (const Band* b = bands, *e = bands + nbands; b < e; b++)
-        if (kPmBandReg.r[b->reg])
-            s_pmBand[n++] = *b;
-    s_npmBand = n;
+    if (s_splitGen == s_bandGen && s_splitN == s_nband)
+        return;
+    s_splitGen = s_bandGen;
+    s_splitN = s_nband;
+    Band* hp = s_hpBand;
+    Band* pm = s_pmBand;
+    Band* col = s_colBand;
+    uint16_t nhp = 0, npm = 0, ncol = 0;
+    uint16_t last[kColourRegs];     // each colour register's last band's value, 0x100 for none
+    for (int k = 0; k < kColourRegs; k++)
+        last[k] = 0x100;
+    for (const Band* b = s_band, *e = s_band + s_nband; b < e; b++) {
+        uint8_t r = b->reg, k = (uint8_t)(r - kColpm0);
+        if (k < kColourRegs) {      // the colours first: most bands
+            if (last[k] != b->value) {
+                last[k] = b->value;
+                *col++ = *b;
+                ncol++;
+            }
+            if (r != kPrior)
+                continue;
+        } else if (r < kPmRegs) {
+            *hp++ = *b;
+            nhp++;
+            continue;
+        } else if (r != kDmactl && r != kGractl && r != kPmbase)
+            continue;
+        *pm++ = *b;
+        npm++;
+    }
+    s_nhpBand = nhp;
+    s_npmBand = npm;
+    s_ncolBand = ncol;
 }
 
 // What a list's sprites come from, but PM memory, into s_sprSig: its length, -1 if it does not fit.
@@ -1399,7 +1406,8 @@ const char* buildSprites(int list)
 {
     const PresentInput& in = *s_in;
     uint16_t* blocks = g_present.sprites[list];
-    const char* why = pmSegments(in, s_band, s_nband, s_spr);
+    splitBands();
+    const char* why = pmSegments(in, s_hpBand, s_nhpBand, s_spr);
     if (why)
         return why;
     uint8_t written = rt_pm_dirty;
@@ -1407,7 +1415,6 @@ const char* buildSprites(int list)
     for (int l = 0; l < kPresentLists; l++)
         s_sprKeep[l].pm = (uint8_t)(s_sprKeep[l].pm | written);
     SprKeep& keep = s_sprKeep[list];
-    pmBands(s_band, s_nband);
     int nsig = sprSig(in);
     if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig) {
         int i = 0;
@@ -1701,7 +1708,7 @@ void waitLine(int s)
 }
 
 // the colour indexes' bytes (runtime.h, kPresentColours)
-void colourBytes(const uint8_t* regs, uint8_t* c)
+constexpr void colourBytes(const uint8_t* regs, uint8_t* c)
 {
     c[0] = regs[kColbk];
     c[1] = regs[kColpf0];
@@ -1722,6 +1729,35 @@ void colourBytes(const uint8_t* regs, uint8_t* c)
     c[14] = fifth ? regs[kColpf3] : pm[3];
     c[15] = pm[3];
 }
+
+// Each of COLPM0 to PRIOR's colour indexes (bit i for index i): those whose bytes colourBytes
+// changes when the register's every bit flips, the other registers distinct, under PRIOR's
+// fifth player and without. A colour byte selects and mixes bits, so these are all it reads.
+struct RegColours {
+    uint16_t m[kColourRegs];
+    constexpr RegColours() : m()
+    {
+        for (int f = 0; f < 2; f++)
+            for (int r = 0; r < kColourRegs; r++) {
+                uint8_t a[0x50] = {}, b[0x50] = {};
+                uint8_t ca[kPresentColours] = {}, cb[kPresentColours] = {};
+                for (int k = 0; k < kColourRegs; k++)
+                    a[kColpm0 + k] = (uint8_t)(17 * k + 1);
+                a[kPrior] = f ? 0x10 : 0;
+                for (int k = 0; k < 0x50; k++)
+                    b[k] = a[k];
+                b[kColpm0 + r] = (uint8_t)~a[kColpm0 + r];
+                colourBytes(a, ca);
+                colourBytes(b, cb);
+                for (int i = 0; i < kPresentColours; i++)
+                    if (ca[i] != cb[i])
+                        m[r] = (uint16_t)(m[r] | 1u << i);
+            }
+    }
+};
+constexpr RegColours kRegColours{};
+static_assert(kRegColours.m[kColpf0 + 1 - kColpm0] == (1u << 2 | 1u << 5),
+              "COLPF1 gives colours 2 and 5 (mode 2's)");
 
 alignas(4) uint8_t s_col[kPresentColours];     // copied as longs into the change record
 void recordChange(int line)
@@ -1749,9 +1785,11 @@ void setAllColours(int line, const uint8_t* regs)
     recordChange(line);
 }
 
-// a band line's colours: in one pass, each colour s_care names that changed, after the line's
-// WAIT before the first (a call: inline, it leaves emitCopper's cursor out of registers)
-__attribute__((noinline)) void setColours(int line, const uint8_t* regs)
+// a band line's colours: in one pass, each colour s_care names that its changed registers'
+// colours (`changed`, kRegColours') name and that changed, after the line's WAIT before the
+// first; the others are s_col's still (a call: inline, it leaves emitCopper's loop out of
+// registers)
+__attribute__((noinline)) void setColours(int line, const uint8_t* regs, uint16_t changed)
 {
     uint8_t c[kPresentColours];
     colourBytes(regs, c);
@@ -1760,7 +1798,8 @@ __attribute__((noinline)) void setColours(int line, const uint8_t* regs)
     uint8_t* was = s_col;
     const uint8_t* reg = kColourReg;
     bool moved = false;
-    for (uint16_t care = s_care; care; care = (uint16_t)(care >> 1), now++, was++, reg++) {
+    for (uint16_t care = (uint16_t)(s_care & changed); care;
+         care = (uint16_t)(care >> 1), now++, was++, reg++) {
         if (!(care & 1) || *now == *was)
             continue;
         if (!moved)
@@ -1814,14 +1853,17 @@ const char* emitCopper(int list, bool on)
     setAllColours(kPresentFirst, in.top);
     MOVE(kColor00 + 2 * 6, 0);
     MOVE(kColor00 + 2 * 7, 0);
-    ColourCursor cu;
-    cu.begin(in.top, s_band, s_nband);
+    uint8_t regs[0x50];
+    copy50(regs, in.top);
+    // buildSprites split the bands: it runs before every emitCopper
+    const Band* cb = s_colBand;
+    const Band* ce = s_colBand + s_ncolBand;
     // Each kind's next line: a delay change, a sprite's move, a colour change, a DLI. Each pass
     // takes the lowest and what is due there (at least one thing, so the passes end).
     uint8_t req = 0, j = 0, dk = 0;
     int nd = s_ndelay ? s_delayAt[0] : kLast;
     int np = s_npos ? s_pos[0].line : kLast;
-    int nb = cu.next();
+    int nb = cb < ce ? cb->line : kLast;
     int nq = s_sigReq ? s_dliAt[0] : kLast;
     for (;;) {
         int s = nd < np ? nd : np;
@@ -1847,9 +1889,15 @@ const char* emitCopper(int list, bool on)
             np = j < s_npos ? s_pos[j].line : kLast;
         }
         if (nb == s) {
-            cu.to(s);
-            setColours(s, cu.regs);
-            nb = cu.next();
+            uint16_t changed = 0;
+            for (; cb < ce && cb->line == s; cb++)
+                if (regs[cb->reg] != cb->value) {
+                    regs[cb->reg] = cb->value;
+                    changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);
+                }
+            if (changed)
+                setColours(s, regs, changed);
+            nb = cb < ce ? cb->line : kLast;
         }
         if (nq == s) {
             if (g_presentDliIrq) {      // the handler runs at a copper interrupt
@@ -2247,6 +2295,7 @@ const char* build(int list)
         return 0;
     }
     s_sigValid = false;
+    s_splitGen = 0;     // a walked frame splits its bands anew (s_bandGen is never 0)
     s_nruns = 0;
     s_sigDlLen = 0;
     s_sigOver = false;
@@ -2349,6 +2398,7 @@ const char* presentSpritesFor(int list)
     if (!s_tables)
         buildTables();
     s_sigValid = false;
+    s_splitGen = 0;
     const char* why = placeDlis(*s_in, s_band, s_nband);
     if (!why)
         why = buildSprites(list);

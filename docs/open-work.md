@@ -222,10 +222,17 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         recoloured frames of 24 and 23.7 `setColours` calls a list: `setColours` 2,233 cycles a
         call before and 1,746 after, `emitCopper` with them 97,000 and 87,700, `checkBands`
         14,200 not run; on the title, 4 band lines' calls a list in both, 28,200 and 23,900, and
-        `checkBands` 3,100 not run. Next in the alley: the recoloured frame (`buildSprites` 49,000
-        cycles a call, `pmSegments` 11,000 of them; `emitCopper`'s own 38,500, the top's colours
-        among them; `setColours` 1,746 a call, 480 of them its 16 colour bytes, which a line's
-        changed registers could narrow), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
+        `checkBands` 3,100 not run. Done: the bands are split once into HPOS and SIZE's, the
+        sprites' registers' and the colours' (without repeats), again only when `placeDlis`
+        fills them anew or the frame is walked; `emitCopper` walks the colours' list, and
+        `setColours` compares only the colours of the registers a line changes. MEASURED by
+        `make profile`'s alley, recoloured frames of 23.7 and 23 `setColours` calls a list:
+        `setColours` 1,746 cycles a call before and 1,438 after, `emitCopper` with them 87,700
+        and 73,100; `buildSprites` 49,400 and 40,800 (`pmSegments` 19,900 and 13,900), and the
+        split 17,400 when it runs (one call of the window's three). On the title, 4 calls a
+        list in both, `emitCopper` 23,900 and 21,800. Next in the alley: the recoloured
+        frame's own costs (`emitCopper`'s 32,000, `buildSprites`' 24,500 with the split, and
+        `setColours`' 16 colour bytes, 480 cycles of a call), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
         fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a
         call, 8,200 of them its steps', which the replays could vouch for; `build`'s own
         10,400), the collision walk, the OS's VBI;

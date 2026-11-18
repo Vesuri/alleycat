@@ -203,9 +203,13 @@ plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (u
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'
 plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
-plant band-colours 'int nb = cu.next();' 'int nb = kLast;'
-plant band-same 'regs[b->reg] == b->value))' 'regs[b->reg] != b->value))'
-plant colour-care 'for (uint16_t care = s_care; care;' 'for (uint16_t care = (uint16_t)(s_care & 0xFFFE); care;'
+plant band-colours 'int nb = cb < ce ? cb->line : kLast;' 'int nb = kLast;'
+plant band-same 'if (regs[cb->reg] != cb->value) {' 'if (regs[cb->reg] == cb->value) {'
+plant split-gen 'if (s_splitGen == s_bandGen && s_splitN == s_nband)' 'if (s_splitGen != 0 && s_splitN == s_nband)'
+plant split-repeat 'if (last[k] != b->value) {' 'if (last[k] == b->value) {'
+plant colour-care 'for (uint16_t care = (uint16_t)(s_care & changed); care;' 'for (uint16_t care = (uint16_t)(s_care & changed & 0xFFFE); care;'
+plant reg-colours 'changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);' 'changed = (uint16_t)(changed | (kRegColours.m[cb->reg - kColpm0] & 0x003F));'
+plant reg-fifth 'for (int f = 0; f < 2; f++)' 'for (int f = 0; f < 1; f++)'
 plant same-bands 'if (sameBands())
             s_keepGen = s_bandGen;' 'if (sameBands() || true)
             s_keepGen = s_bandGen;'

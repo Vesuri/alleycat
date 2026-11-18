@@ -530,7 +530,12 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   interrupt (`MOVE INTREQ,#$8010`), as ANTIC raises the NMI at the last line of the
   instruction. A line moves only the colours that changed and that the playfield or a sprite
   with data uses, and a line whose bands change none of COLPM0 to PRIOR (`$12`–`$1B`, the
-  registers the colours come from) is not compared: a MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
+  registers the colours come from) is not compared; a line that changes some compares only
+  the colours those registers give (`kRegColours`, derived from `colourBytes` itself). The
+  bands are split once into the lists that read them, HPOS and SIZE's, DMACTL, GRACTL, PMBASE
+  and PRIOR's, and the colours' without a band that repeats its register's value
+  (`splitBands`), and split again only when `placeDlis` fills them anew or the frame is
+  walked. A MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
   window's first pixel (INFERRED; the checks print the most, 8). Three lists: a frame is built into the one the copper neither runs nor ran before
   the last change, and shows from the next vertical blank (COP1LC).
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
