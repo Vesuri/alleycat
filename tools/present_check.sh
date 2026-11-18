@@ -149,11 +149,13 @@ for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-
 	job dli-record-$p case_plant dli-record-$p "dli_record plant $p" tests/dli_record_diff.py $L --plant $p
 done
 job dli-replay case_run dli-replay "rt_dli_replay against the cache's contract" tests/dli_replay_diff.py
-for p in reads room copy latch regs noted-full noted-base at stores keep-d2; do
+for p in miss reads far-miss short-reach room nsteps copy latch regs at stores later-reads \
+		later-hit later-keep later-lea noted-full noted-base noted-part keep-d2; do
 	job dli-replay-$p case_plant dli-replay-$p "rt_dli_replay plant $p" tests/dli_replay_diff.py --plant $p
 done
 job dli-run case_run dli-run "rt_dli_run against dliEvalTo's replay path" tests/dli_run_diff.py
-for p in due nmien handler top bound full stale-dli jump first count entry dlis counted; do
+for p in due line-clamp nmien handler handler-order top bound full stale-dli jump first count \
+		entry dlis shown counted; do
 	job dli-run-$p case_plant dli-run-$p "rt_dli_run plant $p" tests/dli_run_diff.py --plant $p
 done
 

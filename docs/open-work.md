@@ -202,9 +202,8 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         call before and 50,900 after (its own 42,400 and 23,900), `pmScan` 22,500 and 8,100. On
         the title, both windows' sprites kept, 13,300 and 13,000; a title window of short scans
         (data on most lines) is not measured on this build. Done: `rt_dli_run` replays inline
-        (entries.s's REPLAY macro, also `rt_dli_replay`'s body), with no call or saves a DLI,
-        the steps copied by a jump into 48 moves, and the input's DLIs and the counters added
-        once at its return. MEASURED by `make profile`'s alley, windows whose replayed DLIs read
+        (entries.s's REPLAY macro, also `rt_dli_replay`'s body), with no saves a DLI, and the
+        input's DLIs and the counters added once at its return. MEASURED by `make profile`'s alley, windows whose replayed DLIs read
         5.29 and 5.24 bytes and copy 7.68 and 7.53 steps each: 1,765 cycles a replayed DLI
         before (the replay 1,143, the rest of `rt_dli_run` 622) and 1,521 after (1,047 and 474).
         Done: a `placeDlis` call that leaves the last call's bands compares the DLIs' steps as
@@ -245,9 +244,22 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         count below 2^16. MEASURED by `make profile`'s title, 251 and 250 calls: 441 cycles a
         call before and 367 after. Done: `bandDiff` takes bands of the same lines and registers,
         band for band, in one pass. MEASURED by `make profile`'s title, 15 runs of 15 bands and
-        17 of 14: 327 cycles a band before and 141 after. Next in the alley: the
-        DLIs' replay (35,000 cycles a field, about 1,500 a DLI: its 5 reads, 3.5 writes, 7.6
-        steps, and about 400 of fixed loads and checks), the unchanged frame's compare
+        17 of 14: 327 cycles a band before and 141 after. Done: each cache entry holds its
+        replay as 68000 code (`dlicode.cpp`: a read a `cmpi.b` of its byte, a step a `move.l`
+        of it, a register immediate stores to the latch and the input), written at its first
+        replay whose reads find their bytes, which REPLAY calls; `rt_dli_run` compares a DLI's
+        line as a byte and VDSLST as a word, and makes `presentDliBegin`'s empty count, its
+        cycles and the display shown only at a miss and at its return. MEASURED by `make
+        profile`'s alley, windows of 454 and 507 replayed DLIs of 5.26 and 5.31 reads and 1.0
+        stores each, more work after (7.6 and 8.7 steps, 3.5 and 4.05 writes, 57 and 75 calls
+        of `rt_dli_run`): 1,542 cycles a replayed DLI before and 1,089 after (`rt_dli_run` 551,
+        the entries' code 538), 35,000 cycles a field and 27,600. On the title, the same 472
+        DLIs evaluated and 338 and 339 replayed: the DLIs' replay and runs (`rt_dli_run`,
+        `dliEvalTo`, the entries' code and its writing) 12,100 cycles a field before and 12,600
+        after: the code written at 5 of the 41 replays that found it not yet written (a build that
+        wrote it at each run wrote it 23 times, 3,200 cycles each). Next in the alley: the DLIs'
+        replay (27,600 cycles a field, about 1,090 a DLI: the entries' code 540, `rt_dli_run`'s
+        loads and checks 550), the unchanged frame's compare
         (`placeDlis` 17,300 cycles a call, 8,100 of them its steps', which the replays could
         vouch for: entries.s, dlieval.cpp and present.cpp), the recoloured frame's own costs
         (`emitCopper`'s 32,000, `setColours`' 16 colour bytes, 480 cycles of a call), the

@@ -46,8 +46,8 @@
 	xdef	gtia_w_sizep2_t
 	xdef	gtia_w_sizep3_t
 	xdef	rt_chip_wx_t
-	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay,rt_dli_run
-	xref	rt_dli_state,rt_dli_cache,g_dliReplayed,g_dliEvaluated
+	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay,rt_dli_run,rt_dli_code
+	xref	rt_dli_state,rt_dli_cache,g_dliReplayed,g_dliEvaluated,rt_dli_encode
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -1064,120 +1064,87 @@ dli_record:				; d0 the cycles << 16 | the index << 8, d7.b the value; d0-d1 sav
 ; at the offsets it checks; docs/translator-design.md T17 point 5). d0 1 when every read of e
 ; finds its byte and its steps fit: then its steps appended, the registers its writes leave into
 ; the latch and c's registers, its noted steps noted (to PI_NOTEDMAX, then the overflow), c's
-; cycles at its end, and its stores made. Else d0 0 and nothing changed. With DLI_CACHE_PLANT
-; c's cycles are left one late (the check build's plant).
+; cycles at its end, and its stores made. Else d0 0 and nothing changed.
 CE_NREADS	equ	4
-CE_NSTORES	equ	5
-CE_NSTEPS	equ	6
-CE_NWRITES	equ	7
 CE_NNOTED	equ	8
-CE_AT		equ	10
 CE_RP		equ	12
 CE_RV		equ	140
-CE_SP		equ	172
-CE_SV		equ	204
-CE_STEP		equ	212
-CE_WRITE	equ	404
 CE_NOTED	equ	500
-CE_STEPS	equ	48		; dlieval.cpp's kDliCacheSteps
-; The replay itself, expanded in rt_dli_replay and in rt_dli_run's loop: REPLAY E,T,MISS with
-; the entry in address register E, the input in a1, and T an address register for its pointers.
-; On a miss (a read that differs, or steps that do not fit) it branches to MISS with nothing
-; changed; else it falls through with d2 the first appended step's index. d0, d1, a2, a3 and T
-; changed, d3 kept. The steps are copied by a jump into 48 moves (dlieval.cpp's kDliCacheSteps).
+CE_CODE		equ	548+4		; the code's entry, after its miss (dlicode.h)
+; The replay itself, expanded in rt_dli_replay and in rt_dli_run's loop: REPLAY E,MISS with the
+; entry in address register E, a0 rt_chip_latch, a1 the input and d2 its steps (PI_NSTEPS). The
+; entry's code (dlicode.h) compares the reads and the room: on a miss REPLAY branches to MISS
+; with nothing changed. Else the code has appended the steps, written the registers, set the
+; cycles and made the stores, and the noted steps that fit are added here in one loop. d0, d1,
+; a2 and a3 changed; d2 (the first appended step's index), d3 and a0 kept.
 REPLAY	macro
+	jsr	CE_CODE(\1)
+	beq.w	\2
 	moveq	#0,d1
-	move.b	CE_NREADS(\1),d1
-	beq.s	.fits\@
-	lea	CE_RP(\1),a2
-	lea	CE_RV(\1),a3
-	subq.w	#1,d1
-.read\@:	movea.l	(a2)+,\2
-	move.b	(\2),d0
-	cmp.b	(a3)+,d0
-	dbne	d1,.read\@
-	bne.w	\3
-.fits\@:	moveq	#0,d1
-	move.b	CE_NSTEPS(\1),d1
-	move.w	PI_NSTEPS(a1),d2	; the first step's index
-	move.w	d2,d0
-	add.w	d1,d0
-	cmp.w	#PI_STEPS,d0
-	bhi.w	\3
-	move.w	d0,PI_NSTEPS(a1)
-	move.w	d2,d0
-	add.w	d0,d0
-	add.w	d0,d0
-	lea	PI_STEP(a1),a2
-	adda.w	d0,a2			; at most 1,536 steps of 4 bytes
-	lea	CE_STEP(\1),a3
-	add.w	d1,d1
-	neg.w	d1
-	jmp	.copied\@(pc,d1.w)
-	rept	CE_STEPS
-	move.l	(a3)+,(a2)+
-	endr
-.copied\@:	moveq	#0,d1
-	move.b	CE_NWRITES(\1),d1
-	beq.s	.noted\@
-	lea	CE_WRITE(\1),a3
-	lea	rt_chip_latch,\2
-	lea	PI_REGS(a1),a2
-	subq.w	#1,d1
-	moveq	#0,d0
-.w\@:	move.b	(a3)+,d0
-	move.b	(a3),(\2,d0.w)
-	move.b	(a3)+,(a2,d0.w)
-	dbra	d1,.w\@
-.noted\@:	moveq	#0,d1
 	move.b	CE_NNOTED(\1),d1
-	beq.s	.at\@
-	move.l	d3,-(a7)
+	beq.s	.done\@
 	lea	CE_NOTED(\1),a3
 	moveq	#0,d0
 	move.b	PI_NNOTED(a1),d0
 	lea	PI_NOTED(a1),a2
 	adda.w	d0,a2
 	adda.w	d0,a2
-	subq.w	#1,d1
-.n\@:	cmp.b	#PI_NOTEDMAX,d0
-	bhs.s	.over\@
-	moveq	#0,d3
-	move.b	(a3)+,d3
-	add.w	d2,d3
-	move.w	d3,(a2)+
-	addq.b	#1,d0
+	add.b	d1,d0			; the count after (at most 64 + 48)
+	cmp.b	#PI_NOTEDMAX,d0
+	bhi.s	.over\@
+	move.b	d0,PI_NNOTED(a1)
+.copy\@:	subq.w	#1,d1
+.n\@:	moveq	#0,d0
+	move.b	(a3)+,d0
+	add.w	d2,d0
+	move.w	d0,(a2)+
 	dbra	d1,.n\@
-	bra.s	.nend\@
-.over\@:	move.b	#1,PI_NOTEDOVER(a1)
-.nend\@:	move.b	d0,PI_NNOTED(a1)
-	move.l	(a7)+,d3
-.at\@:	move.w	CE_AT(\1),PI_AT(a1)
-	ifd	DLI_CACHE_PLANT
-	addq.w	#1,PI_AT(a1)
-	endif
-	moveq	#0,d1
-	move.b	CE_NSTORES(\1),d1
-	beq.s	.done\@
-	lea	CE_SP(\1),a2
-	lea	CE_SV(\1),a3
-	subq.w	#1,d1
-.s\@:	movea.l	(a2)+,\2
-	move.b	(a3)+,(\2)
-	dbra	d1,.s\@
+	bra.s	.done\@
+.over\@:	move.b	#1,PI_NOTEDOVER(a1)	; the list full, the rest over
+	move.b	#PI_NOTEDMAX,PI_NNOTED(a1)
+	sub.b	#PI_NOTEDMAX,d0
+	sub.w	d0,d1			; the noted steps that fit
+	bne.s	.copy\@
 .done\@:
 	endm
 rt_dli_replay:
 	movem.l	d2-d3/a2-a4,-(a7)
-	movea.l	24(a7),a0		; e (after the return and 5 registers)
+	movea.l	24(a7),a4		; e (after the return and 5 registers)
 	movea.l	28(a7),a1		; c
-	REPLAY	a0,a4,.miss
+	lea	rt_chip_latch,a0
+	move.w	PI_NSTEPS(a1),d2
+	REPLAY	a4,.miss
 	moveq	#1,d0
 	movem.l	(a7)+,d2-d3/a2-a4
 	rts
 .miss:	moveq	#0,d0
 	movem.l	(a7)+,d2-d3/a2-a4
 	rts
+;; rt_dli_code: an entry's code before it is written, as the code (dlicode.h): dliCodeLater's jump
+; here with a2 the entry. Its reads compared from the entry's own: a miss returns d0 0, Z set;
+; at a hit dlieval.cpp's rt_dli_encode writes the entry's code, which then runs, from its reads.
+rt_dli_code:
+	movem.l	d1/a3-a5,-(a7)
+	moveq	#0,d1
+	move.b	CE_NREADS(a2),d1
+	beq.s	.hit
+	lea	CE_RP(a2),a3
+	lea	CE_RV(a2),a4
+	subq.w	#1,d1
+.read:	movea.l	(a3)+,a5
+	cmpm.b	(a5)+,(a4)+
+	dbne	d1,.read
+	beq.s	.hit
+	movem.l	(a7)+,d1/a3-a5
+	moveq	#0,d0
+	rts
+.hit:	movem.l	(a7)+,d1/a3-a5
+	movem.l	d1/a0-a2,-(a7)		; rt_dli_encode's: d0-d1/a0-a1 its own, a2 the entry
+	move.l	a2,-(a7)
+	jsr	rt_dli_encode
+	addq.l	#4,a7
+	movem.l	(a7)+,d1/a0-a2
+	jmp	CE_CODE(a2)
 
 ;; rt_dli_run(line, cycle): the frame's next DLIs before an access at `cycle` of scanline `line`,
 ; while each replays from the cache: dlieval.cpp's dliEvalTo for a DLI that its loop would replay,
@@ -1186,10 +1153,11 @@ rt_dli_replay:
 ; found (or none evaluable), the frame's top not taken, a handler not cacheable, the input's DLIs
 ; full, a jump register (present.cpp's kJumpRegs) that differs from the input's, an entry of
 ; another handler, a read that differs, or steps that do not fit. Such a DLI is left as it was,
-; but for its PresentDli begun (its first step and x0), the input's cycles 0 and the display
-; shown, which presentDliBegin then makes again. A DLI replayed: presentDliBegin's entry, the
-; replay (REPLAY, inline), rt_present_dli's count; at its return PI_DLIS, g_dliReplayed and
-; g_dliEvaluated by the DLIs replayed.
+; but at a miss of its replay for its PresentDli begun (its first step, x0 and no steps), the
+; input's cycles 0 and the display shown, which presentDliBegin then makes again. A DLI
+; replayed: presentDliBegin's entry, the replay (REPLAY: the entry's code), rt_present_dli's
+; count; at its return PI_DLIS, the display shown, g_dliReplayed and g_dliEvaluated by the DLIs
+; replayed. a0 holds rt_chip_latch throughout (REPLAY's).
 ; dlieval.cpp's rt_dli_state at the offsets it checks (DR_*); its rt_dli_cache by CE_SIZE.
 DR_NEXT		equ	0
 DR_N		equ	1
@@ -1197,11 +1165,12 @@ DR_HANDLER	equ	2
 DR_LABEL	equ	4
 DR_BOUND	equ	8
 DR_LINE		equ	10
-CE_SIZE		equ	548
+CE_SIZE		equ	1836
 rt_dli_run:
 	movem.l	d2-d7/a2-a6,-(a7)
 	movem.l	48(a7),d6-d7		; line, cycle (after the return and 11 registers)
 	lea	rt_dli_state,a5
+	lea	rt_chip_latch,a0
 	movea.l	rt_present_cur,a1
 	moveq	#0,d4
 	move.b	DR_NEXT(a5),d4
@@ -1218,39 +1187,42 @@ rt_dli_run:
 	add.w	d0,d0			; dlis * 6
 	lea	PI_DLI(a1),a4
 	adda.w	d0,a4			; the input's next PresentDli
-.loop:	cmp.b	DR_N(a5),d4
-	bhs.w	.out
-	moveq	#0,d0
-	move.b	DR_LINE(a5,d4.w),d0
-	cmp.l	d6,d0
-	bgt.w	.out			; its line after the access's
-	bne.s	.due
+	; d6.b the last line due: the access's, or the one before when the access is before the
+	; DLI's start (at most 255: a DLI's line is a byte)
 	moveq	#PI_X0,d0
 	cmp.l	d0,d7
-	blt.w	.out			; its line, the access before the DLI's start
-.due:	tst.b	rt_chip_latch+$4e
+	bge.s	.lastdue
+	subq.l	#1,d6
+.lastdue:	tst.l	d6
+	bmi.w	.out
+	cmp.l	#255,d6
+	bls.s	.byline
+	st	d6
+.byline:	move.w	DR_HANDLER(a5),d7
+	rol.w	#8,d7			; the handler as VDSLST reads as a word: its low byte first
+.loop:	cmp.b	DR_N(a5),d4
+	bhs.w	.out
+	cmp.b	DR_LINE(a5,d4.w),d6
+	bcs.w	.out			; its line after the last due
+	tst.b	$4e(a0)
 	bpl.w	.next			; NMIEN: no DLI
 	tst.l	d5
 	beq.w	.check
 .ready:
 	movea.l	rt_guest,a2		; VDSLST (a replay's store may reach it)
-	move.b	$201(a2),d0
-	lsl.w	#8,d0
-	move.b	$200(a2),d0
-	cmp.w	DR_HANDLER(a5),d0
+	move.w	$200(a2),d0
+	cmp.w	d7,d0
 	bne.w	.out
 	cmp.b	#PI_MAXDLI,d3
 	bhs.w	.out
 	cmp.l	(a6),d5			; the entry's handler
 	bne.w	.out
-	; presentDliBegin: the display shown, the DLI's first step and x0, the input's cycles 0
-	move.b	#1,PI_SHOWN(a1)
+	; presentDliBegin: the DLI's first step and x0 (the rest of it at .miss, and the display
+	; shown at .out)
 	move.w	PI_NSTEPS(a1),d2
 	move.w	d2,(a4)
-	clr.w	2(a4)
 	move.b	#PI_X0,4(a4)
-	clr.w	PI_AT(a1)
-	REPLAY	a6,a0,.out		; a miss: dliEvalTo runs it
+	REPLAY	a6,.miss		; a miss: dliEvalTo runs it
 	; rt_present_dli: the DLI's steps counted, one more DLI (PI_DLIS and the counters at .out)
 	move.w	PI_NSTEPS(a1),d0
 	sub.w	d2,d0
@@ -1295,12 +1267,16 @@ rt_dli_run:
 	move.l	DR_LABEL(a5),d5
 	beq.w	.out
 	bra.w	.ready
+.miss:	clr.w	2(a4)			; presentDliBegin's: no steps, the input's cycles 0, the
+	clr.w	PI_AT(a1)		; display shown
+	move.b	#1,PI_SHOWN(a1)
 .out:	move.b	d4,DR_NEXT(a5)
 	moveq	#0,d0
 	move.b	d3,d0
 	sub.b	PI_DLIS(a1),d0		; the DLIs replayed
 	beq.s	.ret
 	move.b	d3,PI_DLIS(a1)
+	move.b	#1,PI_SHOWN(a1)
 	add.l	d0,g_dliReplayed
 	add.l	d0,g_dliEvaluated
 .ret:	movem.l	(a7)+,d2-d7/a2-a6

@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 
+#include "dlicode.h"
 #include "runtime.h"
 
 extern "C" uint8_t rt_chip_latch[0x50];
@@ -27,6 +28,8 @@ extern "C" uint32_t rt_dli_eval_call(const void* label, uint32_t s, void* log);
 extern "C" int rt_dli_replay(const void* e, PresentInput* c);
 // the frame's next DLIs while each replays (entries.s): dliEvalTo's loop for them
 extern "C" void rt_dli_run(int line, int cycle);
+// an entry's code before it is written: its reads compared, then rt_dli_encode (entries.s)
+extern "C" void rt_dli_code();
 // each handler: its guest address and its log bound (0: not cacheable), translator/emit.py
 struct DliEvalRow {
     uint16_t handler, bound;
@@ -55,28 +58,35 @@ struct LogEntry {
 static_assert(sizeof(LogEntry) == 6, "the log's entries are the 6 bytes lower.py writes");
 const int kDliStores = 8;               // the stores an entry keeps; a DLI with more runs
 
+// The code of the most a run can log (reads and stores together at most kDliLogMax, a read's
+// code the longer) and append (each write a step)
+const int kDliCode = dliCodeBytes(kDliLogMax, 0, kDliCacheSteps, kDliCacheSteps);
+
 // A DLI's last run, as its replay needs it: the reads to compare, the stores to make, the steps
-// to append, the registers their writes leave and their noted steps.
+// to append, the registers their writes leave and their noted steps; and its replay's code
+// (dlicode.h), written at its first replay whose reads find their bytes (rt_dli_encode).
 struct CacheEntry {
     const void* label;                  // the handler's code, 0: no entry
     uint8_t nreads, nstores, nsteps, nwrites, nnoted;
     uint16_t at;                        // PresentInput.at after its steps
-    uint8_t* rp[kDliLogMax];
+    uint32_t rp[kDliLogMax];            // the bytes' addresses
     uint8_t rv[kDliLogMax];
-    uint8_t* sp[kDliStores];
+    uint32_t sp[kDliStores];
     uint8_t sv[kDliStores];
-    uint32_t step[kDliCacheSteps];      // PresentSteps, even: rt_dli_replay copies longs
+    uint32_t step[kDliCacheSteps];      // PresentSteps, as longs
     uint8_t write[2 * kDliCacheSteps];  // register, value
     uint8_t noted[kDliCacheSteps];      // indexes from the first step
+    uint8_t code[kDliCode];             // even: 68000 code
 };
-static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nstores) == 5 &&
-                  offsetof(CacheEntry, nsteps) == 6 && offsetof(CacheEntry, nwrites) == 7 &&
-                  offsetof(CacheEntry, nnoted) == 8 && offsetof(CacheEntry, at) == 10 &&
+static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nnoted) == 8 &&
                   offsetof(CacheEntry, rp) == 12 && offsetof(CacheEntry, rv) == 140 &&
-                  offsetof(CacheEntry, sp) == 172 && offsetof(CacheEntry, sv) == 204 &&
-                  offsetof(CacheEntry, step) == 212 && offsetof(CacheEntry, write) == 404 &&
-                  offsetof(CacheEntry, noted) == 500,
+                  offsetof(CacheEntry, noted) == 500 && offsetof(CacheEntry, code) == 548,
               "rt_dli_replay's offsets (entries.s CE_*)");
+static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
+                  offsetof(PresentInput, step) == kDliCodeStep &&
+                  offsetof(PresentInput, nsteps) == kDliCodeNsteps &&
+                  offsetof(PresentInput, at) == kDliCodeAt && kPresentDliSteps == kDliCodeSteps,
+              "dlicode.h's PresentInput");
 LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
 
 }  // namespace
@@ -95,7 +105,7 @@ static_assert(offsetof(DliState, n) == 1 && offsetof(DliState, handler) == 2 &&
                   offsetof(DliState, label) == 4 && offsetof(DliState, bound) == 8 &&
                   offsetof(DliState, line) == 10,
               "rt_dli_run's offsets (entries.s DR_*)");
-static_assert(sizeof(CacheEntry) == 548, "rt_dli_run's CE_SIZE");
+static_assert(sizeof(CacheEntry) == 1836, "rt_dli_run's CE_SIZE");
 extern "C" {
 DliState rt_dli_state = {};
 CacheEntry rt_dli_cache[kPresentMaxDli];
@@ -125,12 +135,12 @@ bool fill(CacheEntry& e, int n, uint16_t first)
     for (int i = 0; i < n; i++) {
         const LogEntry& l = s_log[i];
         if (!l.store) {
-            e.rp[nr] = l.p;
+            e.rp[nr] = (uint32_t)l.p;
             e.rv[nr++] = l.v;
         } else {
             if (nst == kDliStores)
                 return false;
-            e.sp[nst] = l.p;
+            e.sp[nst] = (uint32_t)l.p;
             e.sv[nst++] = l.v;
         }
     }
@@ -151,6 +161,8 @@ bool fill(CacheEntry& e, int n, uint16_t first)
         if (j == nw)
             nw++;
     }
+    // the code later, at the first replay whose reads find their bytes
+    dliCodeLater(e.code, offsetof(CacheEntry, code), (uint32_t)&rt_dli_code);
     e.nreads = nr;
     e.nstores = nst;
     e.nsteps = (uint8_t)ns;
@@ -222,7 +234,7 @@ bool check(const void* label, CacheEntry& e)
     PresentInput& c = presentCollecting();
     take(s_before);
     for (int i = 0; i < e.nstores; i++)
-        s_old[i] = *e.sp[i];
+        s_old[i] = *(uint8_t*)e.sp[i];
     if (!rt_dli_replay(&e, &c))
         return false;
     take(s_replayed);
@@ -231,10 +243,10 @@ bool check(const void* label, CacheEntry& e)
     for (int k = s_before.nnoted; k < s_replayed.nnoted; k++)
         s_noted[k] = c.noted[k];
     for (int i = 0; i < e.nstores; i++)
-        s_stored[i] = *e.sp[i];
+        s_stored[i] = *(uint8_t*)e.sp[i];
     // back to the state before, the stores undone in reverse
     for (int i = e.nstores - 1; i >= 0; i--)
-        *e.sp[i] = s_old[i];
+        *(uint8_t*)e.sp[i] = s_old[i];
     c.nsteps = s_before.nsteps;
     c.at = s_before.at;
     c.nnoted = s_before.nnoted;
@@ -255,7 +267,7 @@ bool check(const void* label, CacheEntry& e)
     for (int k = s_before.nnoted; ok && k < s_ran.nnoted; k++)
         ok = s_noted[k] == c.noted[k];
     for (int i = 0; ok && i < s_kept.nstores; i++)
-        ok = e.sp[i] == s_kept.sp[i] && *e.sp[i] == s_stored[i];
+        ok = e.sp[i] == s_kept.sp[i] && *(uint8_t*)e.sp[i] == s_stored[i];
     g_dliChecked++;
     if (!ok)
         g_dliCheckBad++;
@@ -280,6 +292,16 @@ bool replay(const void* label, CacheEntry& e)
 }
 
 }  // namespace
+
+// An entry's code, written at its first replay whose reads find their bytes (entries.s's
+// rt_dli_code, from the code fill left).
+extern "C" void rt_dli_encode(void* entry)
+{
+    CacheEntry& e = *(CacheEntry*)entry;
+    if (!dliCode(e.code, kDliCode, e.rp, e.rv, e.nreads, e.step, e.nsteps, e.write, e.nwrites,
+                 e.at, e.sp, e.sv, e.nstores))
+        rt_stop_service("the DLIs: an entry's code does not fit");
+}
 
 bool dliEvaluates(uint16_t handler)
 {

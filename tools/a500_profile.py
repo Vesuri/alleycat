@@ -14,8 +14,9 @@ usage: a500_profile.py drive SCENE [OUT.pkl.gz]         (amiga/diag_run.sh's DRI
   (`amigaxdev.callprofile`, the call stacks rebuilt from JSR/BSR and SP) and deleted; the
   reduction keeps the ELF's symbols and the run's base, so a report needs no build.
 - **The surfaces.** Each cycle goes to the innermost frame of its stack, the PC included, that a
-  surface owns, by the runtime's names (never a guest address): the DLIs (`dlieval`, the
-  presenter's DLI steps, `rt_dli_*`), the collisions and PM (`collide`, `rt_collide_*`,
+  surface owns, by the runtime's names (never a guest address): the DLIs (`dlieval`,
+  `dlicode`, the presenter's DLI steps, `rt_dli_*`, and the cache entries' code, which runs in
+  `rt_dli_cache`: its run's address is kept with the profile), the collisions and PM (`collide`, `rt_collide_*`,
   `rt_pm_store`), the presenter, the OS VBI (`vbi.cpp`), the sound, the guest clock, the waits
   (the pacing rows' and the clock's), interrupt delivery. Generated code under no owner is main
   code; under the interrupt delivery it is the guest's VBI. Kickstart, STOP and the exception
@@ -101,7 +102,7 @@ def surface(name: str, obj: str) -> str:
     """The surface a runtime function belongs to, by its object and name; '' for none."""
     if obj == "program.o":
         return ""
-    if obj == "dlieval.o" or re.search(r"Dli|rt_dli_|_dli", name):
+    if obj in ("dlieval.o", "dlicode.o") or re.search(r"Dli|dliCode|rt_dli_|_dli", name):
         return "dli"
     if obj == "collide.o" or re.search(r"rt_collide|rt_pm_store|rt_present_pm|presentPm|pmSegments", name):
         return "collide"
@@ -125,15 +126,18 @@ def surface(name: str, obj: str) -> str:
 
 
 class Attr:
-    def __init__(self, syms, base, prog):
+    def __init__(self, syms, base, prog, dli_cache=None):
         self.addrs = [a + base for a, _, _ in syms]
         self.syms = syms
         self.prog = (prog[0] + base, prog[1] + base)
+        self.dli_cache = dli_cache      # (address, size) of the run's rt_dli_cache: code runs there
         self.cache = {}
 
     def func(self, pc: int) -> tuple[str, str]:
         if pc >= 0xF80000:
             return "Kickstart", "rom"
+        if self.dli_cache and 0 <= pc - self.dli_cache[0] < self.dli_cache[1]:
+            return "rt_dli_cache", "dlieval.o"
         i = bisect.bisect_right(self.addrs, pc) - 1
         if i < 0 or pc - self.addrs[i] > 0x20000:
             return hex(pc), "?"
@@ -376,6 +380,7 @@ def drive(scene: str, out: Path) -> int:
         t.log(f"start vblank={v} ({state}+{v - v0})")
         g.cmd("delete")
         base = (g.value("(long)&rt_vbi_service") & 0xFFFFFFFF) - by["rt_vbi_service"]
+        dli_cache = (g.value("(long)&rt_dli_cache") & 0xFFFFFFFF, g.value("sizeof(rt_dli_cache)"))
         t0 = time.time()
         g.cmd(f'monitor profile {fields} "" "{capture}"', timeout=3600)
         v1 = g.value("g_vbiCount")
@@ -384,7 +389,7 @@ def drive(scene: str, out: Path) -> int:
         red.feed(str(capture))
         capture.unlink()
         meta = dict(scene=scene, state=state, after=v - v0, vblank=(v, v1), base=base,
-                    syms=syms, prog=prog, elf_size=elf.stat().st_size)
+                    syms=syms, prog=prog, dli_cache=dli_cache, elf_size=elf.stat().st_size)
         with gzip.open(out, "wb") as f:
             pickle.dump(dict(meta=meta, red=red.__dict__), f)
         t.log(f"saved {out.name}")
@@ -398,7 +403,7 @@ def load(path: Path) -> tuple[dict, Profile, Attr]:
     red = Profile.__new__(Profile)
     red.__dict__.update(d["red"])
     m = d["meta"]
-    return m, red, Attr(m["syms"], m["base"], m["prog"])
+    return m, red, Attr(m["syms"], m["base"], m["prog"], m.get("dli_cache"))
 
 
 def report(path: Path, top: int) -> int:

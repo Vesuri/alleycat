@@ -5,8 +5,9 @@ test-present, docs/runtime.md "The cache").
 rt_dli_run(line, cycle) runs the frame's next DLIs that replay from the cache, as dliEvalTo's loop
 would, and returns at the first it must leave to dliEvalTo. It is cut from entries.s with
 rt_dli_replay's body (tests/dli_replay_diff.py, whose entries and replay model it uses) and
-assembled alone, with dlieval.cpp's rt_dli_state, its 32 cache entries, a PresentInput, the latch
-and 64 KB of guest memory at fixed addresses. Each case draws the frame's DLIs (their lines in
+assembled alone, with dlieval.cpp's rt_dli_state, its 32 cache entries (their code written by
+dlicode.cpp, now or later, as there), a PresentInput, the latch and 64 KB of guest memory at fixed
+addresses. Each case draws the frame's DLIs (their lines in
 order, near the access's line and cycle too), NMIEN, VDSLST and the handler the frame found, its
 label and log bound, the top taken or not, the input's DLIs (near their limit too), the jump
 registers equal or one differing, and each entry: its handler, its reads found or one not, its
@@ -50,7 +51,10 @@ LABEL = 0x00FC0000          # the frame's handler label (never run: only compare
 PLANTS = {
     "due": ("\tmoveq\t#PI_X0,d0\n\tcmp.l\td0,d7\n", "\tmoveq\t#PI_X0+1,d0\n\tcmp.l\td0,d7\n"),
     "nmien": ("\tbpl.w\t.next\t\t\t; NMIEN: no DLI\n", "\tbmi.w\t.next\t\t\t; NMIEN: no DLI\n"),
-    "handler": ("\tcmp.w\tDR_HANDLER(a5),d0\n\tbne.w\t.out\n", "\tcmp.w\tDR_HANDLER(a5),d0\n\tnop\n\tnop\n"),
+    "handler": ("\tcmp.w\td7,d0\n\tbne.w\t.out\n", "\tcmp.w\td7,d0\n\tnop\n\tnop\n"),
+    "handler-order": ("\trol.w\t#8,d7\t", "\tnop\t"),
+    "line-clamp": ("\tst\td6\n", "\tnop\n"),
+    "shown": ("\tmove.b\td3,PI_DLIS(a1)\n\tmove.b\t#1,PI_SHOWN(a1)\n", "\tmove.b\td3,PI_DLIS(a1)\n"),
     "top": ("\ttst.b\tPI_TOPTAKEN(a1)\n\tbeq.w\t.out\n", "\ttst.b\tPI_TOPTAKEN(a1)\n\tnop\n\tnop\n"),
     "bound": ("\ttst.w\tDR_BOUND(a5)\n\tbeq.w\t.out\n", "\ttst.w\tDR_BOUND(a5)\n\tnop\n\tnop\n"),
     "full": ("\tcmp.b\t#PI_MAXDLI,d3\n", "\tcmp.b\t#PI_MAXDLI+1,d3\n"),
@@ -81,9 +85,9 @@ def program(plant: str | None, tmp: Path) -> tuple[bytes, int]:
     head = (f"rt_chip_latch\tequ\t${R.LATCH:x}\nrt_guest\tequ\t${R.P_GUEST:x}\n"
             f"rt_present_cur\tequ\t${R.P_CUR:x}\ng_dliReplayed\tequ\t${R.C_REPLAYED:x}\n"
             f"g_dliEvaluated\tequ\t${R.C_EVALUATED:x}\nrt_dli_state\tequ\t${R.STATE:x}\n"
-            f"rt_dli_cache\tequ\t${R.CACHE:x}\n{pi}")
+            f"rt_dli_cache\tequ\t${R.CACHE:x}\nrt_dli_encode\tequ\t${R.ENCODE:x}\n{pi}")
     text = (f"{head}\torg\t${R.CODE:x}\nstart:\tmove.l\td6,-(a7)\n\tmove.l\td5,-(a7)\n"
-            f"\tjsr\trt_dli_run\n\taddq.l\t#8,a7\ndone:\tnop\n\tnop\n{run_text(plant)}")
+            f"\tjsr\trt_dli_run\n\taddq.l\t#8,a7\ndone:\tnop\n\tnop\n{R.LATER}{run_text(plant)}")
     code = M.assemble(text, tmp / "dli_run.bin")
     return code, code.index(b"\x4e\x71\x4e\x71")
 
@@ -109,7 +113,7 @@ def model(st: bytearray, cache: list, inp: bytearray, latch: bytearray, mem: byt
         if not inp[O_TOPTAKEN] or not bound or dlis >= N_DLI:
             why = "top, bound or full"
             break
-        e = cache[k]
+        e, rec = cache[k]
         if int.from_bytes(e[0:4], "big") != label:
             why = "entry"
             break
@@ -123,7 +127,7 @@ def model(st: bytearray, cache: list, inp: bytearray, latch: bytearray, mem: byt
         R.w16(inp, d + 2, 0)
         inp[d + 4] = X0
         R.w16(inp, R.O_AT, 0)
-        if not R.model(mem, latch, inp, e):
+        if not R.model(mem, latch, inp, rec, e):
             why = "miss"
             break
         R.w16(inp, d + 2, R.r16(inp, R.O_NSTEPS) - first)
@@ -147,10 +151,13 @@ def main(argv=None) -> int:
     rng = random.Random(a.seed)
     with tempfile.TemporaryDirectory(dir=a.tmp) as td:
         code, done = program(a.plant, Path(td))
+        enc = R.Encoder(None, Path(td))
+    enc.target = R.CODE + done + 4
     c = M.Core()
-    c.map(0, 0x40000)
+    c.map(0, R.MAP)
     c.write(R.CODE, code)
     c.stubs[R.CODE + done] = lambda core: True
+    enc.install(c)
     c.write(R.P_GUEST, R.GUEST.to_bytes(4, "big"))
     c.write(R.P_CUR, R.PI.to_bytes(4, "big"))
 
@@ -195,28 +202,24 @@ def main(argv=None) -> int:
         cycle = rng.choice((X0 - 1, X0, rng.randrange(114)))
         cache = []
         for k in range(N_DLI):
-            e, _ = R.make_entry(rng, mem, rng.random() < 0.05,
-                                differ_p=0.03 if rng.random() < 0.8 else 0.3)
             # fewer steps, so that runs of DLIs fit
-            e[R.E_NSTEPS] = min(e[R.E_NSTEPS], rng.choice((4, 8, 16)))
-            e[R.E_NWRITES] = min(e[R.E_NWRITES], e[R.E_NSTEPS])
-            e[R.E_NNOTED] = min(e[R.E_NNOTED], e[R.E_NSTEPS])
-            e[R.E_NOTED:R.E_NOTED + e[R.E_NNOTED]] = bytes(
-                sorted(rng.sample(range(e[R.E_NSTEPS]), e[R.E_NNOTED])))
+            e, rec, _ = R.make_entry(rng, mem, rng.random() < 0.05, enc,
+                                     differ_p=0.03 if rng.random() < 0.8 else 0.3,
+                                     max_steps=rng.choice((4, 8, 16)))
             lab = label if rng.random() < 0.97 else LABEL ^ 4
             e[0:4] = lab.to_bytes(4, "big")
-            cache.append(e)
+            cache.append((e, rec))
         counters = [rng.getrandbits(31), rng.getrandbits(31)]
 
         w_st, w_inp, w_latch, w_mem = bytearray(st), bytearray(inp), bytearray(latch), bytearray(mem)
-        w_cache = [bytes(e) for e in cache]
+        w_cache = [(bytearray(e), rec) for e, rec in cache]
         got_n, why = model(w_st, w_cache, w_inp, w_latch, w_mem, line, cycle)
 
         c.write(R.GUEST, bytes(mem))
         c.write(R.LATCH, bytes(latch))
         c.write(R.PI, bytes(inp))
         c.write(R.STATE, bytes(st))
-        c.write(R.CACHE, b"".join(bytes(e) for e in cache))
+        c.write(R.CACHE, b"".join(bytes(e) for e, _ in cache))
         c.write(R.C_REPLAYED, counters[0].to_bytes(4, "big") + counters[1].to_bytes(4, "big"))
         regs = {r: rng.getrandbits(32) for r in R.REGS}
         for r, v in regs.items():
@@ -237,7 +240,7 @@ def main(argv=None) -> int:
                          (counters[1] + got_n).to_bytes(4, "big"))
         for name, at_, want in (("the state", R.STATE, w_st), ("the input", R.PI, w_inp),
                                 ("the latch", R.LATCH, w_latch), ("guest memory", R.GUEST, w_mem),
-                                ("the cache", R.CACHE, b"".join(w_cache)),
+                                ("the cache", R.CACHE, b"".join(e for e, _ in w_cache)),
                                 ("the counters", R.C_REPLAYED, want_counters)):
             g = c.read(at_, len(want))
             if bytes(g) != bytes(want):

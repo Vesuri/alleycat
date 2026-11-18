@@ -858,7 +858,8 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      each cacheable handler whole on the host 6502 core from random memory and registers: the
      accesses its code logs never pass its bound, the most of them reach it, and its chip
      accesses are stores to the registers above, with a plant (each bound one less).
-     `make test-present` checks the replay (`rt_dli_replay`) on the host 68000 core against
+     `make test-present` checks the replay (`rt_dli_replay`, with the entry's code that
+     `dlicode.cpp` writes) on the host 68000 core against
      this contract, with plants (`tests/dli_replay_diff.py`), and the loop that replays the
      DLIs due (`rt_dli_run`) against `dliEvalTo`'s path (`tests/dli_run_diff.py`). On the A500, a build with
      `DLI_CACHE_CHECK` runs the handler after each replay from the same state and compares the

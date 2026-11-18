@@ -333,24 +333,32 @@ its timed entry, are loud stops.
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
 (6 bytes: the host address, the byte, read or store). Each DLI of the frame, by its index, keeps
 its handler's last run: the log (up to 32 entries) and the steps it appended (up to 48), with
-PresentInput.at after them. A DLI whose handler is the entry's and whose logged reads all find
-their byte in guest memory replays the entry instead of running (`rt_dli_replay`, entries.s:
-the steps, the registers their writes leave into the latch and the input's registers, the noted
-steps, then the logged stores). Otherwise it runs and its log and steps replace the entry; a run
-whose steps do not fit leaves none. The DLIs due at an access replay in one loop in entries.s
+PresentInput.at after them, the registers the writes leave, the noted steps' indexes, and the
+entry's replay as 68000 code (`dlicode.cpp`: each read a compare of its byte, then the steps'
+room; each step an immediate move after the input's, each register an immediate store to the
+latch and the input's registers, PresentInput.at, then the logged stores). A run leaves the code
+for later (`dliCodeLater`: a jump to entries.s's `rt_dli_code`, which compares the reads from
+the entry's own and, when they find their bytes, has `rt_dli_encode` write the code and runs
+it), so that a DLI whose reads change at every frame pays no code. A DLI whose handler is the
+entry's replays the entry instead of running (entries.s's REPLAY, in `rt_dli_replay` and
+`rt_dli_run`): the code returns at the first read that does not find its byte, or steps that do
+not fit, with nothing changed; else REPLAY adds the noted steps. Otherwise the DLI runs and its
+log and steps replace the entry; a run whose steps do not fit leaves none. The entries take
+58 KB (32 of 1,836 bytes: the code of the most a run can log and append). The DLIs due at an access replay in one loop in entries.s
 (`rt_dli_run`, before `dliEvalTo`'s own): it checks once, at the first due DLI, what no replay
 changes (the bound, the top taken, the jump registers against the input's, the label), and per
-DLI its line, NMIEN, VDSLST, the room and the entry's handler; the first that fails leaves the
+DLI its line (a byte compare with the last line due), NMIEN, VDSLST (a word compare), the room
+and the entry's handler; the first that fails leaves the
 rest to `dliEvalTo`. The report's `replayed` counts the replays. Built with
-`make DLI_CACHE=-DDLI_CACHE_CHECK` (after removing `obj/dlieval.o`, `obj/entries.o` and
-`obj/main.o`), every replay is undone and checked against the handler's run from the same state:
+`make DLI_CACHE=-DDLI_CACHE_CHECK` (after removing `obj/dlieval.o`, `obj/dlicode.o`,
+`obj/entries.o` and `obj/main.o`), every replay is undone and checked against the handler's run from the same state:
 the steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores.
-The report's `checked` and `differed` count them. `-DDLI_CACHE_PLANT` leaves each replay's
+The report's `checked` and `differed` count them. `-DDLI_CACHE_PLANT` makes each entry's code leave
 PresentInput.at one cycle late, which must make them differ; `-DDLI_CACHE_OFF` runs every DLI,
-for a matched measurement. MEASURED (the check build on the A500): the alley to 600 frames
-after play, 14,300 replays checked, none differed, and the plant, to 710 frames after play,
-17,050 of 17,050 differed; the title (`$5ABA`) through `make profile`'s window, 308 checked,
-none differed, and the plant 312 of 312.
+for a matched measurement. MEASURED (the check build on the A500): the title (`$5ABA`) through
+`make profile`'s window, 303 replays checked, none differed, and the plant 303 of 303. The
+check build does not reach the alley with `make profile`'s input, the build before the entries'
+code neither: the title, its main code near starved, does not take START.
 
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
 the copper list requests one at its scanline, and `rt_level3` runs `rt_dli_service`. When NMIEN
@@ -582,11 +590,18 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 5. `tests/dli_record_diff.py`: entries.s's `dli_record` (the DLIs' timed entries, which append
    their steps) on the host 68000 core against the library's `rt_present_dli_w`, the whole
    PresentInput byte for byte, with twelve plants. `tests/dli_replay_diff.py`: `rt_dli_replay`
-   on the host 68000 core against the cache's contract (T17 point 5): a read that differs or
-   steps that do not fit change nothing, else the steps, the latch, the registers, the noted
-   steps with their overflow, the cycles and the stores; with ten plants.
+   on the host 68000 core, with each entry's code written by `dlicode.cpp` built for the host,
+   against the cache's contract (T17 point 5): a read that differs or steps that do not fit
+   change nothing, else the steps, the latch, the registers, the noted steps with their
+   overflow, the cycles and the stores, and nothing past the input; half the entries with their
+   code for later, written (by a stub of `rt_dli_encode` that changes the registers C may) when
+   the reads find their bytes, else not. Nineteen plants, eleven in `dlicode.cpp` (a read's
+   compare, a far and a near miss's branch, the room, the steps' count and moves, the latch, the
+   registers, the cycles, the stores, the later code's entry) and eight in entries.s (REPLAY's
+   miss, `rt_dli_code`'s compare, its hit, the registers around `rt_dli_encode`, the noted
+   steps' limit, base and part, d2 kept).
    `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the
-   input, the latch, guest memory and the counts, with eleven plants.
+   input, the latch, guest memory and the counts, with sixteen plants.
    `tests/place_cache_diff.py`: `placeDlis`' cache against `present.cpp` built with
    `PLACE_CACHE_OFF`, over 300 random walks of 13 or more frames each: a frame again, over a
    changed walk, with a DLI's first cycle, a step's cycles or the top's DMACTL or HSCROL
