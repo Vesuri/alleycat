@@ -230,8 +230,14 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         `setColours` 1,746 cycles a call before and 1,438 after, `emitCopper` with them 87,700
         and 73,100; `buildSprites` 49,400 and 40,800 (`pmSegments` 19,900 and 13,900), and the
         split 17,400 when it runs (one call of the window's three). On the title, 4 calls a
-        list in both, `emitCopper` 23,900 and 21,800. Next in the alley: the recoloured
-        frame's own costs (`emitCopper`'s 32,000, `buildSprites`' 24,500 with the split, and
+        list in both, `emitCopper` 23,900 and 21,800. Done: `buildSprites` places the lines
+        between two bands of the registers they read in a function of its own (`spanLines`),
+        reads a line's PM bytes before it scans (`pmScan` only past an empty line), and takes
+        the segments at a data line where one starts. MEASURED by `make profile`'s title,
+        windows of 4 rebuilds each (204 and 234 data lines): the lines' loop with its scans
+        1,935 cycles a data line before and 1,330 after, `pmScan` called 208 and 76 times; the
+        alley's rebuilds, with no data lines, 46,600 and 45,500 a call. Next in the alley: the
+        recoloured frame's own costs (`emitCopper`'s 32,000, `buildSprites`' 24,500 with the split, and
         `setColours`' 16 colour bytes, 480 cycles of a call), the DLIs' replay (1,521 cycles a DLI: its 5 reads, 3.5 writes and
         fixed loads and checks), the unchanged frame's compare (`placeDlis` 16,100 cycles a
         call, 8,200 of them its steps', which the replays could vouch for; `build`'s own
