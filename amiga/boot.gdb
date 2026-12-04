@@ -25,15 +25,15 @@ define alleycat_state
   eval "dump binary memory %s/%s.bin %u %u", $dumpdir, $arg0, $g, $g + 0x10000
 end
 
-# the presenter (runtime.h): PresentTarget's planesChip at 4, copperChip[3] at 20 and spritesChip[3]
-# at 44 (8 blocks of 484 words each), the planes 3 x kPresentPlane bytes (30,240); PresentStats'
-# frames at 0, converted at 4, dlis at 10 and shown at 18; the list's DLI scanlines to
+# the presenter (runtime.h, present.cpp asserts the offsets): PresentTarget's listPlanesChip[3]
+# at 16, copperChip[3] at 40 and spritesChip[3] at 64 (8 blocks of 484 words each), the list's
+# planes 3 x kPresentPlane bytes (30,240); PresentStats' frames at 0, converted at 4, dlis at 10 and shown at 18; the list's DLI scanlines to
 # present-<name>-dlicount.bin and -dlilines.bin
 define alleycat_present
   set $shown = *(unsigned short *)((char *)&g_presentStats + 18)
-  set $cop = *(unsigned int *)((char *)&g_present + 20 + 4 * $shown)
-  set $planes = *(unsigned int *)((char *)&g_present + 4)
-  set $spr = *(unsigned int *)((char *)&g_present + 44 + 4 * $shown)
+  set $cop = *(unsigned int *)((char *)&g_present + 40 + 4 * $shown)
+  set $planes = *(unsigned int *)((char *)&g_present + 16 + 4 * $shown)
+  set $spr = *(unsigned int *)((char *)&g_present + 64 + 4 * $shown)
   printf "ALLEYCAT_PRESENT %s copper=%u planes=%u sprites=%u frames=%u converted=%u requests=%u dlis=%u vblanks=%u\n", $arg0, $cop, $planes, $spr, *(unsigned int *)&g_presentStats, *(unsigned int *)((char *)&g_presentStats + 4), *(unsigned short *)((char *)&g_presentStats + 10), *(unsigned int *)&g_dliCount + *(unsigned int *)&g_dliEvaluated, *(unsigned int *)&g_vbiCount
   eval "dump binary memory %s/present-%s-copper.bin %u %u", $dumpdir, $arg0, $cop, $cop + 8192
   eval "dump binary memory %s/present-%s-planes.bin %u %u", $dumpdir, $arg0, $planes, $planes + 30240

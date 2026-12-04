@@ -18,6 +18,7 @@ extern "C" uint8_t rt_pm_dirty;
 alignas(4) uint8_t rt_dirty[0x2000];
 
 static uint8_t s_planes[3 * kPresentPlane];
+alignas(4) static uint8_t s_listPlanes[kPresentLists][3 * kPresentPlane];
 static uint16_t s_copper[kPresentLists][kPresentCopperWords];
 static uint16_t s_sprites[kPresentLists][kPresentSprites * kPresentSpriteWords];
 
@@ -25,15 +26,16 @@ extern "C" void rt_stop_service(const char*) { __builtin_trap(); }
 
 extern "C" {
 // the stand-in chip addresses
-extern const uint32_t present_planes_chip = 0x20000;
+extern const uint32_t present_planes_chip[kPresentLists] = {0x40000, 0x48000, 0x50000};
 extern const uint32_t present_copper_chip[kPresentLists] = {0x10000, 0x14000, 0x18000};
 extern const uint32_t present_sprites_chip[kPresentLists] = {0x30000, 0x34000, 0x38000};
 
 void present_init()
 {
     g_present.planes = s_planes;
-    g_present.planesChip = present_planes_chip;
     for (int i = 0; i < kPresentLists; i++) {
+        g_present.listPlanes[i] = s_listPlanes[i];
+        g_present.listPlanesChip[i] = present_planes_chip[i];
         g_present.copper[i] = s_copper[i];
         g_present.copperChip[i] = present_copper_chip[i];
         g_present.sprites[i] = s_sprites[i];
@@ -52,6 +54,8 @@ void present_memory(const uint8_t* ram, int markAll)
         memset(rt_dirty, 0xFF, sizeof rt_dirty);
 }
 void present_mark(uint16_t a) { rt_dirty[a >> 3] = 0xFF; }
+// a pacing wait (clock.cpp's rt_clock_wait): PM memory as the pass left it
+void present_pm_wait() { presentPmWait(); }
 uint8_t present_marked(uint16_t a) { return rt_dirty[a >> 3]; }
 void present_top(const uint8_t* latch)
 {
@@ -156,7 +160,7 @@ void present_placed(uint32_t* out)
     out[1] = g_presentStats.placedKept;
     out[2] = g_presentStats.placedFrames;
 }
-const uint8_t* present_planes() { return s_planes; }
+const uint8_t* present_planes(int list) { return s_listPlanes[list]; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }
 const uint16_t* present_sprites(int list) { return s_sprites[list]; }
 // frames, converted, changes, dlis, copper words of list 0 and 1, recoloured, unchanged, sprite

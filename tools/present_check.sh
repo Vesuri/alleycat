@@ -205,6 +205,10 @@ PY
 	fi
 }
 plant() { job "plant-$1" plant_run "$@"; }
+plant list-planes '        stale[k] = 0;' '        s_planesStale[0][k] = s_planesStale[1][k] = s_planesStale[2][k] = 0;'
+plant pm-snap 's_pmBase = s_pmSnap;' 's_pmBase = rt_guest + 0xA000;'
+plant pm-snap-marks 'marks[k >> 1] = 0xFF;' '(void)marks;'
+plant pm-live-marks 'p[k] = 0xFFFFFFFF;' 'p[k] = 0;'
 plant mode2-glyph 'p1[b] = (uint8_t)~g;' 'p1[b] = g;'
 plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (uint8_t)((c[2] & 0xF0) | (c[3] & 0x0F));'
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'

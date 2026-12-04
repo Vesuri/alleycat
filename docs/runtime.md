@@ -234,6 +234,7 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   between them, where the registers are the guest's (`a5` 0, `a3` the limit, A and X, C in X).
   An interrupt inside C code would take C's `a3` and `a5` for the guest's, fold a pointer into
   guest time and lower C's `a3` (MEASURED: the title's first spin did, before the loop).
+- **The wait** also hands the presenter PM memory as the pass left it ("The presenter").
 - **Unpaced screens.** Where no wait has run for 4 VBIs, the VBI sets guest time to real time;
   the first wait of a paced screen does the same. Without this, the screens without a row,
   which wait on RTCLOK at the 68000's speed, ran guest time 3.5 times ahead of real time on the
@@ -458,8 +459,17 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   (the top); each DLI's steps, up to 32 DLIs and 1,536 steps a frame: its jumps (the registers
   changed outside DLIs since the last), then its handler's writes and WSYNCs at their cycles
   with runs between them; main code's HPOS and SIZE writes, up to 255; and the guest memory at
-  the build. More is a stop.
-- **The display:** three lowres bitplanes, one 42-byte slot per Atari scanline 8–247 at Amiga
+  the build, except PM memory when a pacing wait came since the last build: then PM memory as
+  the last wait found it (`presentPmWait`, from `rt_clock_wait`, its changes marked), so that a
+  frame shows a pass's redraw of the players complete, never in part. MEASURED on the title
+  before it, in atari800's trace: the cat's two players are redrawn by two loops a few scanlines
+  apart, and an Amiga frame that ended between them showed one player new and the other old.
+  With no wait since, guest memory, which is newer (every PM page marked when the last build
+  read the wait's). More is a stop.
+- **The display:** three lowres bitplanes, each copper list its own (the conversions write
+  planes of their own in any memory, and a list built takes the slots converted since its last
+  build, `copyPlanes`, before it shows, so the planes on show are never written: the scrolled
+  bytes and BPLCON1's delay change together, at the vertical blank), one 42-byte slot per Atari scanline 8–247 at Amiga
   line 44 + s − 8 covering frame x 24–359 (atari800's frame holds 0 outside it, MEASURED), a
   modulo of 0, BPLCON0 `$3201`, the window from DIWSTRT `$81` to DIWSTOP `$..D1`. The colour
   indexes: 0 COLBK (the border too on the A500's OCS; ECSENA and BPLCON3's BRDRBLNK, `$0C20`,
@@ -578,7 +588,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   and PRIOR's, and the colours' without a band that repeats its register's value
   (`splitBands`), and split again only when `placeDlis` fills them anew or the frame is
   walked. A MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
-  window's first pixel (INFERRED; the checks print the most, 8). Three lists: a frame is built into the one the copper neither runs nor ran before
+  window's first pixel (INFERRED; the checks print the most, 8). Three lists, each with its
+  planes and sprite blocks: a frame is built into the one the copper neither runs nor ran before
   the last change, and shows from the next vertical blank (COP1LC).
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
@@ -622,7 +633,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    under player 3's count as on the pixel (the presenter clears them there). A frame with
    the playfield over a player changed to the background, marked alone, shows the player and
    equals a fresh build, as does the same change built into another list and the frame then
-   recoloured into the first (at least one frame a run that has one). `pm-121-all`'s frame, on the love
+   recoloured into the first, its planes and sprites (at least one frame a run that has one).
+   The pacing waits' PM memory: after a wait, the sprites show PM memory as the wait found it,
+   the stores since left out; with no wait since the last build, guest memory; the changes
+   between two waits, and the stores left out once a build reads guest memory again, rebuild
+   them. `pm-121-all`'s frame, on the love
    screen (VSCROL), is built with the sprites alone (`presentSpritesFor`) and compared on the
    pixels `pm.bin` says a player or missile covers. Each state then again with the A500's
    steps, which must not stop; their colour bytes and objects that differ from atari800's are
@@ -653,7 +668,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Forty-five plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+6. Forty-nine plants, each of which must fail: a list's planes left stale by another list's
+   copy, the waits' PM memory not read, its changes not marked, and the stores left out not
+   marked back on guest memory; mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour
    change taken for none, the bands split again only on a walk, a repeated colour band split
    as a change, COLBK's change below the top never moved, a register's colours cut to the

@@ -177,3 +177,4 @@ const char* pace_call(int which, uint32_t a, uint32_t b, uint32_t c, uint32_t d,
     return s_stop;
 }
 }
+void presentPmWait() {}

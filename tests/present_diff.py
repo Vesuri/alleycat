@@ -326,7 +326,7 @@ class Lib:
         L.present_sprites.restype = ctypes.POINTER(ctypes.c_uint16)
         L.present_sprites_for.restype = ctypes.c_char_p
         self.L = L
-        self.planes_chip = ctypes.c_uint32.in_dll(L, "present_planes_chip").value
+        self.planes_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_planes_chip"))
         self.copper_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_copper_chip"))
         self.sprites_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_sprites_chip"))
 
@@ -378,10 +378,10 @@ class Lib:
         return res
 
     def reader(self, list_=0):
-        planes = bytes(self.L.present_planes()[0:3 * PLANE])
+        planes = bytes(self.L.present_planes(list_)[0:3 * PLANE])
         cop = words_bytes(self.L.present_copper(list_), 4096)
         spr = words_bytes(self.L.present_sprites(list_), 8 * SPRITE_WORDS)
-        pc, cc, sc = self.planes_chip, self.copper_chip[list_], self.sprites_chip[list_]
+        pc, cc, sc = self.planes_chip[list_], self.copper_chip[list_], self.sprites_chip[list_]
 
         def read(a, n):
             for base, mem in ((pc, planes), (cc, cop), (sc, spr)):
@@ -574,6 +574,7 @@ def main():
                             f"presented from scratch")
         elif spr1 != spr0:
             pm_changed[0] += 1
+            failures += pm_wait_check(lib, state, ram, pram, inp, spr0, spr1)
         elif dma and spr0 and any(pram[a] != ram[a] for a in range(0xA400 + 8, 0xA400 + 248)):
             failures.append(f"{state}: PM memory changed on the lines player 0 shows, and the "
                             f"sprites did not")
@@ -780,8 +781,9 @@ def unmask_check(lib, state, ram, inp, recs, failures):
             failures.append(f"{state}: with the playfield over the player at row {y}, x {x} "
                             f"changed, the player does not show there")
         # the same change built into another list, then the frame recoloured into the first:
-        # it converts nothing, and its sprites, masked against the planes before the change,
-        # must be masked again
+        # it converts nothing, but takes the planes the other list's build converted (each list
+        # has its own), and its sprites, masked against the planes before the change, must be
+        # masked again
         lib.present(ram, inp, True, 0)
         lib.L.present_memory(buf, 0)
         lib.L.present_mark(a)
@@ -792,13 +794,54 @@ def unmask_check(lib, state, ram, inp, recs, failures):
         why = why or lib.present(bytes(mram), rinp, True, 0)
         if why:
             failures.append(f"{state}: the playfield over a player changed in another list: {why}")
-        elif got[3] != lib.decode(0)[3]:
-            failures.append(f"{state}: with the playfield over a player changed in another list, "
-                            f"the recoloured frame's sprites differ from those presented from "
-                            f"scratch")
+        else:
+            fresh = lib.decode(0)
+            if got[0] != fresh[0]:
+                failures.append(f"{state}: with the playfield over a player changed in another "
+                                f"list, the recoloured frame's playfield differs from one "
+                                f"presented from scratch")
+            elif got[3] != fresh[3]:
+                failures.append(f"{state}: with the playfield over a player changed in another "
+                                f"list, the recoloured frame's sprites differ from those "
+                                f"presented from scratch")
         lib.present(ram, inp, True)
         return True
     return False
+
+
+def pm_wait_check(lib, state, ram, pram, inp, spr0, spr1):
+    """The pacing waits' PM memory (presentPmWait), with PM memory ram's (sprites spr0) and
+    pram's (spr1): a build after a wait shows PM memory as the wait found it, the stores since
+    left out; a build with no wait since the last shows guest memory; the changes between two
+    waits rebuild the sprites, and so do the stores left out once a build reads guest memory
+    again. Returns the failures."""
+    def store(mem, old):        # main code's stores, marked (T9)
+        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mem))
+        lib.L.present_memory(buf, 0)
+        for a in range(0xA300, 0xA800):
+            if mem[a] != old[a]:
+                lib.L.present_mark(a)
+
+    def sprites(what, want):
+        why = lib.run(inp)
+        if why:
+            return [f"{state}: {what}: {why}"]
+        return [] if lib.decode()[3] == want else [f"{state}: {what}: the sprites differ"]
+    out = []
+    lib.present(ram, inp, True)
+    lib.L.present_pm_wait()
+    store(pram, ram)
+    out += sprites("PM memory changed after a pacing wait, built", spr0)
+    lib.L.present_pm_wait()
+    out += sprites("then another wait, nothing stored, built", spr1)
+    store(ram, pram)
+    out += sprites("then PM memory changed, built with no wait since", spr0)
+    lib.L.present_pm_wait()
+    store(pram, ram)
+    out += sprites("then a wait and PM memory changed, built", spr0)
+    out += sprites("then built again with no wait since", spr1)
+    lib.present(ram, inp, True)
+    return out
 
 
 def mark_targets(ram, top):

@@ -21,10 +21,12 @@ const uint32_t kSpritesSize = kPresentSprites * kPresentSpriteWords * 2;
 // the list shown until the first frame: no planes, a black border, every sprite at an empty
 // block (its control words 0)
 const int kBlankWords = 2 * 2 * kPresentSprites + 10;
-// the planes, the copper lists, each list's sprite blocks, the blank list and its empty block
-const uint32_t kChipSize = kPlanesSize + kPresentLists * (kCopperSize + kSpritesSize) +
+// each list's planes, the copper lists, each list's sprite blocks, the blank list and its empty
+// block; the planes the presenter converts into are in any memory
+const uint32_t kChipSize = kPresentLists * (kPlanesSize + kCopperSize + kSpritesSize) +
                            kBlankWords * 2 + 4;
 uint8_t* s_chip = 0;
+uint8_t* s_planes = 0;
 uint16_t* s_blank = 0;
 
 }  // namespace
@@ -34,13 +36,23 @@ bool displayAlloc()
     s_chip = (uint8_t*)AllocMem(kChipSize, MEMF_CHIP | MEMF_CLEAR);
     if (!s_chip)
         return false;
-    g_present.planes = s_chip;
-    g_present.planesChip = (uint32_t)s_chip;
+    s_planes = (uint8_t*)AllocMem(kPlanesSize, MEMF_ANY | MEMF_CLEAR);
+    if (!s_planes) {
+        FreeMem(s_chip, kChipSize);
+        s_chip = 0;
+        return false;
+    }
+    g_present.planes = s_planes;
     for (int i = 0; i < kPresentLists; i++) {
-        g_present.copper[i] = (uint16_t*)(s_chip + kPlanesSize + i * kCopperSize);
+        g_present.listPlanes[i] = s_chip + i * kPlanesSize;
+        g_present.listPlanesChip[i] = (uint32_t)g_present.listPlanes[i];
+    }
+    uint8_t* copper = s_chip + kPresentLists * kPlanesSize;
+    for (int i = 0; i < kPresentLists; i++) {
+        g_present.copper[i] = (uint16_t*)(copper + i * kCopperSize);
         g_present.copperChip[i] = (uint32_t)g_present.copper[i];
     }
-    uint8_t* sprites = s_chip + kPlanesSize + kPresentLists * kCopperSize;
+    uint8_t* sprites = copper + kPresentLists * kCopperSize;
     for (int i = 0; i < kPresentLists; i++) {
         g_present.sprites[i] = (uint16_t*)(sprites + i * kSpritesSize);
         g_present.spritesChip[i] = (uint32_t)g_present.sprites[i];
@@ -80,4 +92,7 @@ void displayFree()
     if (s_chip)
         FreeMem(s_chip, kChipSize);
     s_chip = 0;
+    if (s_planes)
+        FreeMem(s_planes, kPlanesSize);
+    s_planes = 0;
 }

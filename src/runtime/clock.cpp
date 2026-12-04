@@ -315,6 +315,7 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     static const uint32_t ks[3] = {kKAlley, kKRoom, kKTitle};
     static const uint16_t rs[3] = {kRAlley, kRRoom, kRTitle};
     uint32_t k16 = ks[row];
+    presentPmWait();
     clockFold(a5, k16);
     rt_coll_next = 0;
     g_k16 = k16;

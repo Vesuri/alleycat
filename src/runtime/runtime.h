@@ -303,11 +303,13 @@ const int kPresentSprites = 8;
 const int kPresentSpriteWords = 2 + 2 * kPresentLines + 2;
 // Main code's HPOS and SIZE writes a frame holds (MEASURED: at most 104, random-121).
 const int kPresentPmWrites = 255;
-// Where the presenter writes: the planes (three of kPresentPlane bytes, contiguous) and the
-// copper lists, with their chip addresses (the platform's).
+// Where the presenter writes: the planes it converts into (three of kPresentPlane bytes,
+// contiguous, any memory), each copper list's own planes (the same, which the list shows), the
+// copper lists and their sprites, with their chip addresses (the platform's).
 struct PresentTarget {
     uint8_t* planes;
-    uint32_t planesChip;
+    uint8_t* listPlanes[kPresentLists];
+    uint32_t listPlanesChip[kPresentLists];
     uint16_t* copper[kPresentLists];
     uint32_t copperChip[kPresentLists];
     uint16_t* sprites[kPresentLists];   // kPresentSprites blocks of kPresentSpriteWords each
@@ -448,6 +450,9 @@ void presentPmVbi(uint8_t reg, uint8_t value);
 // The runtime wrote guest memory that may be PM memory (SIOV): every page's sprites built again
 // (rt_pm_dirty, which rt_pm_store marks for main code's stores)
 void presentPmMemory();
+// A pacing wait (clock.cpp): PM memory as main code's pass left it, which the next build's
+// sprites read (its changes marked), so that a frame shows no redraw in part.
+void presentPmWait();
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
 // The sprites alone into copper list `list` and its sprite blocks, with the walk's lines as

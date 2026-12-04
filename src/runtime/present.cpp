@@ -21,7 +21,8 @@
 //   the line after the later DLI's.
 // - One slot of three bitplanes per Atari scanline 8-247, 42 bytes a plane (Atari pixels
 //   24-359): slot n is Amiga line 44 + n, so the copper sets the plane pointers once and the
-//   modulo is 0. A normal line's 40 bytes are bytes 1-40.
+//   modulo is 0. The conversions write planes of their own; each copper list has its planes,
+//   which take the slots converted since its last build before it shows (copyPlanes). A normal line's 40 bytes are bytes 1-40.
 // - HSCROL (modes 2 and 4 at normal width, ANTIC's 48 bytes a line): byte b holds character
 //   b + 3 - HSCROL / 4, and BPLCON1 delays the line by 2 x (HSCROL % 4) pixels, a copper MOVE
 //   where it changes. The playfield shows within the normal width (frame x 32-351, as atari800
@@ -78,6 +79,11 @@
 extern "C" uint8_t rt_chip_latch[0x50] __attribute__((aligned(2)));
 
 PresentTarget g_present = {};
+// amiga/boot.gdb reads the lists' planes, copper and sprites at these offsets (32-bit pointers)
+static_assert(sizeof(void*) != 4 || (offsetof(PresentTarget, listPlanesChip) == 16 &&
+                                     offsetof(PresentTarget, copperChip) == 40 &&
+                                     offsetof(PresentTarget, spritesChip) == 64),
+              "PresentTarget's layout, as amiga/boot.gdb reads it");
 PresentInput g_presentIn[2] = {};
 PresentInput* rt_present_cur = &g_presentIn[0];
 // entries.s's dli_record (PI_*)
@@ -1029,11 +1035,19 @@ inline uint16_t charBase(uint8_t mode, uint8_t chbase)
 // hold while it is the same.
 uint32_t s_planeGen = 1;
 
+// Each list's slots whose planes are not yet the converted planes', a bit a slot (bit s & 31 of
+// long s >> 5): a conversion sets them for every list, and a list built takes them (copyPlanes)
+// before it shows.
+uint32_t s_planesStale[kPresentLists][(kPresentLines + 31) / 32];
+
 // The `h` scanlines of a mode line from slot `first` (h already cut at the display's end).
 void convert(int first, int h, const Line& key)
 {
     uint8_t* p0 = g_present.planes + first * kPresentBytes;
     s_planeGen++;
+    for (int s = first; s < first + h; s++)
+        for (int l = 0; l < kPresentLists; l++)
+            s_planesStale[l][s >> 5] |= 1UL << (s & 31);
     g_presentStats.converted += (uint32_t)h;
     if (key.mode == 0) {
         for (int p = 0; p < 3; p++) {
@@ -1274,10 +1288,18 @@ inline bool pmAny(const uint8_t* p)
 {
     return ((P ? p[0x400] | p[0x500] | p[0x600] | p[0x700] : 0) | (M ? p[0x300] : 0)) != 0;
 }
+// PM memory as main code left it at its last pacing wait, laid out as page $A0 ($A300-$A7FF
+// used), and where buildSprites reads PM memory: there when it was taken since the last build,
+// else in guest memory (presentBuild).
+alignas(4) uint8_t s_pmSnap[0x800];
+bool s_pmFresh = false;     // taken since the last build
+bool s_pmSnapped = false;   // the last build read it
+const uint8_t* s_pmBase = 0;
+
 template <bool P, bool M>
 int pmScanOf(int s, int stop)
 {
-    const uint8_t* base = rt_guest + 0xA000;
+    const uint8_t* base = s_pmBase;
     const uint8_t* p = base + s;
     const uint8_t* end = base + stop;
     for (; p < end && ((unsigned long)p & 3); p++)
@@ -1459,6 +1481,24 @@ uint8_t rt_pm_dirty = 0xF8;     // PM pages main code wrote (bits 3-7, $A3-$A7):
 }
 void presentPmMemory() { rt_pm_dirty = 0xF8; }
 
+void presentPmWait()
+{
+    uint32_t* snap = (uint32_t*)(s_pmSnap + 0x300);
+    const uint32_t* g = (const uint32_t*)(rt_guest + 0xA300);
+    uint8_t* marks = rt_dirty + kPmGranules;
+    uint8_t pages = 0;
+    for (int k = 0; k < 0x500 / 4; k++) {
+        uint32_t v = g[k];
+        if (v != snap[k]) {         // its granule marked, as the store did that changed it
+            snap[k] = v;
+            marks[k >> 1] = 0xFF;
+            pages = (uint8_t)(pages | 1 << (3 + (k >> 6)));
+        }
+    }
+    rt_pm_dirty = (uint8_t)(rt_pm_dirty | pages);
+    s_pmFresh = true;
+}
+
 namespace {
 
 const uint8_t kPrior11 = 1, kPrior18 = 2;
@@ -1561,7 +1601,7 @@ __attribute__((noinline)) const char* placeBesideHalves(SpanCtx& c, uint16_t* ro
 // its own, its values in registers and c.
 __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
 {
-    const uint8_t* base = rt_guest + 0xA000;
+    const uint8_t* base = s_pmBase;
     const bool pl = c.pl, mi = c.mi;
     for (;;) {
         const uint8_t* pm = base + s;
@@ -1601,7 +1641,7 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
                 return;
             uint8_t b1 = (uint8_t)(1 << sp);
             if (used & b1) {        // a missile on a player's half (the halves come first)
-                int n = sp - 4;
+                int n = (sp - 4) & 3;   // sp is 4-7 here: only a half takes a sprite of them
                 displaced = (uint8_t)(displaced | 1 << n);
                 dh[n] = h;
                 dw[n] = word;
@@ -1692,7 +1732,7 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
 }
 
 // The sprite blocks of copper list `list`, and the frame's SPRxPOS moves (s_pos), from the
-// frame's registers, bands, main code's HPOS and SIZE writes, and PM memory now.
+// frame's registers, bands, main code's HPOS and SIZE writes, and PM memory (s_pmBase).
 const char* buildSprites(int list)
 {
     const PresentInput& in = *s_in;
@@ -2081,7 +2121,7 @@ const char* emitCopper(int list, bool on)
     MOVE(kBpl1mod, 0);
     MOVE(kBpl2mod, 0);
     for (int p = 0; p < 3; p++) {
-        uint32_t a = g_present.planesChip + (uint32_t)p * kPresentPlane;
+        uint32_t a = g_present.listPlanesChip[list] + (uint32_t)p * kPresentPlane;
         MOVE(kBpl1pth + 4 * p, a >> 16);
         MOVE(kBpl1pth + 4 * p + 2, a);
     }
@@ -2601,6 +2641,52 @@ const char* build(int list)
 }
 
 volatile bool s_abort = false;      // presentAbort
+int s_buildList = -1;               // the list presentBuild built into, if it built one
+
+// `n` bytes (even) from `src` to `dst`, both word-aligned and at the same offset from a long.
+void copyBytes(uint8_t* dst, const uint8_t* src, uint32_t n)
+{
+    if ((reinterpret_cast<unsigned long>(dst) & 2) && n) {
+        *(uint16_t*)dst = *(const uint16_t*)src;
+        dst += 2;
+        src += 2;
+        n -= 2;
+    }
+    uint32_t* d = (uint32_t*)dst;
+    const uint32_t* s = (const uint32_t*)src;
+    for (uint32_t k = n >> 2; k; k--)
+        *d++ = *s++;
+    if (n & 2)
+        *(uint16_t*)d = *(const uint16_t*)s;
+}
+
+// List `list`'s planes made the converted planes: its stale slots, copied in runs.
+void copyPlanes(int list)
+{
+    uint32_t* stale = s_planesStale[list];
+    uint8_t* to = g_present.listPlanes[list];
+    const uint8_t* from = g_present.planes;
+    int s = 0;
+    while (s < kPresentLines) {
+        if (!stale[s >> 5]) {
+            s = (s | 31) + 1;
+            continue;
+        }
+        if (!(stale[s >> 5] & (1UL << (s & 31)))) {
+            s++;
+            continue;
+        }
+        int e = s + 1;
+        while (e < kPresentLines && (stale[e >> 5] & (1UL << (e & 31))))
+            e++;
+        uint32_t off = (uint32_t)s * kPresentBytes, n = (uint32_t)(e - s) * kPresentBytes;
+        for (int p = 0; p < 3; p++)
+            copyBytes(to + p * kPresentPlane + off, from + p * kPresentPlane + off, n);
+        s = e;
+    }
+    for (int k = 0; k < (kPresentLines + 31) / 32; k++)
+        stale[k] = 0;
+}
 
 }  // namespace
 
@@ -2611,7 +2697,26 @@ const char* presentBuild(int list)
     s_npend = 0;
     s_abort = false;
     s_maskList = -1;
-    return build(list);
+    // PM memory as the last pacing wait left it, when one came since the last build: a pass's
+    // redraw complete. Else guest memory, which is newer; back from the snapshot, every PM page
+    // marked, as the marks cleared since were against it.
+    if (s_pmFresh) {
+        s_pmBase = s_pmSnap;
+        s_pmFresh = false;
+        s_pmSnapped = true;
+    } else {
+        if (s_pmSnapped) {
+            uint32_t* p = (uint32_t*)(rt_dirty + kPmGranules);
+            for (int k = 0; k < kPmLongs; k++)
+                p[k] = 0xFFFFFFFF;
+            rt_pm_dirty = 0xF8;
+        }
+        s_pmBase = rt_guest + 0xA000;
+        s_pmSnapped = false;
+    }
+    const char* why = build(list);
+    s_buildList = !why && g_presentStats.built ? list : -1;
+    return why;
 }
 
 void presentAbort() { s_abort = true; }
@@ -2625,6 +2730,11 @@ void presentConvert()
     if (s_abort)
         s_maskList = -1;
     maskSprites();
+    // the list built gets the planes as converted, before the platform shows it: the list
+    // the copper runs keeps its own
+    if (!s_abort && s_buildList >= 0)
+        copyPlanes(s_buildList);
+    s_buildList = -1;
 }
 
 int presentListDlis(int list, const uint8_t*& lines)
@@ -2644,6 +2754,7 @@ const char* presentSpritesFor(int list)
     s_sigValid = false;
     s_splitGen = 0;
     s_maskList = -1;
+    s_pmBase = rt_guest + 0xA000;
     const char* why = placeDlis(*s_in, s_band, s_nband);
     if (!why)
         why = buildSprites(list);
