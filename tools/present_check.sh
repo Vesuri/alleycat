@@ -42,7 +42,7 @@ build build/present/libpresent.dylib src/runtime/present.cpp ||
 # (reference/states.txt)
 TAPES="attract:attract.txt:pm-attract: keys:keys.txt:pm-keys: random-106:random-106.txt:pm-106:
 random-121:random-121.txt:pm-121-wide,pm-121-miss:pm-121-all random-275:random-275.txt:pm-275:
-random-347:random-347.txt:pm-347:"
+random-347:random-347.txt:pm-347,pm-347-overlap,pm-347-weeds:"
 
 reference() { # DIR STOPS INPUT [refrun options]: refrun with the traces, unless DIR holds its
 	# last state already
@@ -231,8 +231,13 @@ plant pm-missile-bits '((d & 2) ? ones << (16 - px) : 0)' '((d & 1) ? ones << (1
 plant pm-scan-missiles 'if (!(g0 | g1 | g2 | g3 | m)) {' 'if (!(g0 | g1 | g2 | g3)) {'
 plant pm-double-half 'put(4, 3, (uint16_t)(c.ph[2] + 16), s_quad[g2 & 15]);' 'put(4, 3, (uint16_t)(c.ph[2] + 18), s_quad[g2 & 15]);'
 plant pm-kept-moves 's_npos = keep.npos;' 's_npos = 0;'
-plant pm-kept-dirty 'if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig) {' 'if (keep.valid && nsig == keep.nsig) {'
+plant pm-kept-dirty 'if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig &&' 'if (keep.valid && nsig == keep.nsig &&'
 plant pm-main-cycle 'if (cycle >= kDrawCycle)' 'if (cycle >= kDrawCycle + 100)'
+# PRIOR $18: the players under PF0 and PF1 (maskSprites); prior18 draws it as $11
+plant prior18 'if (c.prior == kPrior18) {' 'if (false) {'
+plant mask-x 'uint16_t f = pf01(line, k->h - 0x80 - delay);' 'uint16_t f = pf01(line, k->h - 0x81 - delay);'
+plant mask-keep '(!keep.masked || (keep.planeGen == s_planeGen && s_npend == 0))' '(true)'
+plant mask-gen 'keep.planeGen == s_planeGen && s_npend == 0' 's_npend == 0'
 # the DLIs' timing and placement
 plant time-wsync 'kWsyncCycle = 106' 'kWsyncCycle = 105'
 plant time-refresh 'kRefresh = 9' 'kRefresh = 8'

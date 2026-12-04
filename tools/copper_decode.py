@@ -118,7 +118,8 @@ def frame(read, start):
     """The frame: (rgb, index, coper, sprites) with rgb, index and sprites lists of H rows of W
     values: index -1 in the border, 17-31 where a sprite shows (its colour register); sprites the
     bits of the sprites with a pixel there (bit n sprite n, front or not, and bit 8 + n when
-    that pixel is colour 3); the copper interrupt requests as frame rows."""
+    that pixel is colour 3); the copper interrupt requests as frame rows. frame.playfield then
+    holds the playfield's own colour index of each pixel, as index without the sprites."""
     moves, coper = copper(read, start)
     regs = {}
     by_line = {}
@@ -147,7 +148,7 @@ def frame(read, start):
         sprites.append(sprite_lines(read, regs[hi] << 16 | regs[lo], mp, n))
     if regs.get(BPLCON2) != 0x0024:
         raise DecodeError(f"BPLCON2 {regs.get(BPLCON2)}: the sprites' priority is not $0024")
-    rgb, index, cover = [], [], []
+    rgb, index, cover, playfield = [], [], [], []
     for y in range(H):
         line = TOP + y
         for reg, v in by_line.get(line, []) if line >= TOP else []:
@@ -179,6 +180,7 @@ def frame(read, start):
                     c |= ((data[p][d >> 3] >> (7 - (d & 7))) & 1) << p
             rrow[X0 + x] = colours[c]
             irow[X0 + x] = c
+        prow = list(irow)
         for sn in range(7, -1, -1):         # sprite 0 last: in front
             got = sprites[sn].get(line)
             if not got:
@@ -198,4 +200,6 @@ def frame(read, start):
         rgb.append(rrow)
         index.append(irow)
         cover.append(srow)
+        playfield.append(prow)
+    frame.playfield = playfield
     return rgb, index, [line - TOP for line in coper], cover

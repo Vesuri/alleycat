@@ -23,7 +23,8 @@ and missiles as GTIA drew them, with the objects on each colour clock):
      atari800's byte (GTIA ignores bit 0);
    - the 12-bit colours: the copper's, against kAtariPalette of atari800's byte;
    and the objects on each pixel of the window, the sprites' as the
-   presenter maps them, against pm.bin's: the sprite words and positions. A copper line may
+   presenter maps them, against pm.bin's: the sprite words and positions (under PRIOR $18 none
+   where the planes show PF0 or PF1 and a player is among them, as atari800 draws it). A copper line may
    hold no more than MOVE_BUDGET MOVEs after its WAIT in the display.
 5. The marks (T9): a second frame with no marks converts nothing and builds nothing; a marked
    screen byte or glyph converts again the slots that show it, and the frame equals one
@@ -34,6 +35,11 @@ and missiles as GTIA drew them, with the objects on each colour clock):
    colours. So does the frame with the top's colours as they were, with every DLI's changed,
    and with the last DLI's writes alone, which change the last bands' values and not their
    number; at least one frame of the run's must recolour so.
+7. PRIOR $18: a pixel where PF0 or PF1 covers a player, its screen byte changed to a character
+   whose pixel there is the background and marked alone, shows the player and equals the frame
+   presented from scratch; so does the change built into another list, then the frame
+   recoloured into the first. At least one frame of a run that has such a pixel must be checked
+   so.
 
 --sprites STATE,...: frames whose playfield the presenter cannot show yet (the love screen's
 VSCROL): the sprites alone (presentSpritesFor, at the walk's lines from the trace's display-list
@@ -240,17 +246,24 @@ def objects(cover):
     return o
 
 
-def pm_compare(cover, recs):
+def pm_compare(cover, recs, playfield):
     """Pixels of the display window whose objects differ from pm.bin's, the pixels with an
-    object there, and the object pixels outside the window (the A500 does not show them)."""
+    object there, and the object pixels outside the window (the A500 does not show them).
+    Under PRIOR $18 a pixel whose playfield (the decoded planes' index, playfield) is PF0 or PF1
+    shows none of its objects where a player is one of them: atari800 draws the playfield there
+    (antic.c's ANTIC_SetPrior and pm_lookup_table, PL_11), and the presenter clears the sprites'
+    bits; a missile's alone shows."""
     bad, n, outside, rows = 0, 0, 0, set()
     for y in range(H):
         cov = recs[y][PM_REGS:]
+        under = recs[y][23] & 0x3F == 0x18
         for x in range(W):
             want = cov[x // 2]
             if not X_WINDOW[0] <= x < X_WINDOW[1]:
                 outside += want != 0
                 continue
+            if under and want & 0x0F and playfield[y][x] in (1, 2):
+                want = 0
             got = objects(cover[y][x])
             n += want != 0 or got != 0
             if got != want:
@@ -443,7 +456,7 @@ def check_sprites(lib, state, frame, pm, recs, failures):
     """The objects on each pixel against pm.bin's, and the copper lines' MOVEs; a summary."""
     st = lib.stats()
     cover = lib.decode()[3]
-    bad, n, outside, rows = pm_compare(cover, recs)
+    bad, n, outside, rows = pm_compare(cover, recs, copper_decode.frame.playfield)
     if bad:
         rs = sorted(rows)
         failures.append(f"{state}: {bad} pixels' players and missiles differ from atari800's, on "
@@ -474,6 +487,7 @@ def main():
     total = 0
     pm_changed = [0]
     dli_recoloured = [0]
+    masked, unmasked = [0], [0]
     trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0])
     for state in args[2:]:
         frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
@@ -484,7 +498,7 @@ def main():
             failures.append(f"{state}: the presenter stopped on the A500's steps: {why}")
             continue
         a_b, _, _, a_rows = compare(lib, ref, None, pal, state)
-        a_pm = pm_compare(lib.decode()[3], recs)
+        a_pm = pm_compare(lib.decode()[3], recs, copper_decode.frame.playfield)
         why = lib.present(ram, inp, True)
         if why:
             failures.append(f"{state}: the presenter stopped: {why}")
@@ -615,6 +629,10 @@ def main():
                 failures.append(f"{state}: mark ${a:04X} converted nothing")
             # back to the frame's own memory
             lib.present(bytes(mram), inp, True)
+        # PRIOR $18: the playfield under a player it covers changed, marked alone
+        r = unmask_check(lib, state, ram, inp, recs, failures)
+        masked[0] += r is not None
+        unmasked[0] += bool(r)
 
     for state in sprite_states:
         frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
@@ -639,6 +657,11 @@ def main():
           f"DLIs' colours alone (every DLI's, the last DLI's writes')")
     if args[2:] and not dli_recoloured[0]:
         failures.append("no frame was recoloured by its DLIs' colours alone")
+    if masked[0]:
+        print(f"present: {masked[0]} frames show the playfield over a player (PRIOR $18), "
+              f"{unmasked[0]} of them shown again with the playfield there changed")
+        if not unmasked[0]:
+            failures.append("no frame's player was shown again with the PF0 or PF1 over it changed")
     if failures:
         for f in failures:
             print("present:", f)
@@ -653,6 +676,112 @@ def main():
         return 1
     print(f"present: ok ({total} pixels, {nstates} frames)")
     return 0
+
+
+def mode_line_of(ram, top, s):
+    """Scanline s's display-list mode line, walked from DLIST: (mode, screen address, row within
+    it), or None (a blank line, a jump, HSCROL)."""
+    dl = top[0x42] | top[0x43] << 8
+    line, ms = 8, 0
+    for _ in range(240):
+        ins = ram[dl]
+        dl = (dl & 0xFC00) | ((dl + 1) & 0x3FF)
+        mode = ins & 15
+        if mode == 1:
+            return None
+        if mode == 0:
+            n = ((ins >> 4) & 7) + 1
+            if line <= s < line + n:
+                return None
+            line += n
+            continue
+        if ins & 0x40:
+            ms = ram[dl] | ram[(dl & 0xFC00) | ((dl + 1) & 0x3FF)] << 8
+            dl = (dl & 0xFC00) | ((dl + 2) & 0x3FF)
+        n = {2: 8, 4: 8, 6: 8, 7: 16, 8: 8}.get(mode)
+        if n is None:
+            return None
+        if line <= s < line + n:
+            return None if ins & 0x10 else (mode, ms, s - line)
+        line += n
+        ms += {2: 40, 4: 40, 6: 20, 7: 20, 8: 10}[mode]
+    return None
+
+
+def unmask_check(lib, state, ram, inp, recs, failures):
+    """Under PRIOR $18, a mode 4 pixel whose PF0 or PF1 covers a player: its screen byte changed
+    to a character whose pixel there is the background, marked alone (PM memory unchanged), must
+    show the player, as the frame presented from scratch does (the sprites masked against the
+    planes are not kept once the planes change). None when no pixel covers a player; else
+    whether the playfield there was changed."""
+    lib.present(ram, inp, True)
+    lib.decode()
+    pf = copper_decode.frame.playfield
+    spot = None
+    for y in range(H):
+        if recs[y][23] & 0x3F != 0x18:
+            continue
+        for x in range(32, 352):
+            if recs[y][PM_REGS + x // 2] & 0x0F and pf[y][x] in (1, 2):
+                spot = (y, x)
+                break
+        if spot:
+            break
+    if not spot:
+        return None
+    y, x = spot
+    where = mode_line_of(ram, inp.top, y + 8)
+    if not where or where[0] != 4:
+        return False
+    _, ms, r = where
+    a = (ms & 0xF000) | ((ms + (x - 32) // 8) & 0x0FFF)
+    k = ((x - 32) % 8) // 2
+    cb = (inp.top[0x49] & 0xFC) << 8
+    for code in range(128):
+        if (ram[cb + code * 8 + r] >> (6 - 2 * k)) & 3:
+            continue
+        mram = bytearray(ram)
+        mram[a] = code | (ram[a] & 0x80)
+        if mram[a] == ram[a]:
+            continue
+        why = lib.present(bytes(mram), inp, True)
+        fresh = lib.decode()
+        if why or copper_decode.frame.playfield[y][x] in (1, 2):
+            continue
+        lib.present(ram, inp, True)
+        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mram))
+        lib.L.present_memory(buf, 0)
+        lib.L.present_mark(a)
+        why = lib.run(inp)
+        got = lib.decode()
+        if why:
+            failures.append(f"{state}: the playfield over a player changed: {why}")
+        elif got[0] != fresh[0] or got[3] != fresh[3]:
+            failures.append(f"{state}: with the playfield over the player at row {y}, x {x} "
+                            f"changed (${a:04X}), the frame differs from one presented from scratch")
+        elif not got[3][y][x] & 0x0F:
+            failures.append(f"{state}: with the playfield over the player at row {y}, x {x} "
+                            f"changed, the player does not show there")
+        # the same change built into another list, then the frame recoloured into the first:
+        # it converts nothing, and its sprites, masked against the planes before the change,
+        # must be masked again
+        lib.present(ram, inp, True, 0)
+        lib.L.present_memory(buf, 0)
+        lib.L.present_mark(a)
+        why = lib.run(inp, 1)
+        rinp = inp.recoloured()
+        why = why or lib.run(rinp, 0)
+        got = lib.decode(0)
+        why = why or lib.present(bytes(mram), rinp, True, 0)
+        if why:
+            failures.append(f"{state}: the playfield over a player changed in another list: {why}")
+        elif got[3] != lib.decode(0)[3]:
+            failures.append(f"{state}: with the playfield over a player changed in another list, "
+                            f"the recoloured frame's sprites differ from those presented from "
+                            f"scratch")
+        lib.present(ram, inp, True)
+        return True
+    return False
 
 
 def mark_targets(ram, top):

@@ -12,14 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 6: whole game
 
-18. **PRIOR `$18` on sprites.** Players and missiles are on sprites under PRIOR `$11`
-    ([runtime](runtime.md), "The presenter"); under any other PRIOR with an object on show the
-    presenter stops. The fishbowl (room 5, random-347 from frame 2428 to the tape's end; mode 4,
-    a DLI a mode line) writes PRIOR `$18`: PF0 and PF1 over the players, the players over PF2,
-    PF3 and the fifth player. One Amiga playfield has one priority against each sprite pair, so
-    this needs dual playfield, PF0 and PF1 in the front playfield, with its own plane encoding.
-    - Accept: a fishbowl frame's players, missiles and playfield match atari800 in
-      `make test-present`, with a control that the priority reversed fails.
 29. **A double-width player and a missile on one line.** A double-width player 2 or 3 shows its
     right half on sprite 4 or 6, missile 0's or 2's ([runtime](runtime.md), "The presenter"), so
     a line with both stops the presenter. No tape shows one. MEASURED on the A500 in play: the

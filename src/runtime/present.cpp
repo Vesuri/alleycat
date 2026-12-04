@@ -46,14 +46,17 @@
 //   within a mode line, a playfield DMA change within the frame.
 // - Players and missiles (buildSprites): player n on sprite n, missile n on sprite 4 + n, every
 //   sprite in front of the playfield, as GTIA draws PRIOR $11 (players over the playfield, and
-//   the fifth player's missiles in COLPF3 over the playfield and under the players). A
-//   double-width player 2 or 3 shows its right half on sprite 4 or 6, as colour 3 of that pair.
+//   the fifth player's missiles in COLPF3 over the playfield and under the players). Under PRIOR
+//   $18 (PF0 and PF1 over the players) maskSprites then clears, after the frame's conversions,
+//   the players' bits where the planes show PF0 or PF1, and the missiles' where a player covers
+//   them there. A double-width player 2 or 3 shows its right half on sprite 4 or 6, as colour 3
+//   of that pair.
 //   Each copper list has its own sprite blocks, a word pair per scanline; a sprite's HPOS moves by
 //   a copper MOVE to SPRxPOS at the first line it shows at the new position. HPOS and SIZE take
 //   effect at their bands (a DLI's writes) and at the lines of main code's writes
 //   (presentPmWrite): the line it wrote on, or the next if the writing instruction starts at or
-//   after cycle 28. Loud stops: a PRIOR other than $11 with players or missiles on show (the
-//   fishbowl's $18: open work), a double-width player 0 or 1, a quad-width player, a
+//   after cycle 28. Loud stops: a PRIOR other than $11 or $18 with players or missiles on show,
+//   a double-width player 0 or 1, a quad-width player, a
 //   double-width player and a missile on one line, double-line resolution, a PMBASE the
 //   translator does not mark (T9).
 
@@ -1020,10 +1023,15 @@ inline uint16_t charBase(uint8_t mode, uint8_t chbase)
     return mode <= 4 ? (uint16_t)((chbase & 0xFC) << 8) : (uint16_t)((chbase & 0xFE) << 8);
 }
 
+// The planes' writes so far, counted: a list's sprites masked against the planes (maskSprites)
+// hold while it is the same.
+uint32_t s_planeGen = 1;
+
 // The `h` scanlines of a mode line from slot `first` (h already cut at the display's end).
 void convert(int first, int h, const Line& key)
 {
     uint8_t* p0 = g_present.planes + first * kPresentBytes;
+    s_planeGen++;
     g_presentStats.converted += (uint32_t)h;
     if (key.mode == 0) {
         for (int p = 0; p < 3; p++) {
@@ -1343,8 +1351,25 @@ struct SprKeep {
     Pos pos[kMaxPos];
     uint8_t npos;
     uint16_t care, lines;
+    bool masked;                    // its build placed objects under PRIOR $18 (maskSprites)
+    uint32_t planeGen;              // s_planeGen as maskSprites masked them, 0 if it has not
 };
 SprKeep s_sprKeep[kPresentLists];
+
+// Under PRIOR $18 (GTIA's PF0 and PF1 over the players), each object buildSprites placed: its
+// slot, its sprite (bit 7 for a player or a player's half) and its HSTART, in line order. After
+// the frame's conversions maskSprites clears, at each pixel the playfield shows as PF0 or PF1,
+// the players' bits and the bits of the missiles a player covers there: as atari800 draws PRIOR
+// $18 (antic.c's ANTIC_SetPrior and pm_lookup_table, PL_11), a player's pixel there shows the
+// playfield, a missile's alone COLPF3 (the fifth player) over any playfield.
+struct MaskJob {
+    uint8_t row, sp;
+    uint16_t h;
+};
+const uint8_t kMaskPlayer = 0x80;
+MaskJob s_mask[kPresentSprites * kPresentLines];
+uint16_t s_nmask;
+int s_maskList = -1;            // the list whose sprites maskSprites masks, -1 for none
 uint8_t s_sprSig[kSprSig];
 
 // The registers by line buildSprites' lines read (HPOS and SIZE come from the segments): only
@@ -1434,6 +1459,8 @@ void presentPmMemory() { rt_pm_dirty = 0xF8; }
 
 namespace {
 
+const uint8_t kPrior11 = 1, kPrior18 = 2;
+
 // What buildSprites' lines between two bands of the registers they read place from: those
 // registers' checks, the segments, and what the lines placed so far gives.
 struct SpanCtx {
@@ -1443,7 +1470,8 @@ struct SpanCtx {
     const uint16_t* mword[4];   // each missile's words by its two bits (kMissileWords)
     uint8_t pmode[4];           // 0 normal or quad-size width, 1 double-width (2, 3), 2 a stop
     uint8_t wide;               // the players whose pmode is 2, a bit each
-    bool pl, mi, priorOk;       // players on, missiles on, PRIOR $11
+    bool pl, mi;                // players on, missiles on
+    uint8_t prior;              // PRIOR: kPrior11, kPrior18 (the objects recorded for the mask), 0 another
     uint16_t cur[kPresentSprites], first[kPresentSprites];      // each sprite's HSTART, its first
     uint8_t colours[kPresentSprites];   // each sprite's colours 1-3 shown, a bit each
     uint16_t nlines;
@@ -1502,8 +1530,8 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
                 return 0;
             continue;
         }
-        if (!c.priorOk)
-            return "the presenter: a PRIOR other than $11 with players or missiles on show";
+        if (!c.prior)
+            return "the presenter: a PRIOR other than $11 or $18 with players or missiles on show";
         if (s >= c.nextSeg)
             spanSegments(c, s);
         // the objects on the line in order, players 0-3 (a double-width one's halves) and then
@@ -1530,6 +1558,12 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
             rowBits[sp * 8] |= bit;
             c.colours[sp] = (uint8_t)(c.colours[sp] | (1 << (colour - 1)));
             c.nlines++;
+            if (c.prior == kPrior18) {
+                MaskJob& q = s_mask[s_nmask++];
+                q.row = (uint8_t)row;
+                q.sp = (uint8_t)(sp | (sp < 4 || colour == 3 ? kMaskPlayer : 0));
+                q.h = h;
+            }
             uint16_t cu = c.cur[sp];
             if (cu != h) {
                 if (cu == 0xFFFF)
@@ -1608,7 +1642,10 @@ const char* buildSprites(int list)
         s_sprKeep[l].pm = (uint8_t)(s_sprKeep[l].pm | written);
     SprKeep& keep = s_sprKeep[list];
     int nsig = sprSig(in);
-    if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig) {
+    // masked sprites hold while the planes they were masked against do, and the frame converts
+    // nothing
+    if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig &&
+        (!keep.masked || (keep.planeGen == s_planeGen && s_npend == 0))) {
         int i = 0;
         while (i < nsig && s_sprSig[i] == keep.sig[i])
             i++;
@@ -1620,6 +1657,7 @@ const char* buildSprites(int list)
             g_presentStats.spriteLines = keep.lines;
             g_presentStats.positions = s_npos;
             g_presentStats.spritesKept++;
+            s_maskList = -1;
             return 0;
         }
     }
@@ -1647,6 +1685,7 @@ const char* buildSprites(int list)
         }
     }
     s_npos = 0;
+    s_nmask = 0;
     s_care = (1u << kPresentPfColours) - 1;
     g_presentStats.spriteLines = 0;
     SpanCtx c;
@@ -1694,7 +1733,8 @@ const char* buildSprites(int list)
                 if ((pmbase & 0xF8) != 0xA0)
                     return "the presenter: a PMBASE other than $A0, whose memory the translator does not mark";
             }
-            c.priorOk = (prior & 0x3F) == 0x11;
+            uint8_t p = prior & 0x3F;
+            c.prior = p == 0x11 ? kPrior11 : p == 0x18 ? kPrior18 : 0;
         }
         int stop = bp < bend && bp->line < kLast ? bp->line : kLast;
         if (c.pl || c.mi) {
@@ -1725,6 +1765,9 @@ const char* buildSprites(int list)
         blk[kPresentSpriteWords - 1] = 0;
     }
     g_presentStats.positions = s_npos;
+    keep.masked = s_nmask != 0;
+    keep.planeGen = 0;
+    s_maskList = s_nmask ? list : -1;
     if (nsig >= 0) {
         for (int i = 0; i < nsig; i++)
             keep.sig[i] = s_sprSig[i];
@@ -1738,6 +1781,78 @@ const char* buildSprites(int list)
         keep.valid = true;
     }
     return 0;
+}
+
+// Pixels i0 to i0 + 15 of a slot's line (0 the window's first, MSB first) that the playfield
+// shows as PF0 or PF1 (colour index 1 or 2: plane 0 or plane 1 alone), none outside the line.
+inline uint16_t pf01(const uint8_t* p0, int i0)
+{
+    int at = i0 + 128;              // a non-negative shift and byte
+    int b = (at >> 3) - 16, sh = at & 7;
+    uint32_t v = 0;
+    for (int k = 0; k < 3; k++, b++) {
+        v <<= 8;
+        if (b >= 0 && b < kPresentBytes) {
+            const uint8_t* p = p0 + b;
+            v |= (uint8_t)((p[0] ^ p[kPresentPlane]) & ~p[2 * kPresentPlane]);
+        }
+    }
+    return (uint16_t)(v << sh >> 8);
+}
+
+// A word of an object at HSTART from, as the pixels of a window at HSTART to
+inline uint16_t shiftTo(uint16_t w, int from, int to)
+{
+    int d = from - to;
+    return d >= 16 || d <= -16 ? 0 : d >= 0 ? (uint16_t)(w >> d) : (uint16_t)(w << -d);
+}
+
+// The objects of list s_maskList's sprites that PRIOR $18 shows the playfield over (s_mask),
+// against the planes as the frame's conversions left them; its sprites then hold while the
+// planes do (SprKeep.planeGen).
+void maskSprites()
+{
+    int list = s_maskList;
+    s_maskList = -1;
+    if (list < 0)
+        return;
+    uint16_t* blocks = g_present.sprites[list];
+    const MaskJob* j = s_mask;
+    const MaskJob* end = s_mask + s_nmask;
+    while (j < end) {
+        uint8_t row = j->row;
+        const MaskJob* e = j;
+        while (e < end && e->row == row)
+            e++;
+        const uint8_t* line = g_present.planes + row * kPresentBytes;
+        int delay = s_delay[row] & 15;          // BPLCON1's delay of the planes, in pixels
+        uint16_t* rowWords = blocks + 2 + 2 * row;
+        // the line's players' bits, before any is cleared: what covers a missile
+        uint16_t pw[kPresentSprites], ph[kPresentSprites];
+        int np = 0;
+        for (const MaskJob* k = j; k < e; k++)
+            if (k->sp & kMaskPlayer) {
+                const uint16_t* w = rowWords + (k->sp & 7) * kPresentSpriteWords;
+                pw[np] = (uint16_t)(w[0] | w[1]);
+                ph[np++] = k->h;
+            }
+        for (const MaskJob* k = j; k < e; k++) {
+            uint16_t f = pf01(line, k->h - 0x80 - delay);
+            if (!f)
+                continue;
+            if (!(k->sp & kMaskPlayer)) {
+                uint16_t p = 0;
+                for (int i = 0; i < np; i++)
+                    p = (uint16_t)(p | shiftTo(pw[i], ph[i], k->h));
+                f &= p;
+            }
+            uint16_t* w = rowWords + (k->sp & 7) * kPresentSpriteWords;
+            w[0] = (uint16_t)(w[0] & ~f);
+            w[1] = (uint16_t)(w[1] & ~f);
+        }
+        j = e;
+    }
+    s_sprKeep[list].planeGen = s_planeGen;
 }
 
 // ---- the copper list ----------------------------------------------------------------------
@@ -2437,6 +2552,7 @@ const char* presentBuild(int list)
         buildTables();
     s_npend = 0;
     s_abort = false;
+    s_maskList = -1;
     return build(list);
 }
 
@@ -2448,6 +2564,9 @@ void presentConvert()
     s_npend = 0;
     for (uint8_t i = 0; i < n && !s_abort; i++)
         convert(s_pend[i].first, s_pend[i].h, s_pend[i].key);
+    if (s_abort)
+        s_maskList = -1;
+    maskSprites();
 }
 
 int presentListDlis(int list, const uint8_t*& lines)
@@ -2466,11 +2585,14 @@ const char* presentSpritesFor(int list)
         buildTables();
     s_sigValid = false;
     s_splitGen = 0;
+    s_maskList = -1;
     const char* why = placeDlis(*s_in, s_band, s_nband);
     if (!why)
         why = buildSprites(list);
-    if (!why)
+    if (!why) {
+        maskSprites();
         why = emitCopper(list, false);
+    }
     return why;
 }
 
