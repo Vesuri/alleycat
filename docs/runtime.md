@@ -339,7 +339,10 @@ room; each step an immediate move after the input's, each register an immediate 
 latch and the input's registers, PresentInput.at, then the logged stores). A run leaves the code
 for later (`dliCodeLater`: a jump to entries.s's `rt_dli_code`, which compares the reads from
 the entry's own and, when they find their bytes, has `rt_dli_encode` write the code and runs
-it), so that a DLI whose reads change at every frame pays no code. A DLI whose handler is the
+it), so that a DLI whose reads change at every frame pays no code. After each of the two writes,
+`codeWritten` (Takeover.cpp) pushes the data cache and clears the instruction cache over the
+written bytes on a 68020 or later, whose caches would otherwise run stale bytes: on a 68060, with
+its copy-back data cache, the title froze at its first replays. A whose handler is the
 entry's replays the entry instead of running (entries.s's REPLAY, in `rt_dli_replay` and
 `rt_dli_run`): the code returns at the first read that does not find its byte, or steps that do
 not fit, with nothing changed; else REPLAY adds the noted steps. Otherwise the DLI runs and its
@@ -963,7 +966,9 @@ on a 68000; `cpuAdapt` rewrites that instruction to MOVE from CCR ($40E7 to $42E
 caches, and sets `rt_cpu_frames` for the format word. Any other first instruction refuses the
 run (error 20). The image itself stays 68000 code for the link audit. MEASURED on the
 `a1200-030` setup: the 3,000 vertical blanks of `QUITAFTER=3000` run and quit with rc 0, the
-supervisor stack the same at each VBI.
+supervisor stack the same at each VBI. On a 68020 or later it also turns on `codeWritten`'s
+flush (the DLIs' cache, "The cache"); `make test-amiga` runs the title on the `a1200-060`
+setup, and a control without the flush, which freezes there.
 PORTS stays on exec's chain: FS-UAE's host filesystem needs it (AmigaXDev's hardware reference).
 The presenter's display starts after the takeover (`displayStart`): the copper on a blank list
 (no planes, every sprite at an empty block), copper, bitplane and sprite DMA, the copper

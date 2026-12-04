@@ -51,13 +51,24 @@ static void** level3Vector()
     return (void**)(vbr + 0x6C);
 }
 
-// The runtime's two differences between the 68000 and later CPUs (entries.s): exception frames
-// with a format word (rt_level1, rt_level2), and MOVE from SR privileged in user mode, where
-// rt_pm_store saves the CCR. Before the guest runs; 0, or why the runtime cannot run.
+// Whether the CPU caches instructions (a 68020 or later): codeWritten's work.
+static bool s_codeCache = false;
+
+void codeWritten(void* p, uint32_t n)
+{
+    if (s_codeCache)
+        CacheClearE(p, n, CACRF_ClearI | CACRF_ClearD);
+}
+
+// The runtime's three differences between the 68000 and later CPUs: exception frames with a
+// format word (entries.s's rt_level1, rt_level2), MOVE from SR privileged in user mode, where
+// entries.s's rt_pm_store saves the CCR, and the caches over the code the runtime writes
+// (codeWritten). Before the guest runs; 0, or why the runtime cannot run.
 const char* cpuAdapt()
 {
     if (!(SysBase->AttnFlags & AFF_68010))
         return 0;
+    s_codeCache = (SysBase->AttnFlags & AFF_68020) != 0;
     if (rt_pm_store_ccr[0] != 0x40E7)               // move.w sr,-(a7)
         return "rt_pm_store does not begin with MOVE from SR";
     rt_pm_store_ccr[0] = 0x42E7;                      // move.w ccr,-(a7)

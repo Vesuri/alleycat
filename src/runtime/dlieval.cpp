@@ -30,6 +30,11 @@ extern "C" int rt_dli_replay(const void* e, PresentInput* c);
 extern "C" void rt_dli_run(int line, int cycle);
 // an entry's code before it is written: its reads compared, then rt_dli_encode (entries.s)
 extern "C" void rt_dli_code();
+// The runtime wrote 68000 code at [p, p + n): on a 68020 or later, which cache instructions, the
+// data cache is pushed and the instruction cache cleared over it before it runs; nothing on a
+// 68000 (Takeover.cpp).
+void codeWritten(void* p, uint32_t n);
+const int kDliCodeLater = 14;           // dliCodeLater's bytes (dlicode.h)
 // each handler: its guest address and its log bound (0: not cacheable), translator/emit.py
 struct DliEvalRow {
     uint16_t handler, bound;
@@ -163,6 +168,7 @@ bool fill(CacheEntry& e, int n, uint16_t first)
     }
     // the code later, at the first replay whose reads find their bytes
     dliCodeLater(e.code, offsetof(CacheEntry, code), (uint32_t)&rt_dli_code);
+    codeWritten(e.code, kDliCodeLater);
     e.nreads = nr;
     e.nstores = nst;
     e.nsteps = (uint8_t)ns;
@@ -298,9 +304,11 @@ bool replay(const void* label, CacheEntry& e)
 extern "C" void rt_dli_encode(void* entry)
 {
     CacheEntry& e = *(CacheEntry*)entry;
-    if (!dliCode(e.code, kDliCode, e.rp, e.rv, e.nreads, e.step, e.nsteps, e.write, e.nwrites,
-                 e.at, e.sp, e.sv, e.nstores))
+    int n = dliCode(e.code, kDliCode, e.rp, e.rv, e.nreads, e.step, e.nsteps, e.write, e.nwrites,
+                    e.at, e.sp, e.sv, e.nstores);
+    if (!n)
         rt_stop_service("the DLIs: an entry's code does not fit");
+    codeWritten(e.code, (uint32_t)n);
 }
 
 bool dliEvaluates(uint16_t handler)

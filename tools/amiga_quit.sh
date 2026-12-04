@@ -11,6 +11,10 @@
 #  4. The executable cut in half must fail to load (not rc 0, and not a timeout).
 #  5. The quit: the build with QUITAFTER=100 quits from the VBI, during the boot, with "quit:" in
 #     its output and return code 0.
+#  6. The caches over the code the runtime writes (Takeover.cpp's codeWritten): on the a1200-060
+#     setup, whose 68060 caches instructions and copies data back, the build with QUITAFTER=2400
+#     quits from the title with the DLIs' cache replaying; the control, the build with
+#     codeWritten's flush taken out, freezes there (a timeout within QUIT_CONTROL_SECONDS, 40).
 # tools/amiga_boot.sh checks the run with the right disk. Each run has its own FSUAE_RUN under
 # OUTDIR, and only the emulator a run recorded is stopped.
 # usage: amiga_quit.sh [OUTDIR]   (default tmp/amiga-quit; the deadline is QUIT_SECONDS, 90)
@@ -89,6 +93,29 @@ m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-section
 	../build/gen/program.o -o "$out/plants/stop.elf" &&
 elf2hunk "$out/plants/stop.elf" "$out/plants/stop" -s > /dev/null ||
 	{ echo "amiga-quit: FAIL building the stop plant"; exit 1; }
+# The cache control: the build with Takeover.cpp's flush taken out.
+python3 - ../src/platform/amiga/Takeover.cpp "$out/plants/Takeover.cpp" <<'PY' ||
+import sys
+s = open(sys.argv[1]).read()
+old = "CacheClearE(p, n, CACRF_ClearI | CACRF_ClearD);"
+if s.count(old) != 1:
+    sys.exit("the cache control's text is not in Takeover.cpp once")
+open(sys.argv[2], "w").write(s.replace(old, "(void)p; (void)n;"))
+PY
+	{ echo "amiga-quit: FAIL writing the cache control"; exit 1; }
+m68k-amiga-elf-gcc -m68000 -msoft-float -O2 -fomit-frame-pointer -nostdlib -fno-tree-loop-distribution \
+	-ffunction-sections -fdata-sections -fno-rtti -fno-exceptions -fno-use-cxa-atexit -std=gnu++17 \
+	-fpermissive -Wno-write-strings -Wno-pointer-arith $inc -c -o "$out/plants/Takeover.o" \
+	"$out/plants/Takeover.cpp" &&
+m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-sections,-Ttext=0 \
+	obj/GCCRuntime.o obj/main.o obj/Audio.o obj/Input.o obj/Display.o obj/RealTime.o "$out/plants/Takeover.o" \
+	obj/VbiDelivery.o obj/atr.o obj/chips.o obj/clock.o obj/collide.o obj/dlicode.o obj/dlieval.o obj/labels.o \
+	obj/os.o obj/present.o obj/sha256.o obj/sound.o obj/vbi.o obj/font.o obj/AmigaHardware.o obj/Bitmap.o \
+	obj/CopperList.o obj/Palette.o obj/Palette24Bit.o obj/Sprite.o obj/Util.o obj/gcc8_c_support.o \
+	obj/gcc8_a_support.o obj/AmigaHardwareAssembler.o obj/BitmapAssembler.o obj/CopperListAssembler.o \
+	obj/UtilAssembler.o obj/entries.o ../build/gen/program.o -o "$out/plants/nocache.elf" &&
+elf2hunk "$out/plants/nocache.elf" "$out/plants/nocache" -s > /dev/null ||
+	{ echo "amiga-quit: FAIL building the cache control"; exit 1; }
 size=$(wc -c < "$exe" | tr -d ' ')
 head -c $((size / 2)) "$exe" > "$out/plants/half"
 # The pinned ATR with one byte changed: the last byte of the boot record's first sector.
@@ -102,13 +129,15 @@ open(sys.argv[2], "wb").write(d)
 PY
 
 # run NAME EXE [ATR]: boot EXE through run.sh (with ATR as its disk, "none" for none, and $ARGS
-# as its arguments); prints what quit.txt says, or "timeout".
+# as its arguments, on the setup $SETUP, else run.sh's); prints what quit.txt says, or "timeout".
 ARGS=""
+SETUP=""
 run() {
 	local name="$1" bin="$2" disk="${3:-}" dir="$out/$1" pid i
 	mkdir -p "$dir"
 	# FSUAE_RUN is relative to amiga/, where the launcher puts FS-UAE's base directory.
 	( export FSUAE_RUN="$rel/$1" ALLEYCAT_EXE="$bin" WINDOW=none WARP=1 SOUND=0 ALLEYCAT_ARGS="$ARGS"
+	  [ -n "$SETUP" ] && export AMIGA_SETUP="$SETUP"
 	  [ -n "$disk" ] && export ALLEYCAT_ATR="$disk"
 	  exec ./run.sh ) > "$dir/run.log" 2>&1 &
 	pid=$!
@@ -156,4 +185,15 @@ check stop "$out/plants/stop" "rc 10" "" "stop gtia_w_grafp0 A=\$42"
 check half "$out/plants/half" "!rc 0"
 ARGS="QUITAFTER=100"
 check quit "$exe" "rc 0" "" "quit: QUITAFTER"
+SETUP=a1200-060 ARGS="QUITAFTER=2400"
+check cpu060 "$exe" "rc 0" "" "quit: QUITAFTER"
+if [ -f "$out/cpu060/dh1/out.txt" ] && grep -q 'replayed=' "$out/cpu060/dh1/out.txt" &&
+	! grep -q 'replayed=\$000000 ' "$out/cpu060/dh1/out.txt"; then
+	echo "amiga-quit: ok   cpu060: the DLIs' cache replayed ($(grep -o 'replayed=[$0-9A-F]*' "$out/cpu060/dh1/out.txt"))"
+else
+	echo "amiga-quit: FAIL cpu060: no replays of the DLIs' cache in its report"; fail=1
+fi
+# the control's freeze, within 4 times the 10 s the build takes to quit (MEASURED)
+deadline="${QUIT_CONTROL_SECONDS:-40}"
+check cpu060-nocache "$out/plants/nocache" timeout
 exit $fail

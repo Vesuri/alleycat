@@ -171,6 +171,9 @@ surface in named scenes of the current build: the instrument of item 25's speed 
      back and return 10;
    - the executable cut in half must fail to load (`rc 10`);
    - the build with `QUITAFTER=100` must quit from the VBI, during the boot, saying `quit:`,
-     with `rc 0`.
+     with `rc 0`;
+   - on the `a1200-060` setup, the build with `QUITAFTER=2400` must quit from the title with
+     `rc 0`, its report showing the DLIs' cache replaying; the control, the build with
+     `codeWritten`'s cache flush taken out, must freeze there (a timeout).
 5. `tools/amiga_boot.sh`: the boot check, the loading screen and the title against atari800's
    frames, and their controls ([runtime](runtime.md)).
