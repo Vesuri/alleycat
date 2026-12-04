@@ -50,7 +50,7 @@ CLOCK = re.compile(r"^AlleyCat: clock: unpaced=\$(\w+) random=\$(\w+) vcount=\$(
 PACE = re.compile(r"^AlleyCat: pace: guest=\$(\w+) real=\$(\w+) ")
 STOP = re.compile(r"^AlleyCat: stop: (.*)$")
 CLOCK_ENTRIES = ("pokey_r_random", "antic_r_vcount", "antic_w_wsync", "rt_hle_")
-TWO_PAL_FRAMES = 71705          # 2 x 71,051 colour clocks in NTSC machine cycles, DERIVED
+TWO_PAL_FRAMES = 2 * 29868     # RealTime.cpp: a PAL frame counts as an NTSC frame (O6)
 NTSC_FRAME = 29868              # clock.cpp's kFrame
 PACED = re.compile(r" lastwait=\$(\w+) paced=([01])$")
 

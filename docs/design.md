@@ -10,7 +10,7 @@ the owner when the work reaches them; until then the stated default applies.
 | O3 | Approach | Offline static translation of the game's 6502 code to 68000 assembly, on the method of the Secret Weapons of the Luftwaffe, X-Wing and Wing Commander 2 translators. Not a transliteration to C (the Rescue on Fractalus method) | decided |
 | O4 | Atari custom chips | The models of ANTIC, GTIA, POKEY and PIA (display, colour, players/missiles, collisions, audio, input) come from Rescue on Fractalus ([donors](donors.md)) | decided |
 | O5 | Memory | 512 KB Chip + 512 KB slow ("trapdoor") RAM, the common A500. The tapes execute 7,237 distinct game instructions; with the 64 KB guest image, the runtime and the chip buffers it should fit with room to spare (INFERRED; [source inventory](source-inventory.md), "CPU budget") | decided |
-| O6 | Frame rate and speed | The original is NTSC (60 Hz) and is paced by main-loop passes in CPU time, not by frames (MEASURED, "CPU budget"). The port runs the passes at the original NTSC rate: the runtime paces them by the original's cycle time, waiting at the delay loops, and the game runs slower only where the 68000 cannot keep up. The VBI, and with it the sound, runs at the Amiga's 50 Hz, as on a PAL Atari | decided |
+| O6 | Frame rate and speed | The original is NTSC (60 Hz) and is paced by main-loop passes in CPU time, not by frames (MEASURED, "CPU budget"). The port runs an NTSC frame's passes in each 50 Hz Amiga frame: the runtime paces them by the original's cycle time with one NTSC frame (29,868 machine cycles) to each PAL frame, waiting at the delay loops, so the game takes one NTSC frame's step a displayed frame, at 5/6 of its NTSC speed, and slower only where the 68000 cannot keep up. The VBI, and with it the sound, runs at the Amiga's 50 Hz, as on a PAL Atari | decided (owner, 2026-12-04: the 50 Hz step, for smooth movement; before, the NTSC pass rate) |
 | O7 | Atari OS | The reference runs under atari800's built-in AltirraOS, and the runtime implements the OS services the game uses from its behaviour. MEASURED: the game's only revision-dependent read is VBREAK's low byte, which changes 6 cycles at two sites ([external surface](external-surface.md)) | decided |
 | O8 | Release | As in the other ports: no original asset or byte-derived data ships. The executable loads the user's own ATR from disk, checks it by SHA-256 through AmigaDOS before taking over the machine (DOS error 20 otherwise), and builds the guest memory from it at run time. Only translated code ships, so the translator never copies the original's data (tables, graphics, text, sound data) into its output. WHDLoad installation copies the user's ATR | decided |
 | O9 | Atari OS character set | May ship in the executable, as in Rescue on Fractalus. It is the only exception to O8's audit. Any other Atari OS ROM data the game turns out to read is a new decision | decided |
@@ -46,8 +46,8 @@ budget", `make budget`).
   its lowering (DERIVED, `build/gen/cycles.csv`), the guest clock's leas and the pacing rows'
   hooks included (T16). On the one call a profile timed, the CONSOL poll, it was the A500's to
   a cycle (item 25).
-- **Pacing.** O6 runs main code at the NTSC pass rate, so it is needed as often per second as on
-  NTSC. The VBI and DLI code runs once per 50 Hz frame.
+- **Pacing.** O6 runs an NTSC frame's main code in each 50 Hz frame, so it is needed 50 times
+  a second. The VBI and DLI code runs once per 50 Hz frame.
 - **Left out:** idle code. O6 replaces the delay loops with the runtime's wait, and a wait loop
   spins until an interrupt either way.
 - **The runtime.** Two forms:
@@ -64,32 +64,34 @@ budget", `make budget`).
   bound. The p95 assumes each frame's work instructions cost the screen's mean, which is
   INFERRED.
 
-**With the runtime estimate**, at the build of item 25's last step:
+**With the runtime estimate**, at the build of the 50 Hz step (O6):
 
-| Screen | Frames | 68000 cycles per guest instruction | Main cycles per pass (budget at the NTSC rate) | Translated code alone | With the runtime (bus bound) | Runtime at half, double | p95 frame |
+| Screen | Frames | 68000 cycles per guest instruction | Main cycles per pass (budget at the pass rate) | Translated code alone | With the runtime (bus bound) | Runtime at half, double | p95 frame |
 |---|---|---|---|---|---|---|---|
-| alley | 10,718 | 26.8 | 3,049 (3,284) | 60.9% | 96.3% (97.9%) | 78.6%, 131.6% | 104.7% |
-| rooms | 3,828 | 24.6 | 3,987 (3,982) | 68.4% | 100.1% (102.2%) | 84.2%, 131.8% | 111.3% |
-| title, attract | 6,431 | 19.2 | 411 (427) | 83.7% | 96.8% (98.5%) | 90.3%, 109.9% | 97.4% |
-| other (screen changes, bonus, love screen, Oops!) | 1,179 | 21.1 | — | 96.7% | 217.5% (221.7%) | 157.1%, 338.3% | 225.3% |
-| pause | 1,523 | 25.8 | — | 1.5% | 15.3% | | |
+| alley | 10,718 | 26.8 | 3,049 (3,935) | 53.0% | 88.3% (89.7%) | 70.6%, 123.7% | 95.3% |
+| rooms | 3,828 | 24.6 | 3,987 (4,772) | 58.2% | 89.9% (91.7%) | 74.1%, 121.6% | 99.3% |
+| title, attract | 6,431 | 19.2 | 411 (512) | 70.4% | 83.5% (84.9%) | 76.9%, 96.6% | 84.0% |
+| other (screen changes, bonus, love screen, Oops!) | 1,179 | 21.1 | — | 80.9% | 201.7% (205.2%) | 141.3%, 322.5% | 208.2% |
+| pause | 1,523 | 25.8 | — | 1.5% | 15.2% | | |
 
-**With the measured runtime** (the same build's `make profile` title+120 and play+60 windows):
+**With the measured runtime** (the same build's `make profile` title+120 and play+60 windows;
+the title's window holds part of its first conversions, which the build of the display's
+per-list planes reaches later: the title at the 485th vertical blank against the 429th before
+it, one run each):
 
-| Screen | Runtime a field | Of it | Load | NTSC pass rate reached |
+| Screen | Runtime a field | Of it | Load | Pass rate reached |
 |---|---|---|---|---|
-| title | 110,000 | presenter 35,000, DLIs 31,900, OS VBI 16,800, collisions 10,400 | 161.5% | 27% |
-| alley | 139,700 | DLIs 48,800, presenter 43,700, collisions 21,200, OS VBI 14,300 | 169.3% | 2% |
+| title | 132,800 | presenter 78,900, DLIs 23,900, OS VBI 14,300, clock 6,000 | 164.8% | 7% |
+| alley | 133,000 | DLIs 37,400, presenter 34,300, collisions 28,500, OS VBI 16,800 | 158.1% | 8% |
 
-- **The translated code fits every screen but the screen changes.** Alone it takes 60.9% of
-  the A500 in the alley, 68.4% in the rooms and 83.7% on the title; the guest clock is 5.1%,
-  6.5% and 9.9% of that (T16). The heaviest alley and room frames run over (p95 105–111%);
-  O6's wait counts from the guest clock, so lighter passes make the time back, up to one NTSC
-  frame of lag (O10).
-- **The runtime is what stands between the A500 and the NTSC pass rate.** What the
-  translated code leaves is about 23,000 cycles a field on the title and 55,000 in the alley
-  (DERIVED). The measured runtime is about five times that on the title and two and a half
-  times in the alley, so main code runs at 27% and 2% of the NTSC rate. It goes to the DLIs'
+- **The translated code fits every screen but the screen changes.** Alone it takes 53.0% of
+  the A500 in the alley, 58.2% in the rooms and 70.4% on the title. The heaviest alley and room frames come near
+  the limit or past it (p95 95% and 99%, the most 116% and 113%); O6's wait counts from the
+  guest clock, so lighter passes make the time back, up to one NTSC frame of lag (O10).
+- **The runtime is what stands between the A500 and the pass rate.** What the translated
+  code leaves is about 42,000 cycles a field on the title and 66,700 in the alley (DERIVED).
+  The measured runtime is about three times that on the title and twice in the alley, so main
+  code runs at 7% and 8% of the pass rate. It goes to the DLIs'
   replay, the presenter's rebuild of a frame whose players or colours changed, the collision
   walk and the OS's VBI. Each step of item 25 cuts one of them, measured by the profiles.
 - **Screen changes** clear and redraw the screen and the character sets as fast as they can.

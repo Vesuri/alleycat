@@ -198,7 +198,8 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM 
 ## Pacing
 
 T16 and O10 ([translator design](translator-design.md), [design](design.md)): main code runs at
-the original's NTSC cycle time, and the runtime waits at the delay loops. `clock.cpp` holds the
+the original's NTSC cycle time, an NTSC frame each 50 Hz frame, and the runtime waits at the
+delay loops. `clock.cpp` holds the
 policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 
 - **Guest time** is NTSC machine cycles, a 32-bit count and a 16-bit fraction: `g_guest + (a5 −
@@ -210,8 +211,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 - **Folds** move `a5`'s count into `g_guest` and zero `a5`: at every VBI (`rt_level3`, with the
   current K, `a3` lowered by the count) and at every wait (with the row's K, which becomes the
   current one). The clock's entries mask the VBI while they read `a5` and `g_guest`.
-- **Real time** is the vertical blanks counted since the takeover × one PAL frame (71,051
-  colour clocks), plus the beam's position, in NTSC machine cycles. A VERTB pending but not yet
+- **Real time** is the vertical blanks counted since the takeover × one NTSC frame (29,868
+  machine cycles: O6 runs an NTSC frame each PAL frame), plus the beam's position, a colour
+  clock 29,868 / 71,051 of a cycle (rounded down, so the frame's last stays short of the next). A VERTB pending but not yet
   counted counts once the beam is in the new frame's first half.
 - **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
 - **WSYNC**: guest time moves to the next line's start.

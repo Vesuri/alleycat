@@ -1,7 +1,8 @@
 // Real time on the A500, in NTSC machine cycles (docs/runtime.md, "Pacing"): the vertical blanks
 // counted since the takeover (g_vbiCount, entries.s rt_level3) and the beam's position in the
 // frame (VPOSR and VHPOSR, in colour clocks). A PAL frame without interlace is 313 lines of 227
-// colour clocks, 71,051 of 3,546,895 a second (O2); the Atari's machine cycle is 1/1,789,773 s.
+// colour clocks (O2), and each counts as one NTSC frame, 29,868 machine cycles (O6): the game
+// takes an NTSC frame's step every 50 Hz frame, at 5/6 of its NTSC speed.
 // A VERTB that is pending but not yet counted (the read masks the VBI, or the delivery has not
 // run yet) counts when the beam is already in the new frame.
 
@@ -17,10 +18,10 @@ volatile uint32_t* const kVposr = (volatile uint32_t*)0xDFF004;
 
 const uint16_t kLineCck = 227;
 const uint32_t kFrameLines = 313;
-// x 65536: a frame's 71,051 colour clocks, and one colour clock, in NTSC machine cycles
-// (1,789,773 / 3,546,895), DERIVED
-const uint32_t kFrame16 = 2349631443u;
-const uint32_t kCck16 = 33070;
+// x 65536: a frame, an NTSC frame's 29,868 machine cycles; a colour clock, 29,868 / 71,051 of
+// one, rounded down so that the frame's last clock stays short of the next frame (DERIVED)
+const uint32_t kFrame16 = 29868u << 16;
+const uint32_t kCck16 = 27549;
 
 }  // namespace
 

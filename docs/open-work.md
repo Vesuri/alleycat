@@ -40,7 +40,7 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       cat-right within 300 frames of play, missed without the stick) reach the same milestones
       as on the reference, as `make test-input`.
     - Accept, pacing on the target (T16 point 7): the passes a second per paced screen against
-      `make budget`'s NTSC rate, and the `$66BA` calls an alley frame against 0.83, where the
+      `make budget`'s passes an NTSC frame × 50 (O6), and the `$66BA` calls an alley frame against 0.83, where the
       load is under 100%, from the report's `rate` line.
 24. **First version.**
     - Replay builds reach every reference milestone with equal RAM on the A500 model.
@@ -256,8 +256,13 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         outside the game, about 1.4 raster lines a window; a filtered tone's beat loop 307–355
         lines and filtered noise's 534, at every change of the filtered sweeps, which change
         AUDF every frame.
-    - Accept: `make feasibility` with the measured runtime puts the title at the NTSC pass
-      rate, or the owner accepts what remains.
+    - The figures above, before the 50 Hz step (O6, 2026-12-04), weigh main code at the NTSC
+      pass rate, 1.2 times today's. Since the display's per-list planes and the pacing waits'
+      PM memory, the A500 reaches the title at the 485th vertical blank against the 429th
+      (`make profile`, one run each): find what costs it (the planes' copies, the sprites
+      rebuilt at each wait's marks).
+    - Accept: `make feasibility` with the measured runtime puts the title at the pass rate, or
+      the owner accepts what remains.
 26. **Package.**
     - A WHDLoad slave and an installer that copies the user's ATR.
     - A release audit: no 64-byte block of the ATR, forwards or reversed, in any member, with

@@ -598,8 +598,9 @@ lowering, which replaces no code (`last` empty). The owner authorized the pacing
 
 ### T16 Pacing and the timing surfaces (decided)
 
-O6 (decided) runs the passes at the original's NTSC rate, by the original's cycle time, with the
-runtime waiting at the delay loops. The VBI runs at 50 Hz. This contract says how. It also covers
+O6 (decided) runs the passes by the original's cycle time, an NTSC frame's passes (29,868
+machine cycles) each 50 Hz frame, with the runtime waiting at the delay loops. The VBI runs at
+50 Hz. This contract says how. It also covers
 the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The owner chose option A, authorized its
 three HLE rows and the dropped lag (O10, [design](design.md)). Built: the guest clock
 (`translator/clock.py`), the rows (`translator/hle.py`) and the runtime's timing
@@ -695,8 +696,9 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
        VBIs, the VBI sets guest time to real time; entering a paced screen, the first wait
        does. This is what an Atari's guest time is between VBIs.
 4. **VCOUNT** in main code: the guest time's line. Line = (time mod 29,868) / 114, and VCOUNT
-   is the line / 2. Guest NTSC frames run free of the Amiga's 50 Hz VBI, so VCOUNT's phase
-   against RTCLOK is not the Atari's. The delay loop's `$66BA` calls keep their NTSC rate.
+   is the line / 2. A guest NTSC frame lasts one Amiga frame of real time, but guest time is
+   paced only at the waits, so VCOUNT's phase against RTCLOK is not the Atari's. The delay
+   loop's `$66BA` calls keep their rate a guest frame.
 5. **WSYNC** in main code moves guest time to the next line's start. In a DLI it is a step of
    the handler that the presenter's timing model halts to cycle 106 (point 8).
 6. **RANDOM**: POKEY's 17-bit polynomial at the guest machine time, as atari800 reads it: its
@@ -714,7 +716,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      clock; the hooks and the wait entries; the clock's functions against their definitions;
      with plants;
    - on the A500 (not yet run, item 22): passes a second per screen against `make budget`'s
-     NTSC rate, and the `$66BA` calls a frame against 0.83, where the load is under 100%. The
+     passes an NTSC frame × 50, and the `$66BA` calls a frame against 0.83, where the load is under 100%. The
      runtime's report prints both counts.
 
 8. **A DLI's writes** (built; the owner's timing model, O11 in [design](design.md)). The

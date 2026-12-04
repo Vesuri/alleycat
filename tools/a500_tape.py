@@ -16,7 +16,7 @@ reference/states.txt to reach, comma-separated. Writes OUT, one line per record:
 - **Time** is the program's vertical blanks (g_vbiCount). An event at STATE+N applies N vertical
   blanks after the one at which STATE was reached: a reference frame is one Amiga VBI, so the
   OS VBI's counts (ATRACT, the keyboard's delays) keep their relation to the script, and the
-  game's passes, paced at the NTSC rate (O6), take 1.2 times as long in wall time against them.
+  game's passes, an NTSC frame's each vertical blank (O6), keep theirs.
 - **Input**: `start`, `select` and `option` are F1, F2 and F3; `key` an Atari key code (atari800's
   AKEY_ codes are KBCODE's), by its Amiga key (src/platform/amiga/Input.cpp's map); `shift` and
   `control` the left SHIFT and CTRL; `joy0` the directions of the joystick in port 1 and

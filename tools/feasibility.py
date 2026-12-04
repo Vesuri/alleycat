@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The feasibility checkpoint (docs/design.md, "Feasibility"): the 68000 cycles the port needs
-per second at the original's NTSC pass rate (O6), against the A500's.
+per second at the pass rate (O6: an NTSC frame's passes each 50 Hz frame), against the A500's.
 
 usage: feasibility.py BUDGETDIR CYCLES [--clock CAPDIR] [--runtime SCREEN=PROFILE ...]
 
@@ -12,7 +12,7 @@ grid, and its runtime calls with the entries they call.
 
 Per tape and screen (alley, room, title, and the frames without a main loop):
 - translated main code: the busy class, sum of count x cost (taken branches at their taken
-  cost). O6 runs it at the NTSC pass rate, so it is needed per second as often as on NTSC.
+  cost). O6 runs an NTSC frame's passes each 50 Hz frame, so it is needed 50 times a second.
   Idle code (wait and delay) is left out: O6 replaces the delay loops by the runtime's wait,
   and a wait loop spins until an interrupt either way;
 - translated interrupt code: the VBI, DLI and IRQ classes, per Atari frame. The Amiga runs the
@@ -22,7 +22,7 @@ Per tape and screen (alley, room, title, and the frames without a main loop):
   the OS ROM's instructions, display granules stored per kind;
 - the load: the sum per second over the A500's 7,093,790 cycles (141,876 per 50 Hz frame;
   with at most four lores bitplanes the display DMA takes no 68000 cycles, AmigaXDev's
-  amiga-hardware.md, "The Chip bus"). Under 100% the screen runs at the NTSC pass rate;
+  amiga-hardware.md, "The Chip bus"). Under 100% the screen runs at the pass rate;
   over it, the passes run at 100 / load of it.
 Every profiled address must have a cycles row of the game image, and taken counts only at
 branches; otherwise exit 1.
@@ -62,7 +62,7 @@ import a500_profile  # noqa: E402
 
 AMIGA = 7093790              # PAL A500 68000 clock
 AMIGA_HZ = 50
-NTSC_HZ = 1789773 / 29868    # the measured NTSC frame: 29,868 machine cycles
+GUEST_HZ = AMIGA_HZ          # O6: an NTSC frame's passes (29,868 machine cycles) each 50 Hz frame
 FRAME = AMIGA // AMIGA_HZ    # 141,876 cycles
 MAIN = ('busy',)
 INTR = ('vbi', 'dli', 'irq')
@@ -183,8 +183,8 @@ def figures(frames, t, bus):
     for k in ('screen', 'charset', 'pm'):
         rt[k] = dirty[k] / nf * unit[k]
     rt['fixed'] = unit['fixed']
-    # per second: main at the NTSC frame rate, interrupts and the runtime per 50 Hz frame
-    main_s = main / nf * NTSC_HZ
+    # per second: main an NTSC frame's each 50 Hz frame (O6), interrupts and the runtime per frame
+    main_s = main / nf * GUEST_HZ
     intr_s = intr / nf * AMIGA_HZ
     rt_s = sum(rt.values()) * AMIGA_HZ
     passes = {}
@@ -195,18 +195,18 @@ def figures(frames, t, bus):
     per_frame = []
     for f in frames:            # INFERRED: the frame's work instructions at the mean cost
         w = sum(f['insns'][c] for c in MAIN) * (main / nmain if nmain else 0)
-        per_frame.append((w * NTSC_HZ + intr_s + rt_s) / AMIGA)
+        per_frame.append((w * GUEST_HZ + intr_s + rt_s) / AMIGA)
     return {
         'frames': nf, 'insns': (nmain + nintr) / nf, 'cpi': cpi,
         'main': main / nf, 'intr': intr / nf, 'rt': rt, 'rt_frame': sum(rt.values()),
         'intr_by': {c: cyc[c] / nf for c in INTR},
         'calls_pass': {e: k / p for e, k in t.entries.items()} if p else {},
-        'passes': p / nf * NTSC_HZ if p else 0.0, 'per_pass': main / p if p else 0.0,
+        'passes': p / nf * GUEST_HZ if p else 0.0, 'per_pass': main / p if p else 0.0,
         'translated': (main_s + intr_s) / AMIGA, 'load': (main_s + intr_s + rt_s) / AMIGA,
         'load_half': (main_s + intr_s + rt_s / 2) / AMIGA,
         'load_double': (main_s + intr_s + 2 * rt_s) / AMIGA,
         'p95': budget.q(per_frame, 0.95), 'max': max(per_frame),
-        'pass_budget': ((AMIGA - intr_s - rt_s) / (p / nf * NTSC_HZ)) if p else 0.0,
+        'pass_budget': ((AMIGA - intr_s - rt_s) / (p / nf * GUEST_HZ)) if p else 0.0,
         'dirty': {k: dirty[k] / nf for k in ('screen', 'charset', 'pm')},
     }
 
@@ -214,7 +214,7 @@ def figures(frames, t, bus):
 def report(runs, rows):
     print('# Feasibility checkpoint (tools/feasibility.py)')
     print()
-    print('NTSC game frames of every tape. Main code at the NTSC pass rate (O6), interrupts and the')
+    print('NTSC game frames of every tape. Main code at the pass rate (O6), interrupts and the')
     print('runtime per 50 Hz frame; load = 68000 cycles needed per second / %d. "bus": every' % AMIGA)
     print('68000 instruction rounded up to the Chip bus grid (an upper bound). Runtime INFERRED.')
     print()
@@ -259,12 +259,12 @@ def report(runs, rows):
     print()
     print('Columns: insns = guest work instructions per frame (main and interrupts); cpi = 68000')
     print('cycles per guest instruction; main/f, intr/f, rt/f = 68000 cycles per Atari frame;')
-    print('pass/s = NTSC passes a second; per-pass = main cycles per pass; budget = main cycles a')
-    print('pass may take at the NTSC pass rate; transl = translated code alone; bus = load on')
+    print('pass/s = passes a second (O6); per-pass = main cycles per pass; budget = main cycles a')
+    print('pass may take at the pass rate; transl = translated code alone; bus = load on')
     print('the bus grid.')
     print()
     print('Sensitivity, all tapes: the load with the runtime at half and at double its estimate,')
-    print('and the share of the NTSC pass rate the screen reaches (100 / load, at most 100%).')
+    print('and the share of the pass rate the screen reaches (100 / load, at most 100%).')
     print()
     print('%-7s %7s %7s %7s %7s %10s' % ('screen', 'transl', 'half', 'load', 'double', 'pass rate'))
     for scr in SCREENS:
@@ -331,7 +331,7 @@ def clock_report(runs, out, capdir, cycles):
     print()
     print('## The guest clock (--clock, T16)')
     print()
-    print('Its share: the leas run per second at the NTSC pass rate, over the A500 (in the load')
+    print('Its share: the leas run per second at the pass rate, over the A500 (in the load')
     print('above). K: the screen\'s NTSC machine cycles (frames x 29,868) per cycle the clock')
     print('counts, main code of every class (busy, wait, delay: the pacing rows count the delay')
     print('loops\' cycles). The static count against the busy cycles atari800 charged (base: NMOS')
@@ -344,7 +344,7 @@ def clock_report(runs, out, capdir, cycles):
         if ('all', scr) not in out or not counted[scr]:
             continue
         s, _b = out[('all', scr)]
-        c = share[scr] / s['frames'] * NTSC_HZ / AMIGA
+        c = share[scr] / s['frames'] * GUEST_HZ / AMIGA
         k = s['frames'] * 29868 / counted[scr]
         b, t = busy[scr], busy[scr] + taken[scr]
         ch = charged[scr]
