@@ -481,7 +481,17 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   colour 1 of their pair, 1 and 3 colour 2, and so are missiles 0–3 (COLOR17/18, 21/22, 25/26,
   29/30); a missile's colour is COLPMn, or COLPF3 for the fifth player (PRIOR bit 4). A
   double-width player 2 or 3 shows its left half on its own sprite and its right half on sprite
-  4 or 6 as colour 3 (COLOR27 = COLPM2, COLOR31 = COLPM3). HPOS h is HSTART 2h + 32 (AmigaXDev's
+  4 or 6 as colour 3 (COLOR27 = COLPM2, COLOR31 = COLPM3). A missile of that sprite's on the
+  half's line (missile 0 or 2) goes onto a free sprite of 4–7, the furthest back first
+  (`placeBesideHalves`): PRIOR `$11` and `$18` both show the fifth player, so every missile is
+  COLPF3, colour 1 and 2 of sprites 4–7. Then the objects whose sprites are in front of a half
+  that GTIA draws under it lose their bits under the half: player 3 under player 2's (GTIA puts
+  player 2 over player 3), and the missiles on sprites 4 and 5 under player 3's (the players
+  over the missiles). MEASURED on random-438 (room 0, the dining room): missile 0 beside the
+  dish, player 2's double width, and missile 2 beside player 3's, with player 3 under the
+  dish's right half; on random-204 (room 1, the cheese) missiles 1 and 2 on sprites 5 and 4
+  over player 3's half. On 27 seeds' 18,900 lines with a missile beside a half, a sprite of
+  4–7 is always free. HPOS h is HSTART 2h + 32 (AmigaXDev's
   "HSTART is $80 + x" with DIWSTRT `$81`, frame x 2(h − 32)); an object past the window's right
   edge is not shown. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
   from Amiga line 44 to 284; the lines last written are cleared at the next build into that
@@ -494,8 +504,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   next band of DMACTL, GRACTL, PMBASE or PRIOR, the registers its lines read; HPOS and SIZE
   come from the segments, taken at a data line where one starts. Loud stops: double-line
   resolution, another PMBASE, a PRIOR other than `$11` or `$18` with an object on show, a
-  double-width player 0 or 1, a quad-width player, a double-width player and a missile on one
-  line, more SPRxPOS moves than 128.
+  double-width player 0 or 1, a quad-width player, no sprite of 4–7 free for a missile beside
+  a double-width player's half, more SPRxPOS moves than 128.
 - **PRIOR `$18`** (the fishbowl): PF0 and PF1 over the players, the players over PF2, PF3 and
   the background. As atari800 draws it (`antic.c`'s `ANTIC_SetPrior` and `pm_lookup_table`,
   PL_11, the same lookup as `$11`), a pixel of PF0 or PF1 with a player on it shows the
@@ -579,7 +589,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 2. The reference to the frame states `present-loading` and `present-title`, and to the players'
    and missiles' states on their tapes (`pm-attract`, `pm-keys`, `pm-106`, `pm-121-wide`,
    `pm-121-miss`, `pm-121-all`, `pm-275`, `pm-347`, the fishbowl's `pm-347-overlap` and
-   `pm-347-weeds`: [reference states](../reference/states.txt)),
+   `pm-347-weeds`, room 0's `pm-438-dish` and `pm-438-mouse`, and room 1's `pm-204-front`:
+   [reference states](../reference/states.txt)),
    with the io, irq and dli traces (`--trace io,irq,dli`, [reference loop](reference-loop.md)).
 3. `tests/dli_timing.py`, on the reference and every tape: each DLI's instructions from its NMI
    to its RTI, at atari800's cycles (`tests/dli_trace.py`), through `presentTimeDli` from the
@@ -602,7 +613,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    and not their number (at least one frame a run). Then PM memory: the players' bytes
    changed and marked rebuild the sprites, which equal a fresh build and, with the players'
    DMA on, differ from the frame's before. Under PRIOR `$18` a pixel's objects are compared as
-   none where the decoded planes show PF0 or PF1 and a player is among them; and a frame with
+   none where the decoded planes show PF0 or PF1 and a player is among them. Under the fifth
+   player the missiles are compared as one class (all COLPF3, one may be on another's sprite),
+   and where a double-width player's half shows, player 3 under player 2's half and the missiles
+   under player 3's count as on the pixel (the presenter clears them there). A frame with
    the playfield over a player changed to the background, marked alone, shows the player and
    equals a fresh build, as does the same change built into another list and the frame then
    recoloured into the first (at least one frame a run that has one). `pm-121-all`'s frame, on the love
@@ -636,14 +650,16 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Forty-two plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
+6. Forty-five plants, each of which must fail: mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour
    change taken for none, the bands split again only on a walk, a repeated colour band split
    as a change, COLBK's change below the top never moved, a register's colours cut to the
    playfield's, the fifth player's colours not counted, the bands' compare skipped, the bands'
    generation not advanced, half compared, half kept, a skipped conversion; for players and
    missiles, HSTART one pixel off, the pair colours swapped, no fifth player, the missile bits'
-   order, the scan past the missiles, the double width's right half, main code's cycle rule,
+   order, the scan past the missiles, the double width's right half, the missile beside a half
+   dropped, player 3 left over player 2's half, the missiles left over player 3's, main
+   code's cycle rule,
    the kept sprites' moves, the keep without the PM marks; for PRIOR `$18`, no mask (the frame
    drawn as `$11`), the mask a pixel off, masked sprites kept when the planes change, and kept
    in another list after them; for the timing model, WSYNC's cycle, the refresh,
@@ -660,12 +676,14 @@ and missiles, with DLIs at scanlines 75, 91, 119 and 209 and the copper's on the
 difference. The players' and missiles' states, every pixel of the frame: pm-attract (the
 title), pm-keys and pm-121-wide (the alley, 25 DLIs), pm-106, pm-121-miss and pm-347 (rooms with
 HSCROL), pm-275, pm-347-overlap and pm-347-weeds (the fishbowl, PRIOR `$18`, 24 DLIs: missiles
-over players, and 10 pixels of fish under PF0's weeds): no difference, with the A500's steps too; pm-121-all, 926 players' and
+over players, and 10 pixels of fish under PF0's weeds), pm-438-dish, pm-438-mouse and
+pm-204-front (rooms 0 and 1, missiles beside and over a double-width player's half): no
+difference, with the A500's steps too; pm-121-all, 926 players' and
 missiles' pixels: no difference. The fishbowl's two frames show the playfield over a player, and
-both show the player with that playfield changed. The timing model: all 3,259,176 instructions
-of 128,023 DLIs on the reference and the six tapes on atari800's line and cycle; 28,556 DLIs of
+both show the player with that playfield changed. The timing model: all 8,388,894 instructions
+of 341,061 DLIs on the reference and the eight tapes on atari800's line and cycle; 28,556 DLIs of
 random-121's VSCROL frames left out. The A500's steps put 96.4–100% of the writes on atari800's
-line per tape, by handler `$5ABA` (the title's) 99.9%, `$76E3` 96.6–97.3%, `$4956` 93.8–96.4%,
+line per tape, by handler `$5ABA` (the title's) 99.9%, `$76E3` 96.6–97.3%, `$4956` 93.7–96.4%,
 `$49F4` 100%, `$8BEF` (the fishbowl's) 99.5%. Every plant fails.
 
 On the A500 (`make test-amiga`, below), the title runs slower than on the Atari (O6), and the

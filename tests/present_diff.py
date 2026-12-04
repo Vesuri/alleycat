@@ -24,7 +24,9 @@ and missiles as GTIA drew them, with the objects on each colour clock):
    - the 12-bit colours: the copper's, against kAtariPalette of atari800's byte;
    and the objects on each pixel of the window, the sprites' as the
    presenter maps them, against pm.bin's: the sprite words and positions (under PRIOR $18 none
-   where the planes show PF0 or PF1 and a player is among them, as atari800 draws it). A copper line may
+   where the planes show PF0 or PF1 and a player is among them, as atari800 draws it; under the
+   fifth player the missiles as one class; under a double-width player's half the objects GTIA
+   draws under it that the presenter clears, pm_compare). A copper line may
    hold no more than MOVE_BUDGET MOVEs after its WAIT in the display.
 5. The marks (T9): a second frame with no marks converts nothing and builds nothing; a marked
    screen byte or glyph converts again the slots that show it, and the frame equals one
@@ -252,11 +254,16 @@ def pm_compare(cover, recs, playfield):
     Under PRIOR $18 a pixel whose playfield (the decoded planes' index, playfield) is PF0 or PF1
     shows none of its objects where a player is one of them: atari800 draws the playfield there
     (antic.c's ANTIC_SetPrior and pm_lookup_table, PL_11), and the presenter clears the sprites'
-    bits; a missile's alone shows."""
+    bits; a missile's alone shows. Under the fifth player (PRIOR bit 4) the missiles are one
+    class: all are COLPF3, and the presenter moves one beside a double-width player's half onto
+    another missile's sprite. Where a double-width player's half shows, the objects GTIA draws
+    under it whose sprites are in front of its own (player 3 under player 2's, the missiles under
+    player 3's) are not on the pixel: the presenter clears them there."""
     bad, n, outside, rows = 0, 0, 0, set()
     for y in range(H):
         cov = recs[y][PM_REGS:]
         under = recs[y][23] & 0x3F == 0x18
+        fifth = recs[y][23] & 0x10
         for x in range(W):
             want = cov[x // 2]
             if not X_WINDOW[0] <= x < X_WINDOW[1]:
@@ -264,7 +271,17 @@ def pm_compare(cover, recs, playfield):
                 continue
             if under and want & 0x0F and playfield[y][x] in (1, 2):
                 want = 0
-            got = objects(cover[y][x])
+            c = cover[y][x]
+            got = objects(c)
+            if fifth:
+                want = want & 0x0F | (0x10 if want & 0xF0 else 0)
+                got = got & 0x0F | (0x10 if got & 0xF0 else 0)
+            # the objects the presenter clears under a half GTIA draws over them, whose sprites
+            # are in front of the half's: player 3 under player 2's, the missiles under player 3's
+            if c & 0x1010 == 0x1010:
+                got |= want & 0x08
+            if c & 0x4040 == 0x4040:
+                got |= want & 0xF0
             n += want != 0 or got != 0
             if got != want:
                 bad += 1

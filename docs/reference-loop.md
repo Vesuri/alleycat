@@ -238,8 +238,13 @@ to play+UNTIL, then releases both. So a seed alone fixes a tape.
 and prints the frame at which each reaches each room, message and life state. Over seeds
 1–400 of 30,000 frames it found rooms 0, 1, 3, 4, 5 and 6 (17, 70, 12, 56, 27 and 28 seeds),
 the bonus screen (4), the love screen (2) and the message (145). No seed reached a room number
-of 7 or more (the `room-7` and `room-8-up` states). The four tapes' seeds together reach every
-screen.
+of 7 or more (the `room-7` and `room-8-up` states). The random-106, -121, -275 and -347 seeds
+together reach every screen. `reference/input/random-438.txt` (seed 438, 8,000 frames: play at
+1412, room 0 at 8525) and `random-204.txt` (seed 204, 4,300 frames) are the presenter's own and
+not in `reference/tapes.txt`, so the every-tape suites do not run them. They put a missile on a
+double-width player's lines: in room 0 missile 0 beside the dish (player 2) and missile 2
+beside player 3 (`pm-438-dish`, `pm-438-mouse`), in room 1 missiles over player 3's right half
+(`pm-204-front`; `make test-present`, [runtime](runtime.md), "The presenter").
 
 MEASURED on these tapes (states, dumps and frames; the screen contents described from the
 frames are INFERRED):

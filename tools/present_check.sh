@@ -42,7 +42,11 @@ build build/present/libpresent.dylib src/runtime/present.cpp ||
 # (reference/states.txt)
 TAPES="attract:attract.txt:pm-attract: keys:keys.txt:pm-keys: random-106:random-106.txt:pm-106:
 random-121:random-121.txt:pm-121-wide,pm-121-miss:pm-121-all random-275:random-275.txt:pm-275:
-random-347:random-347.txt:pm-347,pm-347-overlap,pm-347-weeds:"
+random-347:random-347.txt:pm-347,pm-347-overlap,pm-347-weeds:
+random-438:random-438.txt:pm-438-dish,pm-438-mouse: random-204:random-204.txt:pm-204-front:"
+# the presenter's own tapes, not in reference/tapes.txt (the every-tape suites do not run them),
+# and their frame limits
+OWN_TAPES="random-438:9500 random-204:5800"
 
 reference() { # DIR STOPS INPUT [refrun options]: refrun with the traces, unless DIR holds its
 	# last state already
@@ -59,7 +63,8 @@ for t in $TAPES; do
 	tape="${t%%:*}"; rest="${t#*:}"
 	# the tape's frame limit (reference/tapes.txt)
 	limit="$(awk -v t="$tape" '$1 == t { print $4 }' reference/tapes.txt)"
-	[ -n "$limit" ] || { echo "present: FAIL tape $tape is not in reference/tapes.txt"; exit 1; }
+	for o in $OWN_TAPES; do [ "${o%%:*}" = "$tape" ] && limit="${o#*:}"; done
+	[ -n "$limit" ] || { echo "present: FAIL tape $tape is in neither reference/tapes.txt nor OWN_TAPES"; exit 1; }
 	states="${rest#*:}"; full="${states%%:*}"; spr="${states#*:}"
 	reference "$out/ref-$tape" "$full${spr:+,$spr}" "reference/input/${rest%%:*}" --max-frames "$limit"
 done
@@ -230,6 +235,9 @@ plant pm-fifth 'bool fifth = regs[kPrior] & 0x10;' 'bool fifth = false;'
 plant pm-missile-bits '((d & 2) ? ones << (16 - px) : 0)' '((d & 1) ? ones << (16 - px) : 0)'
 plant pm-scan-missiles 'if (!(g0 | g1 | g2 | g3 | m)) {' 'if (!(g0 | g1 | g2 | g3)) {'
 plant pm-double-half 'put(4, 3, (uint16_t)(c.ph[2] + 16), s_quad[g2 & 15]);' 'put(4, 3, (uint16_t)(c.ph[2] + 18), s_quad[g2 & 15]);'
+plant pm-missile-drop 'put(t, (t & 1) ? 2 : 1, dh[n], dw[n]);' 'put(t, (t & 1) ? 2 : 1, dh[n], (uint16_t)(dw[n] & 0));'
+plant pm-half-p3 'if ((halves & 0x10) && (used & 0x08)) {' 'if (false) {'
+plant pm-half-missiles 'if (halves & 0x40) {' 'if (false) {'
 plant pm-kept-moves 's_npos = keep.npos;' 's_npos = 0;'
 plant pm-kept-dirty 'if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig &&' 'if (keep.valid && nsig == keep.nsig &&'
 plant pm-main-cycle 'if (cycle >= kDrawCycle)' 'if (cycle >= kDrawCycle + 100)'

@@ -50,14 +50,16 @@
 //   $18 (PF0 and PF1 over the players) maskSprites then clears, after the frame's conversions,
 //   the players' bits where the planes show PF0 or PF1, and the missiles' where a player covers
 //   them there. A double-width player 2 or 3 shows its right half on sprite 4 or 6, as colour 3
-//   of that pair.
+//   of that pair; a missile of that sprite's on its line then goes onto a free sprite of 4-7
+//   (placeBesideHalves), and player 3 loses its bits under player 2's half, the missiles on
+//   sprites 4 and 5 theirs under player 3's.
 //   Each copper list has its own sprite blocks, a word pair per scanline; a sprite's HPOS moves by
 //   a copper MOVE to SPRxPOS at the first line it shows at the new position. HPOS and SIZE take
 //   effect at their bands (a DLI's writes) and at the lines of main code's writes
 //   (presentPmWrite): the line it wrote on, or the next if the writing instruction starts at or
 //   after cycle 28. Loud stops: a PRIOR other than $11 or $18 with players or missiles on show,
-//   a double-width player 0 or 1, a quad-width player, a
-//   double-width player and a missile on one line, double-line resolution, a PMBASE the
+//   a double-width player 0 or 1, a quad-width player, no sprite for a missile beside a
+//   double-width player's half, double-line resolution, a PMBASE the
 //   translator does not mark (T9).
 
 #include <stddef.h>
@@ -1504,6 +1506,56 @@ __attribute__((noinline)) void spanSegments(SpanCtx& c, int s)
     }
 }
 
+// A word of an object at HSTART from, as the pixels of a window at HSTART to
+inline uint16_t shiftTo(uint16_t w, int from, int to)
+{
+    int d = from - to;
+    return d >= 16 || d <= -16 ? 0 : d >= 0 ? (uint16_t)(w >> d) : (uint16_t)(w << -d);
+}
+
+// A line's missiles beside a double-width player's right half (sprite 4 or 6, colour 3, the
+// halves' bits): PRIOR $11 and $18 both show the fifth player, so every missile is COLPF3, colour
+// 1 and 2 of sprites 4-7 (colourBytes). A missile whose own sprite holds a half (displaced, its
+// HSTART dh and word dw by its sprite - 4) goes onto a free one of them, the furthest back first;
+// none free is a stop. Then the objects in front of a half that GTIA puts behind it lose their
+// bits under it: player 3 (sprite 3) under player 2's half (GTIA's player 2 over player 3), and
+// the missiles on sprites 4 and 5 under player 3's half (the players over the missiles).
+template <class Put>
+__attribute__((noinline)) const char* placeBesideHalves(SpanCtx& c, uint16_t* rowWords,
+                                                        uint8_t& used, uint8_t halves,
+                                                        uint8_t displaced, const uint16_t* dh,
+                                                        const uint16_t* dw, Put& put)
+{
+    static_assert((0x11 & 0x18 & 0x10) != 0, "the PRIORs shown have the fifth player");
+    for (int n = 0; n < 4; n++) {
+        if (!(displaced & 1 << n))
+            continue;
+        int t = 7;
+        while (t >= 4 && (used & 1 << t))
+            t--;
+        if (t < 4)
+            return "the presenter: no sprite for a missile beside a double-width player";
+        put(t, (t & 1) ? 2 : 1, dh[n], dw[n]);
+    }
+    if ((halves & 0x10) && (used & 0x08)) {
+        uint16_t* w = rowWords + 3 * kPresentSpriteWords;
+        uint16_t s = shiftTo(rowWords[4 * kPresentSpriteWords], c.cur[4], c.cur[3]);
+        w[0] = (uint16_t)(w[0] & ~s);
+        w[1] = (uint16_t)(w[1] & ~s);
+    }
+    if (halves & 0x40) {
+        uint16_t half = rowWords[6 * kPresentSpriteWords];
+        for (int t = 4; t < 6; t++)
+            if (used & ~halves & 1 << t) {
+                uint16_t* w = rowWords + t * kPresentSpriteWords;
+                uint16_t s = shiftTo(half, c.cur[6], c.cur[t]);
+                w[0] = (uint16_t)(w[0] & ~s);
+                w[1] = (uint16_t)(w[1] & ~s);
+            }
+    }
+    return 0;
+}
+
 // Lines s to stop - 1 into c's sprite blocks: each line's PM bytes after a line with data (the
 // line after one mostly has data too), the scan (pmScan) only past an empty line. A function of
 // its own, its values in registers and c.
@@ -1541,14 +1593,18 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
         uint16_t* rowWords = c.blocks + 2 + 2 * row;
         uint32_t* rowBits = c.listBits + (row >> 5);
         uint32_t bit = kBit32[row & 31];
-        uint8_t used = 0;
+        uint8_t used = 0, halves = 0, displaced = 0;
+        uint16_t dh[4], dw[4];      // a displaced missile's HSTART and word, by its sprite - 4
         const char* bad = 0;
         auto put = [&](int sp, int colour, uint16_t h, uint16_t word) {
             if (h >= kWindowStop || !word)
                 return;
             uint8_t b1 = (uint8_t)(1 << sp);
-            if (used & b1) {
-                bad = "the presenter: a double-width player and a missile on one line";
+            if (used & b1) {        // a missile on a player's half (the halves come first)
+                int n = sp - 4;
+                displaced = (uint8_t)(displaced | 1 << n);
+                dh[n] = h;
+                dw[n] = word;
                 return;
             }
             used = (uint8_t)(used | b1);
@@ -1596,8 +1652,10 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
                 put(2, kPlayerColour[2], c.ph[2], s_double[g2]);
             else {
                 put(2, kPlayerColour[2], c.ph[2], s_quad[g2 >> 4]);
-                if (!bad)
+                if (!bad) {
                     put(4, 3, (uint16_t)(c.ph[2] + 16), s_quad[g2 & 15]);
+                    halves = (uint8_t)(halves | (used & 0x10));
+                }
             }
         }
         if (g3 && !bad) {
@@ -1605,8 +1663,10 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
                 put(3, kPlayerColour[3], c.ph[3], s_double[g3]);
             else {
                 put(3, kPlayerColour[3], c.ph[3], s_quad[g3 >> 4]);
-                if (!bad)
+                if (!bad) {
                     put(6, 3, (uint16_t)(c.ph[3] + 16), s_quad[g3 & 15]);
+                    halves = (uint8_t)(halves | (used & 0x40));
+                }
             }
         }
         if (m && !bad) {
@@ -1618,6 +1678,11 @@ __attribute__((noinline)) const char* spanLines(SpanCtx& c, int s, int stop)
                 put(6, 1, c.mh[2], c.mword[2][(m >> 4) & 3]);
             if ((m & 0xC0) && !bad)
                 put(7, 2, c.mh[3], c.mword[3][m >> 6]);
+        }
+        if (halves && !bad) {
+            const char* why = placeBesideHalves(c, rowWords, used, halves, displaced, dh, dw, put);
+            if (why)
+                bad = why;
         }
         if (bad)
             return bad;
@@ -1798,13 +1863,6 @@ inline uint16_t pf01(const uint8_t* p0, int i0)
         }
     }
     return (uint16_t)(v << sh >> 8);
-}
-
-// A word of an object at HSTART from, as the pixels of a window at HSTART to
-inline uint16_t shiftTo(uint16_t w, int from, int to)
-{
-    int d = from - to;
-    return d >= 16 || d <= -16 ? 0 : d >= 0 ? (uint16_t)(w >> d) : (uint16_t)(w << -d);
 }
 
 // The objects of list s_maskList's sprites that PRIOR $18 shows the playfield over (s_mask),

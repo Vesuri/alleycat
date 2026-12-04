@@ -21,6 +21,9 @@ pm-275           frame 3272                     # random-275: all eight objects
 pm-347           frame 2339                     # random-347: players over players, missiles over players
 pm-347-weeds     frame 2942                     # random-347: the fishbowl (PRIOR $18), fish behind PF0's weeds
 pm-347-overlap   frame 2737                     # random-347: the fishbowl, missiles over players
+pm-438-dish      frame 8762                     # random-438: room 0, missile 0 beside player 2's double width
+pm-438-mouse     frame 9100                     # random-438: room 0, missile 2 beside player 3's double width
+pm-204-front     frame 5649                     # random-204: missiles 1 and 2 on sprites 4 and 5 over player 3's half
 attract-early    frame 2400                           # the title's own animation, 1,088 frames in, no input
 attract-late     frame 7200                           # the same, 5,888 frames in
 room-0           pc    $1D33         after=play       # room 0 set up (the dispatch at $1C2A on $02A7 = 0)
