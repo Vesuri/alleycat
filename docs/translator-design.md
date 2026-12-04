@@ -827,12 +827,22 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      through `a2` (T4: a carrier no other code uses), 6 bytes an entry: the host address, the
      byte, and 0 for a read or `$FF` for a store. A read is logged before its instruction with
      the byte it reads, a store after it with the byte stored; a read-modify-write logs both.
-     The stack's pushes and pulls are not logged.
+     The stack's pushes and pulls are not logged. A store to a POKEY sound register logs a store
+     to its latch byte (`rt_chip_latch`). One that stores RANDOM's value logs instead its form:
+     the kind 1–4 (alone, AND, ORA, EOR: `emit.RANDOM_KIND`) and the operand's byte (0 alone).
+     That byte is the immediate, or the byte at the operand's address as the store finds it.
    - **Cacheable.** An evaluable handler whose code is no other handler's and no other code
      transfers into, with no JSR, that reaches memory by constant and indexed operands only (no
-     pointer, no T12 form), touches the chips only by stores to the DLI_TIMED registers (no
-     RANDOM), stores into no display or PM memory (T9), and whose every path reaches its RTI
-     within 256 instructions (`translator/dlipath.py`). A path runs the instructions' IR from the
+     pointer, no T12 form), touches the chips only by stores to the DLI_TIMED registers and, by
+     constant address, to POKEY's sound registers (`chips.DLI_SOUND`) and reads of RANDOM, stores
+     into no display or PM memory (T9), and whose every path reaches its RTI within 256
+     instructions (`translator/dlipath.py`). RANDOM's value (`dlipath.Rnd`) may sit in a
+     register and set N and Z until an instruction sets them again. It may be combined once by
+     AND, ORA or EOR with an immediate or with a byte at a constant address that the handler
+     never stores. It may be stored only to a sound register, and only in one form on every path
+     that reaches that store. Anything else refuses the handler: a branch on its flags, a push,
+     an index, another op, a second combination, an operand of unknown address, and a sound store
+     that gets it on some paths only. A path runs the instructions' IR from the
      handler's entry with a register or flag known only where the handler set it from
      constants: its entry and every read leave it unknown. A branch on a known flag goes its one
      way, one on an unknown flag both ways, so a loop counts by constants or the handler is not
@@ -847,7 +857,8 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      PresentInput.at after them. A DLI whose handler is the entry's and whose entry's logged
      reads all find their byte in guest memory replays it: the steps appended (their writes'
      registers into the latch and the input's registers, the noted ones into the noted list),
-     PresentInput.at set, the logged stores made. Otherwise the handler runs and logs into the
+     PresentInput.at set, the logged stores made. A RANDOM store is made by reading RANDOM again
+     (`rt_dli_random`) and combining it with the logged byte by its kind. Otherwise the handler runs and logs into the
      entry. A DLI past `kPresentMaxDli`, or one whose steps meet the input's end, runs and leaves
      no entry.
    - **Why it is exact.** At `rt_dli_eval_call` the handler's registers, flags, D, I and `a5`
@@ -855,14 +866,22 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      the bytes it reads. A read of a byte the handler stored earlier reads that store, itself
      fixed by the reads before it. The bytes the handler pushes are below main code's S; a
      replay does not write them, as the evaluation already writes them at no DLI's time.
+     RANDOM's value takes no part in the path, the steps or another store, so it only reaches
+     its store's byte. The replay recomputes that byte from RANDOM as a DLI reads it at the
+     replay: the delivery's guest time plus the real time since, as in the handler
+     (`clock.cpp`). The operand byte is one the handler does not store, so the replay reads the
+     byte the run read.
    - **Tested.** `make test-blocks` checks each cacheable handler block's log against the
      accesses of the 6502 it runs, entry by entry, with a plant (a read not logged), and runs
      each cacheable handler whole on the host 6502 core from random memory and registers: the
      accesses its code logs never pass its bound, the most of them reach it, and its chip
-     accesses are stores to the registers above, with a plant (each bound one less).
+     accesses are stores to the registers above and reads of RANDOM, with a plant (each bound
+     one less). Sound stores and RANDOM forms are checked as log entries too, with plants (a
+     sound store not logged, a form's kind rotated). `tests/dli_bound_check.py` holds the
+     RANDOM rule on small handlers written for it (10 accepted, 13 refused), with six plants.
      `make test-present` checks the replay (`rt_dli_replay`, with the entry's code that
      `dlicode.cpp` writes) on the host 68000 core against
-     this contract, with plants (`tests/dli_replay_diff.py`), and the loop that replays the
+     this contract, RANDOM stores included, with plants (`tests/dli_replay_diff.py`), and the loop that replays the
      DLIs due (`rt_dli_run`) against `dliEvalTo`'s path (`tests/dli_run_diff.py`). On the A500, a build with
      `DLI_CACHE_CHECK` runs the handler after each replay from the same state and compares the
      steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores,

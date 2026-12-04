@@ -109,8 +109,11 @@ def prelude() -> list[str]:
 
 def inline_equs() -> list[str]:
     """The inline registers' bytes (T8, chips.INLINE) at their guest addresses: the registers'
-    plain-RAM model, as the stubs give the entries."""
-    return [f"{n}\tequ\t${GUEST + a:x}" for n, a in chips.inline_at().items()]
+    plain-RAM model, as the stubs give the entries; and rt_chip_latch where POKEY's latch bytes
+    (chips.DLI_SOUND's indexes, $20 on) fall on its registers' (a cacheable DLI handler logs its
+    sound stores as stores to the latch: T17 point 5)."""
+    return [f"{n}\tequ\t${GUEST + a:x}" for n, a in chips.inline_at().items()] + \
+        [f"rt_chip_latch\tequ\t${GUEST + 0xD200 - 0x20:x}"]
 
 
 def ends(lw: L.Lowered, live, nxt: int) -> list[str]:

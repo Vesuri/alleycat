@@ -1165,7 +1165,7 @@ DR_HANDLER	equ	2
 DR_LABEL	equ	4
 DR_BOUND	equ	8
 DR_LINE		equ	10
-CE_SIZE		equ	1836
+CE_SIZE		equ	1940
 rt_dli_run:
 	movem.l	d2-d7/a2-a6,-(a7)
 	movem.l	48(a7),d6-d7		; line, cycle (after the return and 11 registers)

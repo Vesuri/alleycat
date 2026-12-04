@@ -46,6 +46,7 @@ real_atomic = Q.atomic
 real_timed = E.Program.timed
 real_dli_writes = E.Program.dli_writes
 real_log = L.Body.log
+real_log_sound = L.Body.log_sound
 real_cacheable = E.Program.dli_cacheable
 
 
@@ -78,6 +79,19 @@ def unlogged_index(self, k, op, store):
     if k == "index" and not store and self.ctx.log:
         return
     real_log(self, k, op, store)
+
+
+def unlogged_sound(self, latch):
+    """A cacheable DLI handler's sound stores not logged (T17 point 5)."""
+    return
+
+
+def random_kind(self, latch):
+    """A store of RANDOM's value logged with the next form's kind (T17 point 5)."""
+    if self.ctx.random_store:
+        kind, src = self.ctx.random_store
+        self.ctx = dataclasses.replace(self.ctx, random_store=(kind % 4 + 1, src))
+    real_log_sound(self, latch)
 
 
 def text_plant(fn):
@@ -253,6 +267,10 @@ PLANTS = [
      lambda: patched(L.Body, "log", unlogged_index)),
     ("dli-bound", "program", "each cacheable DLI handler's log bound one less (T17 point 5)",
      lambda: patched(E.Program, "dli_cacheable", short_bounds)),
+    ("dli-sound", "program", "a cacheable DLI handler's sound stores not logged (T17 point 5)",
+     lambda: patched(L.Body, "log_sound", unlogged_sound)),
+    ("dli-random", "program", "a store of RANDOM's value logged with another kind (T17 point 5)",
+     lambda: patched(L.Body, "log_sound", random_kind)),
     ("no-mask", "gen", "the RTCLOK shifts lowered without the mask (T13)",
      lambda: patched(Q, "atomic", lambda prog, n="game": set())),
     ("one-flag", "host", "one executed game CLC before an ADC lowered as SEC",

@@ -53,9 +53,13 @@ void dliCodeLater(uint8_t* out, int off, uint32_t target)
 
 int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr,
             const uint32_t* step, int ns, const uint8_t* write, int nw, uint16_t at,
-            const uint32_t* sp, const uint8_t* sv, int nst)
+            const uint32_t* sp, const uint8_t* sv, const uint8_t* sk, int nst, uint32_t random)
 {
-    if (dliCodeBytes(nr, nst, ns, nw) > max)
+    int nrs = 0;
+    for (int i = 0; i < nst; i++)
+        if (sk[i])
+            nrs++;
+    if (dliCodeBytes(nr, nst - nrs, nrs, ns, nw) > max)
         return 0;
     uint8_t* p = l(out, 0x70004E75);    // the miss: moveq #0,d0; rts
     for (int i = 0; i < nr; i++) {
@@ -88,7 +92,20 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
     p = l(p, 0x337C0000 | at);          // move.w #at,at(a1)
     p = w(p, kDliCodeAt);
     for (int i = 0; i < nst; i++) {
-        p = l(p, 0x13FC0000 | sv[i]);   // move.b #v,addr.l
+        if (!sk[i]) {
+            p = l(p, 0x13FC0000 | sv[i]);   // move.b #v,addr.l
+            p = l(p, sp[i]);
+            continue;
+        }
+        p = l(p, 0x48E740C0);           // movem.l d1/a0-a1,-(a7)
+        p = w(p, 0x4EB9);               // jsr random
+        p = l(p, random);
+        p = l(p, 0x4CDF0302);           // movem.l (a7)+,d1/a0-a1
+        if (sk[i] != kDliRandomAlone) { // andi.b, ori.b or eori.b #v,d0
+            uint16_t op = sk[i] == kDliRandomAnd ? 0x0200 : sk[i] == kDliRandomOr ? 0x0000 : 0x0A00;
+            p = l(p, (uint32_t)op << 16 | sv[i]);
+        }
+        p = w(p, 0x13C0);               // move.b d0,addr.l
         p = l(p, sp[i]);
     }
     p = l(p, 0x70FF4E75);               // moveq #-1,d0; rts

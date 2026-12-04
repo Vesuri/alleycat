@@ -103,8 +103,8 @@ plant pm-dli 'if (g_inDli)
         return;
     if (g_inVbi) {' 'if (g_inVbi) {'
 plant random-dli 'if (g_inVbi || g_inDli)
-        return clockRandom' 'if (g_inVbi)
-        return clockRandom'
+        return randomHandler();' 'if (g_inVbi)
+        return randomHandler();'
 plant lag-bound 'if (lag > (int32_t)kFrame) {' 'if (lag > (int32_t)(2 * kFrame)) {'
 plant wait-k 'g_k16 = k16;
     g_pace.waits' 'g_pace.waits'

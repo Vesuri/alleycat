@@ -32,13 +32,17 @@ same terms.
 The DLIs' cache (T17 point 5): in a cacheable handler's code, the log the 68000 writes through
 a2 against the accesses of the 6502's run, entry by entry: before each instruction that reads its
 memory operand, the address and the byte; after each that stores to it, the address and the byte
-stored; the chips' timed stores not logged.
+stored; after a store to a POKEY sound register (chips.DLI_SOUND), its register as the latch's
+byte (the harness's rt_chip_latch, m68k_diff.inline_equs) and the byte stored, or for a store of
+RANDOM's value (the translator's dli_random) the byte of its AND, ORA or EOR (0 for RANDOM alone)
+and its kind; the chips' timed stores and RANDOM's read not logged.
 
 The DLIs' log bound (T17 point 5): each cacheable handler run whole on the host 6502 core,
 HANDLER_RUNS times, from the image's memory with the bytes its code may read at random (half of
 them small) and random registers, to its RTI: the accesses its code logs (as above, from the
 core's own addresses) never pass the handler's bound, the most of them reach it, and its chip
-accesses are stores to DLI_TIMED registers, an indexed one not to WSYNC.
+accesses are stores to DLI_TIMED registers, an indexed one not to WSYNC, and by constant address
+RANDOM's read and stores to DLI_SOUND registers (each logged).
 
 The return protocol (T10): a block that ends at a JSR's callee then returns through the
 native return address the jsr pushed, with d7 and d6 at random, and must reach the return
@@ -406,10 +410,13 @@ class Runner:
                 sea = X.effective(om, i.mode, opnd, r.x, r.y)
                 if sea is not None and 0x0100 <= sea <= 0x01FF:
                     return "stack store", r, i
-            ea = None
+            ea = sound = None
             if i.addr in logged and i.mode in MEMORY_MODES and i.mnem not in ("JMP", "JSR"):
                 ea = X.effective(None, i.mode, i.operand, r.x, r.y)
                 if chips.in_chips(ea):
+                    e = emit.chip_entry(ea, "w") if i.mnem in STORES else None
+                    if e in chips.DLI_SOUND:
+                        sound = 0xD200 + chips.DLI_SOUND[e] - 0x20
                     ea = None
                 elif i.mnem not in STORES:
                     self.log.append((ea, o.memory()[ea], 0))
@@ -417,6 +424,14 @@ class Runner:
                 return "core", r, i
             if ea is not None and i.mnem in STORES + RMW:
                 self.log.append((ea, o.memory()[ea], 0xFF))
+            if sound is not None:
+                form = pg.prog.dli_random.get((n, i.addr))
+                if form is None:
+                    self.log.append((sound, o.memory()[sound], 0xFF))
+                else:
+                    kind, src = form
+                    m = 0 if src is None else src[1] if src[0] == "imm" else o.memory()[src[1]]
+                    self.log.append((sound, m, kind))
             last = i
             self.ran.append((i.addr, (self.ran[-1][1] if self.ran else 0)
                              + K.base(i.mnem, i.mode)))
@@ -685,13 +700,16 @@ def handler_bounds(pg: Program, rng: random.Random, counts: Counter) -> list[str
                 if i.mode in MEMORY_MODES and i.mnem not in ("JMP", "JSR"):
                     ea = X.effective(None, i.mode, i.operand, r.x, r.y)
                     if chips.in_chips(ea):
-                        try:
-                            e = chips.entry(ea, "w") if i.mnem in STORES else None
-                        except chips.ChipError:
-                            e = None
-                        if e not in chips.DLI_TIMED or \
+                        const = i.mode in ("abs", "zp")
+                        e = emit.chip_entry(ea, "w" if i.mnem in STORES else "r")
+                        if i.mnem in STORES and const and e in chips.DLI_SOUND:
+                            logged += 1
+                        elif i.mnem == "LDA" and const and e == chips.RANDOM:
+                            pass
+                        elif i.mnem not in STORES or e not in chips.DLI_TIMED or \
                                 (i.mode in ("abx", "aby") and e == "antic_w_wsync"):
-                            why = f"${i.addr:04X} {i.text()} at ${ea:04X}: not a DLI_TIMED store"
+                            why = f"${i.addr:04X} {i.text()} at ${ea:04X}: not a DLI_TIMED or " \
+                                f"DLI_SOUND store or a RANDOM read"
                             break
                     else:
                         logged += (i.mnem not in STORES) + (i.mnem in STORES + RMW)

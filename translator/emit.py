@@ -44,26 +44,97 @@ LOGGED_READS = ("LDA", "LDX", "LDY", "AND", "ORA", "EOR", "BIT", "CMP", "CPX", "
 LOGGED_RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
 
 
-def dli_store(i, ea, rw: str) -> None:
+def dli_store(i, ea, rw: str) -> str | None:
     """A cacheable DLI handler's access on a path (T17 point 5, translator/dlipath.py): in the
     chip page only a store to a DLI_TIMED register, an indexed one not to WSYNC (the stores
-    rt_present_dli_wx places); an indexed access whose range meets the chip page needs its
-    index known."""
+    rt_present_dli_wx places), and by constant address a read of RANDOM ("random") and a store
+    to a DLI_SOUND register; an indexed access whose range meets the chip page needs its index
+    known."""
     if ea is None:
         if i.mode in ("abx", "aby") and chips.meets(i.operand, i.operand + 0xFF,
                                                     (chips.CHIP_PAGE,)):
             raise dlipath.Unbounded(f"${i.addr:04X}: an indexed chip store, its index unknown")
-        return
+        return None
     if not chips.in_chips(ea):
-        return
-    if rw != "w":
-        raise dlipath.Unbounded(f"${i.addr:04X}: a chip read at ${ea:04X}")
+        return None
     try:
-        e = chips.entry(ea, "w")
+        e = chips.entry(ea, rw)
     except chips.ChipError:
         raise dlipath.Unbounded(f"${i.addr:04X}: ${ea:04X} is no chip register") from None
+    by_constant = i.mode in ("abs", "zp")
+    if rw != "w":
+        if e == chips.RANDOM and by_constant:
+            return "random"
+        raise dlipath.Unbounded(f"${i.addr:04X}: a chip read at ${ea:04X}")
+    if e in chips.DLI_SOUND and by_constant:
+        return None
     if e not in chips.DLI_TIMED or (i.mode in ("abx", "aby") and e == "antic_w_wsync"):
         raise dlipath.Unbounded(f"${i.addr:04X}: a chip store to {e}")
+    return None
+
+
+def chip_entry(addr: int, rw: str) -> str | None:
+    """chips.entry, None where the register has no such direction."""
+    try:
+        return chips.entry(addr, rw)
+    except chips.ChipError:
+        return None
+
+
+# T17 point 5: a store of RANDOM's value, logged with this kind in the entry's last byte (0 a
+# read, $FF a store) and the operand's byte (dlieval.cpp's LogEntry): RANDOM alone, AND, ORA, EOR
+RANDOM_KIND = {None: 1, "and": 2, "or": 3, "xor": 4}
+
+
+def random_form(v: dlipath.Rnd) -> tuple[int, tuple | None]:
+    """A store of RANDOM's value as its code logs it: (RANDOM_KIND's kind, the operand: ("imm",
+    byte), ("abs", address) or None)."""
+    return RANDOM_KIND[v.op], v.src
+
+
+def dli_bound(insns: dict, h: int, code: set, cost_of) -> tuple[int, dict]:
+    """T17 point 5: a DLI handler's log bound on its paths from h (translator/dlipath.py, each
+    instruction cost_of's), with its chip accesses as dli_store allows them and RANDOM's value
+    followed: stored only to a DLI_SOUND register, combined at most once with a constant or a byte
+    by constant address that no store of the handler's code (`code`) may reach, and each such
+    store of RANDOM's value on every path that reaches it, in one form. Returns (the bound, each
+    store of RANDOM's value as random_form gives it); raises dlipath.Unbounded."""
+    stored = []                         # the bytes the handler's code may store
+    for a in code:
+        i = insns[a]
+        if i.mode in MEMORY_MODES and (i.mnem in ("STA", "STX", "STY") or i.mnem in LOGGED_RMW):
+            lo = 0 if i.mode in ("zpx", "zpy") else i.operand
+            hi = 0xFF if i.mode in ("zpx", "zpy") else \
+                i.operand + (0xFF if i.mode in ("abx", "aby") else 0)
+            stored.append((lo, hi))
+    randoms: dict[int, set] = {}        # a store of RANDOM's value: its forms
+    plain: set[int] = set()             # a DLI_SOUND store of another value
+    last = [None]
+
+    def on_random(i, ea, v):
+        if ea is None or not chips.in_chips(ea) or chip_entry(ea, "w") not in chips.DLI_SOUND:
+            raise dlipath.Unbounded(f"${i.addr:04X}: RANDOM's value stored other than to a "
+                                    f"DLI_SOUND register")
+        if v.src and v.src[0] == "abs" and any(lo <= v.src[1] <= hi for lo, hi in stored):
+            raise dlipath.Unbounded(f"${i.addr:04X}: RANDOM's value combined with "
+                                    f"${v.src[1]:04X}, which the handler stores")
+        randoms.setdefault(i.addr, set()).add(v)
+        last[0] = i.addr
+
+    def access(i, ea, rw):
+        got = dli_store(i, ea, rw)
+        if rw == "w" and ea is not None and chips.in_chips(ea) and \
+                chip_entry(ea, "w") in chips.DLI_SOUND:
+            if last[0] != i.addr:
+                plain.add(i.addr)
+            last[0] = None
+        return got
+    bound = dlipath.bound(insns, h, cost_of, access, on_random)
+    for a, forms in sorted(randoms.items()):
+        if len(forms) > 1 or a in plain:
+            raise dlipath.Unbounded(f"${a:04X}: a DLI_SOUND store of RANDOM's value on some paths "
+                                    f"only, or of two forms of it")
+    return bound, {a: random_form(next(iter(f))) for a, f in randoms.items()}
 
 
 class EmitError(Exception):
@@ -240,6 +311,7 @@ class Program:
         c.opcode_check = self.forms.opcode.get((n, a))
         c.atomic = a in self.atomic[n]
         c.log = a in self.logged[n]
+        c.random_store = self.dli_random.get((n, a))
         c.inline_chips = a not in self.dli_code[n]
         return c
 
@@ -247,12 +319,18 @@ class Program:
         """T17 point 5: each DLI handler's log bound, or 0 when it is not cacheable: code another
         handler runs too or other code transfers into, a JSR, a pointer operand or a T12 form, a
         chip access other than a store to a DLI_TIMED register (an indexed one's register fixed on
-        every path, not WSYNC), a store into display or PM memory, a path that does not reach the
-        RTI within dlipath.MAX_STEPS instructions, or a bound above DLI_LOG_MAX. The bound: the
-        most logged accesses on a path (translator/dlipath.py)."""
+        every path, not WSYNC), a read of RANDOM and a store to a DLI_SOUND register by constant
+        address, a use of RANDOM's value other than one AND, ORA or EOR with a constant or a byte
+        the handler never stores (by constant address) and a store to a DLI_SOUND register, the
+        same on every path, a store into display or PM memory, a path that does not reach the RTI
+        within dlipath.MAX_STEPS instructions, or a bound above DLI_LOG_MAX. The bound: the most
+        logged accesses on a path (translator/dlipath.py), a DLI_SOUND store one. The stores of
+        RANDOM's value, by instruction, go to self.dli_random (RANDOM_KIND's kind and the
+        operand)."""
         p, g = self.p[n], self.cfgs[n]
         out = {}
         self.dli_why = getattr(self, "dli_why", {})
+        self.dli_random = getattr(self, "dli_random", {})
         for h in sorted(a for a, k in p.handlers.items() if k == "dli"):
             code = flow.closure(p, [h])
             others = set().union(*[flow.closure(p, [o]) for o in p.handlers if o != h] or [set()])
@@ -278,11 +356,17 @@ class Program:
                         lo, hi = 0, 0xFF
                     store = m in ("STA", "STX", "STY")
                     if chips.meets(lo, hi, (chips.CHIP_PAGE,)):
-                        # a store: by constant address to a DLI_TIMED register, or indexed, its
-                        # register checked on every path (dli_store)
-                        if not (store and (i.mode in ("abx", "aby") or (
-                                i.mode in ("abs", "zp") and chips.entry(o, "w") in chips.DLI_TIMED))):
-                            why = why or f"${a:04X}: a chip access other than a DLI_TIMED store"
+                        # a store: by constant address to a DLI_TIMED register or a DLI_SOUND one
+                        # (logged), or indexed, its register checked on every path (dli_store);
+                        # LDA RANDOM by constant address
+                        const = i.mode in ("abs", "zp")
+                        e = chip_entry(o, "w" if store else "r") if const else None
+                        if store and e in chips.DLI_SOUND:
+                            cost[a] = 1
+                        elif not (store and (i.mode in ("abx", "aby") or e in chips.DLI_TIMED)) \
+                                and not (m == "LDA" and e == chips.RANDOM):
+                            why = why or f"${a:04X}: a chip access other than a DLI_TIMED or " \
+                                f"DLI_SOUND store or a RANDOM read"
                         continue
                     if m not in LOGGED_READS and not store and m not in LOGGED_RMW:
                         why = why or f"${a:04X}: {m} not logged"
@@ -290,20 +374,23 @@ class Program:
                         if L.mark_range(lo, hi) or L.pm_range(lo, hi):
                             why = why or f"${a:04X}: a store into display or PM memory"
                     cost[a] = 2 if m in LOGGED_RMW else 1
-            bound = 0
+            bound, forms = 0, {}
             if not why:
                 try:
                     def cost_of(i, cost=cost):
                         if i.addr not in cost:
                             raise dlipath.Unbounded(f"${i.addr:04X}: outside the handler's code")
                         return cost[i.addr]
-                    bound = dlipath.bound(g.insns, h, cost_of, dli_store)
+                    bound, forms = dli_bound(g.insns, h, code, cost_of)
                 except dlipath.Unbounded as e:
                     why = str(e)
             if not why and bound > DLI_LOG_MAX:
                 why = f"a bound of {bound}, above DLI_LOG_MAX"
             out[h] = 0 if why else bound
             self.dli_why[(n, h)] = why
+            if not why:
+                for a, form in forms.items():
+                    self.dli_random[(n, a)] = form
         return out
 
     def unit(self, n: str) -> Unit:

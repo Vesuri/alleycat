@@ -352,12 +352,16 @@ last become the DLI's jumps (`presentDliBegin`), and the DLI's steps are closed
 its timed entry, are loud stops.
 
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
-(6 bytes: the host address, the byte, read or store). Each DLI of the frame, by its index, keeps
+(6 bytes: the host address, the byte, read or store). A store to a POKEY sound register logs
+a store to its latch byte, and one of RANDOM's value its form: the kind (alone, AND, ORA,
+EOR) and the operand's byte. Each DLI of the frame, by its index, keeps
 its handler's last run: the log (up to 32 entries) and the steps it appended (up to 48), with
 PresentInput.at after them, the registers the writes leave, the noted steps' indexes, and the
 entry's replay as 68000 code (`dlicode.cpp`: each read a compare of its byte, then the steps'
 room; each step an immediate move after the input's, each register an immediate store to the
-latch and the input's registers, PresentInput.at, then the logged stores). A run leaves the code
+latch and the input's registers, PresentInput.at, then the logged stores; a RANDOM store calls
+`rt_dli_random`, RANDOM as a DLI reads it now, combines it with the byte by its kind and
+stores it). A run leaves the code
 for later (`dliCodeLater`: a jump to entries.s's `rt_dli_code`, which compares the reads from
 the entry's own and, when they find their bytes, has `rt_dli_encode` write the code and runs
 it), so that a DLI whose reads change at every frame pays no code. After each of the two writes,
@@ -368,7 +372,8 @@ entry's replays the entry instead of running (entries.s's REPLAY, in `rt_dli_rep
 `rt_dli_run`): the code returns at the first read that does not find its byte, or steps that do
 not fit, with nothing changed; else REPLAY adds the noted steps. Otherwise the DLI runs and its
 log and steps replace the entry; a run whose steps do not fit leaves none. The entries take
-58 KB (32 of 1,836 bytes: the code of the most a run can log and append). The DLIs due at an access replay in one loop in entries.s
+62 KB (32 of 1,940 bytes: the code of the most a run can log and append, and each store's
+kind). The DLIs due at an access replay in one loop in entries.s
 (`rt_dli_run`, before `dliEvalTo`'s own): it checks once, at the first due DLI, what no replay
 changes (the bound, the top taken, the jump registers against the input's, the label), and per
 DLI its line (a byte compare with the last line due), NMIEN, VDSLST (a word compare), the room
@@ -380,7 +385,10 @@ the steps, the noted steps, PresentInput.at, the latch, the input's registers an
 The report's `checked` and `differed` count them. `-DDLI_CACHE_PLANT` makes each entry's code leave
 PresentInput.at one cycle late, which must make them differ; `-DDLI_CACHE_OFF` runs every DLI,
 for a matched measurement. MEASURED (the check build on the A500): the title (`$5ABA`) through
-`make profile`'s window, 303 replays checked, none differed, and the plant 303 of 303. The
+`make profile`'s window, 303 replays checked, none differed, and the plant 303 of 303. In the
+rooms' fishbowl (`$8BEF`, RANDOM into AUDF2), on the a1200-030 setup with a build that forces
+the room (the check build is too slow on the A500 for the title to take START), 3,642 replays
+were checked, none differed, and the plant made 3,352 of 3,352 differ. The
 check build does not reach the alley with `make profile`'s input, the build before the entries'
 code neither: the title, its main code near starved, does not take START.
 
@@ -672,9 +680,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    change nothing, else the steps, the latch, the registers, the noted steps with their
    overflow, the cycles and the stores, and nothing past the input; half the entries with their
    code for later, written (by a stub of `rt_dli_encode` that changes the registers C may) when
-   the reads find their bytes, else not. Nineteen plants, eleven in `dlicode.cpp` (a read's
-   compare, a far and a near miss's branch, the room, the steps' count and moves, the latch, the
-   registers, the cycles, the stores, the later code's entry) and eight in entries.s (REPLAY's
+   the reads find their bytes, else not; a sixth of the stores are RANDOM's, against a stub of
+   `rt_dli_random`. Twenty-three plants, fifteen in `dlicode.cpp` (a read's compare, a far and a
+   near miss's branch, the room, the steps' count and moves, the latch, the registers, the
+   cycles, the stores, the later code's entry, a RANDOM store's kind, op, kept registers and
+   address) and eight in entries.s (REPLAY's
    miss, `rt_dli_code`'s compare, its hit, the registers around `rt_dli_encode`, the noted
    steps' limit, base and part, d2 kept).
    `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the

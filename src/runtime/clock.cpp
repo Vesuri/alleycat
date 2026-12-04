@@ -143,17 +143,35 @@ extern "C" uint8_t rt_clock_vcount(uint32_t a5, uint32_t d6)
     return clockVcount(guestTime(a5, (uint16_t)d6));
 }
 
-extern "C" uint8_t rt_clock_random(uint32_t a5, uint32_t d6)
+// RANDOM in the deferred VBI and in a DLI (where it only feeds POKEY's sound), at the delivery's
+// guest time and the real time since: main code's a5 is not theirs
+static uint8_t randomHandler()
+{
+    return clockRandom(timeAdd(g_guest, timeScale(timeDiff(realNow(), g_realAtDelivery),
+                                                   0x10000)));
+}
+
+static void randomRead()
 {
     g_pace.randoms++;
     if (rt_chip_latch[0x28] & 0x80)         // AUDCTL: poly9, never selected (external-surface.md)
         rt_stop_service("RANDOM read with AUDCTL's poly9 selected");
-    // in the deferred VBI and in a DLI (where it only feeds AUDF2's sound), at the delivery's
-    // guest time and the real time since: main code's a5 is not theirs
+}
+
+extern "C" uint8_t rt_clock_random(uint32_t a5, uint32_t d6)
+{
+    randomRead();
     if (g_inVbi || g_inDli)
-        return clockRandom(timeAdd(g_guest, timeScale(timeDiff(realNow(), g_realAtDelivery),
-                                                       0x10000)));
+        return randomHandler();
     return clockRandom(guestTime(a5, (uint16_t)d6));
+}
+
+// A cached DLI's replay reads RANDOM as its handler's run would now (docs/runtime.md, "The
+// cache"; dlicode.h).
+extern "C" uint8_t rt_dli_random()
+{
+    randomRead();
+    return randomHandler();
 }
 
 extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)

@@ -155,7 +155,8 @@ for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-
 done
 job dli-replay case_run dli-replay "rt_dli_replay against the cache's contract" tests/dli_replay_diff.py
 for p in miss reads far-miss short-reach room nsteps copy latch regs at stores later-reads \
-		later-hit later-keep later-lea noted-full noted-base noted-part keep-d2; do
+		later-hit later-keep later-lea noted-full noted-base noted-part keep-d2 random-kind \
+		random-op random-keep random-at; do
 	job dli-replay-$p case_plant dli-replay-$p "rt_dli_replay plant $p" tests/dli_replay_diff.py --plant $p
 done
 job dli-run case_run dli-run "rt_dli_run against dliEvalTo's replay path" tests/dli_run_diff.py

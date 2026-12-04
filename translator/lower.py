@@ -118,6 +118,8 @@ class Ctx:
                                                # logs its operand accesses through a2
     inline_chips: bool = True                  # T8: chips.INLINE registers as moves (not in
                                                # DLI code, whose chip accesses go by entry)
+    random_store: tuple | None = None          # T17 point 5: a logged store of RANDOM's value,
+                                               # (kind, operand) (emit.random_form)
 
 
 @dataclass
@@ -428,8 +430,11 @@ class Body:
                 return
             if src != "d7":
                 self.emit(f"move.b\t{src},d7")
-            self.emit(f"jsr\t{chips.entry(i.operand, 'w')}")
+            e = chips.entry(i.operand, 'w')
+            self.emit(f"jsr\t{e}")
             self.stats["chip access"] += 1
+            if self.ctx.log and e in chips.DLI_SOUND:
+                self.log_sound(chips.DLI_SOUND[e])
             return
         if k == "chipx":
             self.emit(f"move.b\t{src},d7")
@@ -498,6 +503,32 @@ class Body:
             for ln in lines:
                 e = union(e, effects("\t" + ln))
             preserve(self.fs, {f: e for f in self.defined & set(self.ctx.live)}, self.emit)
+        for ln in lines:
+            self.emit(ln)
+        self.stats["DLI access logged"] += 1
+
+    def log_sound(self, latch: int) -> None:
+        """T17 point 5: a cacheable DLI handler's store to a POKEY sound register logged after
+        it, as a store to the runtime's latch byte (rt_chip_latch + latch): the byte stored and
+        $FF; one of RANDOM's value (ctx.random_store) with the operand's byte (0 for RANDOM
+        alone) and the form's kind."""
+        lines = [f"lea\trt_chip_latch+{hx(latch)},a1", "move.l\ta1,(a2)+"]
+        form = self.ctx.random_store
+        if form is None:
+            lines += ["move.b\t(a1),(a2)+", "st\t(a2)+"]
+        else:
+            kind, src = form
+            if src is None:
+                lines.append("sf\t(a2)+")
+            elif src[0] == "imm":
+                lines.append(f"move.b\t#{hx(src[1])},(a2)+")
+            else:
+                lines.append(f"move.b\t{guest(src[1])},(a2)+")
+            lines.append(f"move.b\t#{kind},(a2)+")
+        e = Effect()
+        for ln in lines:
+            e = union(e, effects("\t" + ln))
+        preserve(self.fs, {f: e for f in self.defined & set(self.ctx.live)}, self.emit)
         for ln in lines:
             self.emit(ln)
         self.stats["DLI access logged"] += 1

@@ -137,7 +137,7 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         168.9% (3%). Done: the title's DLI handler at `$5ABA` replays. The cache takes a handler
         whose every path reaches its RTI within 256 instructions, its log bound the most accesses
         on any path (`translator/dlipath.py`, T17 point 5); `$5ABA`'s loop, refused before for
-        its backward branch, has a bound of 7, and only the room's `$8BEF` still runs every
+        its backward branch, has a bound of 7, and only the room's `$8BEF` then ran every
         time. MEASURED by `make profile`'s title, both windows with the same builds and RANDOM
         reads: main code 13,300 cycles a field before and 21,300 after, the DLIs 41,100 and
         31,300; `make feasibility` 171.0% and 164.1%, main code at 24% of the NTSC pass rate; the
@@ -254,6 +254,17 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         call, near the bus's floor as longs); in both, the OS's VBI (16,000 a field: 19
         `chipWrite` and 18 `chipRead` calls at 180 and 110 cycles, which the OS test's shim
         must still see in order);
+      - the rooms' fishbowl, which freezes on the A500: the picture stops while its DLIs keep
+        storing RANDOM into AUDF2. The VBI's work (the DLIs and the collision model) fills a
+        field, the VBI nested in the presenter's conversions drops its frame, and the
+        conversions never finish. Done: `$8BEF` replays (RANDOM's stores in the cache, T17
+        point 5). MEASURED by FS-UAE profiles of 20 fishbowl fields at room-5+60 on the A500,
+        built before and after from a program that forces the fishbowl (a scratch annotation):
+        the DLIs 83,300 cycles a field before and 28,400 after, the collision model 48,000 and
+        93,500 (`scanStep` 252 calls a field, the walk 34,000 cycles of its own a call,
+        `scanWrite` 21,000), main code about 100 and 60. Next: the collision model's frame scan
+        and walk in the fishbowl, until its profile shows main code running and the picture
+        moves;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup

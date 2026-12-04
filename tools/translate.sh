@@ -9,7 +9,8 @@
 #  test-m68k    tests/m68k_diff.py: the forms, boundary, bcd and blocks corpora, then the
 #               lowering plants.
 #  test-blocks  tests/m68k_blocks.py: the generated program block by block, then the program
-#               plants.
+#               plants; tests/dli_bound_check.py: the DLI cache's rule for RANDOM on small
+#               handlers, and its plants.
 # usage: translate.sh MODE [MAPDIR [OUTDIR]]   (defaults tmp/map, tmp/translate)
 set -u
 
@@ -76,6 +77,11 @@ test-m68k)
 test-blocks)
 	run "program blocks" "$out/m68k-blocks.txt" python3 tests/m68k_blocks.py "$img" "$sur" \
 		--tmp "$root/tmp/m68k-blocks"
+	run "the DLI cache's rule for RANDOM" "$out/dli-bound.txt" python3 tests/dli_bound_check.py
+	for p in flags second-op operand store stored-byte paths; do
+		run "the DLI cache's rule for RANDOM: plant $p fails" "$out/dli-bound-$p.txt" \
+			python3 tests/dli_bound_check.py --plant "$p" --expect-fail
+	done
 	sabotage program
 	;;
 esac

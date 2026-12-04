@@ -65,6 +65,13 @@ DLI_TIMED = ("gtia_w_hposp0", "gtia_w_hposp1", "gtia_w_hposp2", "gtia_w_hposp3",
 DLI_UNTIMED = ("pokey_w_audf1", "pokey_w_audc1", "pokey_w_audf2", "pokey_w_audc2",
                "pokey_w_audf3", "pokey_w_audc3", "pokey_w_audf4", "pokey_w_audc4",
                "pokey_w_audctl")
+# POKEY's sound registers a cacheable DLI handler may store to by constant address (T17 point 5):
+# each entry moves the byte into the runtime's latch at its index (src/runtime/entries.s, LATCH),
+# where a replay makes the store; RANDOM, the read whose value may reach them
+DLI_SOUND = {"pokey_w_audf1": 0x20, "pokey_w_audc1": 0x21, "pokey_w_audf2": 0x22,
+             "pokey_w_audc2": 0x23, "pokey_w_audf3": 0x24, "pokey_w_audc3": 0x25,
+             "pokey_w_audf4": 0x26, "pokey_w_audc4": 0x27}
+RANDOM = "pokey_r_random"
 TIMED_SUFFIX = "_t"
 
 # registers whose entry only moves one byte: a constant-address access at the register's own

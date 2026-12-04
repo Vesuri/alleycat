@@ -93,8 +93,9 @@ def program(plant: str | None, tmp: Path) -> tuple[bytes, int]:
 
 
 def model(st: bytearray, cache: list, inp: bytearray, latch: bytearray, mem: bytearray,
-          line: int, cycle: int) -> tuple[int, int]:
-    """dliEvalTo's replay path, in place; (DLIs replayed, the reason it stopped)."""
+          line: int, cycle: int, randoms: list) -> tuple[int, int]:
+    """dliEvalTo's replay path, in place, RANDOM's bytes from `randoms` in order; (DLIs
+    replayed, the reason it stopped)."""
     k, n, replayed = st[0], st[1], 0
     handler, label, bound = R.r16(st, 2), int.from_bytes(st[4:8], "big"), R.r16(st, 8)
     why = "end"
@@ -127,7 +128,7 @@ def model(st: bytearray, cache: list, inp: bytearray, latch: bytearray, mem: byt
         R.w16(inp, d + 2, 0)
         inp[d + 4] = X0
         R.w16(inp, R.O_AT, 0)
-        if not R.model(mem, latch, inp, rec, e):
+        if not R.model(mem, latch, inp, rec, e, randoms):
             why = "miss"
             break
         R.w16(inp, d + 2, R.r16(inp, R.O_NSTEPS) - first)
@@ -158,6 +159,8 @@ def main(argv=None) -> int:
     c.write(R.CODE, code)
     c.stubs[R.CODE + done] = lambda core: True
     enc.install(c)
+    randoms: list = []
+    enc.install_random(c, randoms)
     c.write(R.P_GUEST, R.GUEST.to_bytes(4, "big"))
     c.write(R.P_CUR, R.PI.to_bytes(4, "big"))
 
@@ -213,7 +216,9 @@ def main(argv=None) -> int:
 
         w_st, w_inp, w_latch, w_mem = bytearray(st), bytearray(inp), bytearray(latch), bytearray(mem)
         w_cache = [(bytearray(e), rec) for e, rec in cache]
-        got_n, why = model(w_st, w_cache, w_inp, w_latch, w_mem, line, cycle)
+        values = [rng.getrandbits(8) for _ in range(R.STORES * N_DLI)]
+        got_n, why = model(w_st, w_cache, w_inp, w_latch, w_mem, line, cycle, list(values))
+        randoms[:] = values
 
         c.write(R.GUEST, bytes(mem))
         c.write(R.LATCH, bytes(latch))
