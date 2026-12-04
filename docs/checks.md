@@ -10,7 +10,7 @@ runs the fewest checks that cover it, and each check once.
 |---|---|
 | `src/runtime/present.cpp`, `runtime.h`, `palette.h` | `make test-present`, `make test-collide` (it builds `present.cpp`), `make test-amiga` |
 | `src/runtime/collide.cpp` | `make test-collide`, `make test-amiga` |
-| `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run` and `rt_pm_store`), `make test-pace` (its rows), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
+| `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run` and `rt_pm_store`), `make test-pace` (its rows and the clock's entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
 | `src/runtime/dlieval.cpp`, `dlicode.cpp`, `dlicode.h` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts and build `dlicode.cpp`), `make test-amiga` |
 | `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga` |
 | `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga` |

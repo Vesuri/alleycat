@@ -7,6 +7,8 @@
 #     core, and the clock's functions against their definitions; must end "ok".
 #  4. The plants: the runtime's pacing entries, the rows and clock.cpp with one deliberate error
 #     each; each must fail.
+#  5. tests/clock_entry_diff.py: entries.s's clock entries (CLOCK) on the host 68000 core, the VBI
+#     masked around the C call in main code and INTENA untouched in a handler, and its plants.
 # On the map's image captures (tmp/map/image), which translate.sh makes if they are missing.
 # usage: pace_check.sh [OUTDIR]   (default tmp/pace)
 set -u
@@ -46,6 +48,20 @@ else
 	cat "$out/diff.log" | tail -25
 	bad "the rows and the clock (see $out/diff.log)"
 fi
+
+if python3 tests/clock_entry_diff.py --tmp "$out" > "$out/clock-entry.log" 2>&1; then
+	ok "the clock's entries ($(tail -1 "$out/clock-entry.log" | sed 's/.*(//; s/)//'))"
+else
+	tail -12 "$out/clock-entry.log"
+	bad "the clock's entries (see $out/clock-entry.log)"
+fi
+for p in handler unmask mask flag result; do
+	if python3 tests/clock_entry_diff.py --tmp "$out" --plant "$p" --expect-fail > "$out/clock-entry-$p.log" 2>&1; then
+		ok "clock entry plant $p fails ($(tail -1 "$out/clock-entry-$p.log" | sed 's/.*(//; s/)//'))"
+	else
+		bad "clock entry plant $p (see $out/clock-entry-$p.log)"
+	fi
+done
 
 for p in room-bound alley-x wait-carry spin-window alley-turn room-pass; do
 	if diff_run "plant-$p" build/pace/libpace.dylib --cases 40 --plant "$p" --expect-fail; then

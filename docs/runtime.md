@@ -33,7 +33,7 @@ show as atari800 shows them.
 | `src/runtime/labels.cpp` | the program's labels by guest address (its dispatch table) |
 | `src/runtime/clock.cpp` | guest time, VCOUNT, WSYNC, RANDOM, the pacing rows' turns and the waits (T16) |
 | `src/platform/amiga/RealTime.cpp` | real time from the vertical blanks counted and the beam |
-| `tools/pace_check.sh`, `tests/pace_diff.py`, `tests/pace_shim.cpp` | `make test-pace`: the rows against the loops they replace, the clock against its definitions |
+| `tools/pace_check.sh`, `tests/pace_diff.py`, `tests/pace_shim.cpp`, `tests/clock_entry_diff.py` | `make test-pace`: the rows against the loops they replace, the clock against its definitions, the clock's entries' masking |
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
@@ -210,7 +210,8 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   audit forbids the 32-bit helpers.
 - **Folds** move `a5`'s count into `g_guest` and zero `a5`: at every VBI (`rt_level3`, with the
   current K, `a3` lowered by the count) and at every wait (with the row's K, which becomes the
-  current one). The clock's entries mask the VBI while they read `a5` and `g_guest`.
+  current one). The clock's entries mask the VBI while they read `a5` and `g_guest` in main code;
+  in a handler they leave INTENA as it is (`make test-pace`, below).
 - **Real time** is the vertical blanks counted since the takeover × one NTSC frame (29,868
   machine cycles: O6 runs an NTSC frame each PAL frame), plus the beam's position, a colour
   clock 29,868 / 71,051 of a cycle (rounded down, so the frame's last stays short of the next). A VERTB pending but not yet
@@ -276,6 +277,15 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 4. The plants, each of which must fail: six in the runtime's text and the rows (the room's
    bound, the alley's X, the wait's X bit, the spin's A and X, the room's pass count, a turn's
    cycles), and 23 in `clock.cpp`.
+5. `tests/clock_entry_diff.py`: `entries.s`'s clock entries (the CLOCK macro: VCOUNT, RANDOM,
+   WSYNC) on the host 68000 core, the C functions stubbed: the call gets `a5` and `d6.w`, d7's
+   low byte its value, the other registers and the stack kept; in main code INTENA `$4000`
+   during the call and `$C000` after; in a handler (`g_inVbi` or `g_inDli`) INTENA never
+   written. A DLI evaluated as a band generator runs under the main-code access's mask, and the
+   entries' unmask let a VBI in there (MEASURED on the a1200-030 setup in the fishbowl: `$8BEF`
+   reads RANDOM, and a VBI swapped the frame under the next DLI's handler; the presenter stopped
+   on its steps). Five plants: the handler test, the unmask, the mask, `g_inDli` left out, the
+   value.
 
 MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
 and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC, 400 HPOS

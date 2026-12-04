@@ -1461,19 +1461,31 @@ pokey_r_allpot:
 
 ; ---- the guest clock's entries (T16, clock.cpp) ---------------------------------------------
 ; A clock access takes in d6.w the cycles its block counts after it: its guest time is a5 - d6.
-; The VBI is masked from before a5 is read to after it is written, since the VBI's fold moves
-; a5's count into guest time (rt_level3). The C functions keep d2-d7 and a2-a6.
+; In main code the VBI is masked from before a5 is read to after it is written, since the VBI's
+; fold moves a5's count into guest time (rt_level3). In a handler (g_inVbi, g_inDli) INTENA is
+; left as it is: a DLI evaluated as a band generator runs with the VBI masked by the main-code
+; access that evaluates it (rt_pm_store, the collision reads, NMIEN), and enabling it there let a
+; VBI swap the frame under the handler (MEASURED: the fishbowl's $8BEF reads RANDOM; the next
+; DLI's steps went into the new frame, and the presenter stopped on a run past the frame's last
+; scanline). The C functions keep d2-d7 and a2-a6.
 CLOCK	macro		; \1 entry, \2 C function (a5, d6): a read's value back in d7.b
 \1:	movem.l	d0-d1,-(a7)
-	move.w	#$4000,rt_intena
 	moveq	#0,d0
+	move.b	g_inVbi,d0
+	or.b	g_inDli,d0
+	move.w	d0,-(a7)		; nonzero: in a handler
+	bne.s	.in\@
+	move.w	#$4000,rt_intena
+.in\@:	moveq	#0,d0
 	move.w	d6,d0
 	move.l	d0,-(a7)
 	move.l	a5,-(a7)
 	jsr	\2
 	addq.l	#8,a7
+	tst.w	(a7)+
+	bne.s	.out\@
 	move.w	#$c000,rt_intena
-	move.b	d0,d7
+.out\@:	move.b	d0,d7
 	movem.l	(a7)+,d0-d1
 	rts
 	endm
