@@ -50,6 +50,7 @@ uint32_t g_dliCheckBad = 0;
 namespace {
 
 const uint8_t kNmien = 0x4E;            // NMIEN's latch (chips.cpp)
+const int kLinesFrame = 262;            // an NTSC frame's scanlines: the VBI's evaluation of the rest
 const uint16_t kVdslst = 0x0200;
 const int kDliLogMax = 32;              // translator/emit.py DLI_LOG_MAX
 const int kDliCacheSteps = 48;          // the steps an entry keeps; a DLI with more runs
@@ -328,7 +329,20 @@ void dliEvalBegin(int list)
 
 // The DLIs before an access at cycle `cycle` of scanline `line`: a DLI's handler starts at
 // kPresentDliX0 of its scanline.
+static void evalTo(int line, int cycle);
 void dliEvalTo(int line, int cycle)
+{
+    uint8_t k0 = st.next;
+    evalTo(line, cycle);
+    // evaluated before the vertical blank: the lines they govern, from the first's to the next
+    // DLI's, keep their screen bytes as of now for the frame's build (present.cpp)
+    if (st.next != k0 && line < kLinesFrame) {
+        int to = st.next < st.n ? st.line[st.next] + 1 : kLinesFrame;
+        presentSnapRows(st.line[k0] + 1, to);
+    }
+}
+
+static void evalTo(int line, int cycle)
 {
     for (;;) {
 #if !defined(DLI_CACHE_OFF) && !defined(DLI_CACHE_CHECK)

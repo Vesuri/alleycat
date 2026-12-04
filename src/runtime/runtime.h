@@ -453,6 +453,11 @@ void presentPmMemory();
 // A pacing wait (clock.cpp): PM memory as main code's pass left it, which the next build's
 // sprites read (its changes marked), so that a frame shows no redraw in part.
 void presentPmWait();
+// The DLIs evaluated before the vertical blank (dlieval.cpp) govern scanlines [from, to): the
+// screen bytes of the mode lines starting there, as the last walk found them, kept for the
+// frame being collected, whose build converts those lines from them (their HSCROL and bytes
+// from one instant).
+void presentSnapRows(int from, int to);
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
 // The sprites alone into copper list `list` and its sprite blocks, with the walk's lines as

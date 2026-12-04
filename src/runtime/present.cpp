@@ -1040,6 +1040,17 @@ uint32_t s_planeGen = 1;
 // before it shows.
 uint32_t s_planesStale[kPresentLists][(kPresentLines + 31) / 32];
 
+// A mode line's screen bytes as the DLIs evaluated before the vertical blank found them
+// (presentSnapRows), at its first slot: the frame's input they were taken for (the input and its
+// count), the line's address and bytes.
+struct RowSnap {
+    const PresentInput* in;
+    uint16_t frame, ms;
+    uint8_t bytes;
+    uint8_t b[kScrollBytes];
+};
+RowSnap s_snap[kPresentLines];
+
 // The `h` scanlines of a mode line from slot `first` (h already cut at the display's end).
 void convert(int first, int h, const Line& key)
 {
@@ -1060,6 +1071,16 @@ void convert(int first, int h, const Line& key)
     uint8_t codes[kScrollBytes];
     uint8_t bytes = key.scroll ? kScrollBytes : kBytes[key.mode];
     fetch(key.ms, bytes, codes);
+    // the bytes the line's DLIs saw, when they were evaluated before the vertical blank: its
+    // HSCROL and its bytes then come from the same instant. A byte memory no longer holds is
+    // marked again (the build cleared its mark), so that the next build converts the line anew.
+    const RowSnap& snap = s_snap[first];
+    if (snap.in == s_in && snap.frame == s_in->frame && snap.ms == key.ms && snap.bytes == bytes)
+        for (uint8_t i = 0; i < bytes; i++)
+            if (codes[i] != snap.b[i]) {
+                codes[i] = snap.b[i];
+                rt_dirty[msAdd(key.ms, i) >> 3] = 0xFF;
+            }
     uint32_t* used = s_used[first];
     for (int k = 0; k < 4; k++)
         used[k] = 0;
@@ -1480,6 +1501,28 @@ extern "C" {
 uint8_t rt_pm_dirty = 0xF8;     // PM pages main code wrote (bits 3-7, $A3-$A7): rt_pm_store
 }
 void presentPmMemory() { rt_pm_dirty = 0xF8; }
+
+void presentSnapRows(int from, int to)
+{
+    const PresentInput& c = presentCollecting();
+    if (from < kPresentFirst)
+        from = kPresentFirst;
+    if (to > kLast)
+        to = kLast;
+    for (int s = from; s < to; s++) {
+        const Line& L = s_line[s - kPresentFirst];
+        if (L.mode == kInvalid || L.mode == 0)
+            continue;               // no mode line's first slot, or blank
+        RowSnap& r = s_snap[s - kPresentFirst];
+        if (r.in == &c && r.frame == c.frame)
+            continue;               // taken already in this frame
+        r.in = &c;
+        r.frame = c.frame;
+        r.ms = L.ms;
+        r.bytes = L.scroll ? kScrollBytes : kBytes[L.mode];
+        fetch(L.ms, r.bytes, r.b);
+    }
+}
 
 void presentPmWait()
 {

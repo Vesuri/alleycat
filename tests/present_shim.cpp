@@ -56,6 +56,8 @@ void present_memory(const uint8_t* ram, int markAll)
 void present_mark(uint16_t a) { rt_dirty[a >> 3] = 0xFF; }
 // a pacing wait (clock.cpp's rt_clock_wait): PM memory as the pass left it
 void present_pm_wait() { presentPmWait(); }
+// the DLIs evaluated before the vertical blank: scanlines [from, to)'s screen bytes kept
+void present_snap_rows(int from, int to) { presentSnapRows(from, to); }
 uint8_t present_marked(uint16_t a) { return rt_dirty[a >> 3]; }
 void present_top(const uint8_t* latch)
 {

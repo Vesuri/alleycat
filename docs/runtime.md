@@ -322,7 +322,15 @@ into guest time at the 20th vertical blank.
 requests no copper interrupt for it (`g_presentDliIrq`). The frame's DLIs are those of the copper
 list the copper runs (`dliEvalBegin`, at the VBI); each is evaluated, in order, when the frame
 needs it: before a collision access at or after its scanline (`g_collideBefore`), before main
-code's NMIEN write that changes bit 7 (`antic_w_nmien`), and at the VBI for the rest. A DLI runs
+code's NMIEN write that changes bit 7 (`antic_w_nmien`), and at the VBI for the rest. The DLIs
+evaluated before the VBI read memory then, not at the build: the mode lines they govern (from the
+first one's scanline to the next DLI's) keep their screen bytes as of that evaluation
+(`presentSnapRows`, by the last walk's lines), and the frame's build converts them from those
+bytes, so that a line's HSCROL and its bytes come from one instant; a byte memory no longer holds
+is marked again, and the next build converts the line from memory. MEASURED before it, on a
+recording of the a1200-030 setup: the clotheslines jumped 32 pixels for one frame at an HSCROL
+wrap, when the cat's PM stores (`rt_pm_store`, its scanline's DLIs evaluated) came before the
+pass's table write (`STA $9827,X` at `$672D`) and its bytes' shift. A DLI runs
 only if NMIEN enables DLIs when it is evaluated, with VDSLST's handler then; a VDSLST that is no
 translated handler stops. `rt_dli_eval_call` runs the handler with constants: A, X and Y 0, N
 set, V, D and C clear, Z set, I set, `a4` 3 bytes below main code's S as last seen
@@ -461,7 +469,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   (the top); each DLI's steps, up to 32 DLIs and 1,536 steps a frame: its jumps (the registers
   changed outside DLIs since the last), then its handler's writes and WSYNCs at their cycles
   with runs between them; main code's HPOS and SIZE writes, up to 255; and the guest memory at
-  the build, except PM memory when a pacing wait came since the last build: then PM memory as
+  the build, except the screen bytes of the mode lines whose DLIs were evaluated before the VBI
+  (as that evaluation found them: "The DLIs", below), and PM memory when a pacing wait came since the last build: then PM memory as
   the last wait found it (`presentPmWait`, from `rt_clock_wait`, its changes marked), so that a
   frame shows a pass's redraw of the players complete, never in part. MEASURED on the title
   before it, in atari800's trace: the cat's two players are redrawn by two loops a few scanlines
@@ -639,7 +648,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    The pacing waits' PM memory: after a wait, the sprites show PM memory as the wait found it,
    the stores since left out; with no wait since the last build, guest memory; the changes
    between two waits, and the stores left out once a build reads guest memory again, rebuild
-   them. `pm-121-all`'s frame, on the love
+   them. The kept screen bytes: a mode line's byte changed and marked after its bytes were kept
+   shows as kept, and the next build shows memory (at least one frame a run). `pm-121-all`'s frame, on the love
    screen (VSCROL), is built with the sprites alone (`presentSpritesFor`) and compared on the
    pixels `pm.bin` says a player or missile covers. Each state then again with the A500's
    steps, which must not stop; their colour bytes and objects that differ from atari800's are
@@ -670,7 +680,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Forty-nine plants, each of which must fail: a list's planes left stale by another list's
+6. Fifty-one plants, each of which must fail: the kept screen bytes not read, and not marked
+   again where memory differs; a list's planes left stale by another list's
    copy, the waits' PM memory not read, its changes not marked, and the stores left out not
    marked back on guest memory; mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour

@@ -505,6 +505,7 @@ def main():
     pm_changed = [0]
     dli_recoloured = [0]
     masked, unmasked = [0], [0]
+    snapped = [0]
     trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0])
     for state in args[2:]:
         frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
@@ -647,6 +648,7 @@ def main():
                 failures.append(f"{state}: mark ${a:04X} converted nothing")
             # back to the frame's own memory
             lib.present(bytes(mram), inp, True)
+        snapped[0] += snap_check(lib, state, ram, inp, failures)
         # PRIOR $18: the playfield under a player it covers changed, marked alone
         r = unmask_check(lib, state, ram, inp, recs, failures)
         masked[0] += r is not None
@@ -675,6 +677,10 @@ def main():
           f"DLIs' colours alone (every DLI's, the last DLI's writes')")
     if args[2:] and not dli_recoloured[0]:
         failures.append("no frame was recoloured by its DLIs' colours alone")
+    if args[2:]:
+        print(f"present: {snapped[0]} frames shown with a line's kept screen bytes")
+        if not snapped[0]:
+            failures.append("no frame was shown with a line's kept screen bytes")
     if masked[0]:
         print(f"present: {masked[0]} frames show the playfield over a player (PRIOR $18), "
               f"{unmasked[0]} of them shown again with the playfield there changed")
@@ -807,6 +813,42 @@ def unmask_check(lib, state, ram, inp, recs, failures):
         lib.present(ram, inp, True)
         return True
     return False
+
+
+def snap_check(lib, state, ram, inp, failures):
+    """The screen bytes kept for the DLIs evaluated before the vertical blank (presentSnapRows):
+    a mode line's byte changed and marked after they were kept shows as kept, and the next build
+    shows memory. Returns 1 when a byte whose change shows was tried."""
+    lib.present(ram, inp, True)
+    before = lib.decode()[0]
+    for a, v in mark_targets(ram, inp.top):
+        mram = bytearray(ram)
+        mram[a] = v
+        lib.present(bytes(mram), inp, True)
+        fresh = lib.decode()[0]
+        lib.present(ram, inp, True)
+        if fresh == before:
+            continue
+        lib.collect(inp)
+        lib.L.present_snap_rows(8, 248)
+        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mram))
+        lib.L.present_memory(buf, 0)
+        lib.L.present_mark(a)
+        why = lib.L.present_frame(0)
+        got = lib.decode()[0]
+        why2 = lib.run(inp)
+        after = lib.decode()[0]
+        lib.present(ram, inp, True)
+        if why or why2:
+            failures.append(f"{state}: the kept screen bytes: {(why or why2).decode()}")
+        elif got != before:
+            failures.append(f"{state}: ${a:04X} changed after its line's bytes were kept, and "
+                            f"the frame does not show them as kept")
+        elif after != fresh:
+            failures.append(f"{state}: ${a:04X} changed after its line's bytes were kept, and "
+                            f"the next frame does not show memory")
+        return 1
+    return 0
 
 
 def pm_wait_check(lib, state, ram, pram, inp, spr0, spr1):
