@@ -221,8 +221,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 - **RANDOM**: POKEY's 17-bit polynomial at the guest time, atari800's table and read
   ([donor changes](donor-changes.md)); `$FF` with SKCTL's low bits clear; AUDCTL's poly9 is a
   loud stop. In the deferred VBI and in a DLI, the time is the delivery's guest time plus the
-  real time since. VCOUNT there is a loud stop, and so is WSYNC in the deferred VBI; a DLI's
-  WSYNC is a step for the presenter ("The DLIs").
+  real time since. VCOUNT there is a loud stop. WSYNC in the deferred VBI (the love screen's,
+  `$4143`) moves nothing, as the handler's time is not guest time; a DLI's WSYNC is a step for
+  the presenter ("The DLIs").
 - **`a5` in a DLI** counts the handler's cycles from the interrupted value, for its timed
   writes; the delivery restores it, so guest time does not see them (K counts the NTSC
   interrupts' share).

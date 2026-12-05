@@ -10,7 +10,7 @@
 // fold writes g_guest (entries.s masks around the calls; paceWait unmasks only to spin).
 //
 // - VCOUNT: the line of the guest time in its NTSC frame (29,868 cycles of 114), halved.
-// - WSYNC: guest time moves to the start of the next line.
+// - WSYNC: guest time moves to the start of the next line; in the deferred VBI, nothing.
 // - RANDOM: POKEY's 17-bit polynomial at the guest time, as atari800 reads it (the reference's
 //   POKEY_poly17_lookup and its RANDOM read in pokey.c); in the deferred VBI, the time is the
 //   interrupted guest time plus the real time since the delivery.
@@ -177,8 +177,11 @@ extern "C" uint8_t rt_dli_random()
 extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
 {
     g_pace.wsyncs++;
+    // the deferred VBI's (the love screen's at $4143, before its HSCROL write): the CPU held to
+    // the end of a blank line, which draws nothing; the handler's time is the delivery's plus the
+    // real time since (RANDOM), not guest time, so it moves nothing
     if (g_inVbi)
-        rt_stop_service("WSYNC written in the deferred VBI");
+        return;
     if (g_inDli)
         rt_stop_service("WSYNC written in a DLI, not by its timed entry (antic_w_wsync_t)");
     GuestTime t = guestTime(a5, (uint16_t)d6);

@@ -706,8 +706,10 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    SKCTL's low bits clear (POKEY in reset) read `$FF`; AUDCTL's poly9, which the game never
    selects, is a loud stop.
    - In the deferred VBI and in a DLI (where it only feeds AUDF2's sound), the time is the
-     interrupted guest time plus the Amiga time since the delivery. VCOUNT there is a loud stop,
-     and so is WSYNC in the deferred VBI: the game's handlers make neither.
+     interrupted guest time plus the Amiga time since the delivery. VCOUNT there is a loud stop:
+     the game's handlers make none. WSYNC in the deferred VBI moves nothing: the love screen's
+     handler (`$407B`) writes it at `$4143`, before its HSCROL write, in the vertical blank,
+     where holding the CPU to a line's end draws nothing.
    - Rescue on Fractalus's `rof_pokey_random` steps one place per read instead. That is
      cheaper, but blind to time.
 7. **The oracles:**

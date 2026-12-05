@@ -28,7 +28,8 @@ tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` s
   clear; WSYNC to the next line's start; the wait's policy: guest time ahead spins to it,
   behind past one NTSC frame drops the rest, a fold with the row's K, a limit that never lets
   guest time pass real time unchecked, guest time set to real time entering a paced screen and
-  after 4 VBIs without a wait; VCOUNT and WSYNC in the deferred VBI and in a DLI are loud stops,
+  after 4 VBIs without a wait; VCOUNT in the deferred VBI and in a DLI is a loud stop, WSYNC in a
+  DLI too, and WSYNC in the deferred VBI moves nothing;
   RANDOM there is the delivery's guest time plus the real time since; an HPOS or SIZE write in
   main code goes to its line, the deferred VBI's to the frame's top, a DLI's to neither; the
   rates' sums (T16 point 7) over consecutive waits of the alley's row: the real time, the guest
@@ -582,12 +583,17 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
         if lib.l.pace_coll_next() != 0:
             ck.fail(f"{what} leaves rt_coll_next {lib.l.pace_coll_next()}")
     ck.count("collision fold cases", 3)
-    # in the deferred VBI
+    # in the deferred VBI: VCOUNT stops; WSYNC moves neither guest time nor rt_coll_next
     lib.set(in_vbi=1)
-    for which, what in ((0, "VCOUNT"), (2, "WSYNC")):
-        _, stop = lib.call(which, 100, 0)
-        if not stop or what not in stop:
-            ck.fail(f"{what} in the deferred VBI: {stop or 'no stop'}")
+    _, stop = lib.call(0, 100, 0)
+    if not stop or "VCOUNT" not in stop:
+        ck.fail(f"VCOUNT in the deferred VBI: {stop or 'no stop'}")
+    lib.set((1000, 77), 0x20000, in_vbi=1)
+    lib.l.pace_coll_set_next(12345)
+    _, stop = lib.call(2, 100, 0)
+    if stop or lib.get()[:2] != [1000, 77] or lib.l.pace_coll_next() != 12345:
+        ck.fail(f"WSYNC in the deferred VBI: {stop or 'no stop'}, guest time {lib.get()[:2]}, "
+                f"rt_coll_next {lib.l.pace_coll_next()}")
     g = (5_000_000, 0)
     lib.set(g, 0x20000, (9_000_500, 0), in_vbi=1)
     lib.l.pace_delivery(9_000_000, 0)
