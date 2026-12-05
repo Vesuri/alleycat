@@ -2,7 +2,8 @@
 // needs from the Amiga runtime. The guest memory and the translator's tables are plain arrays the
 // test fills; a loud stop returns to the call that met it with its text; the presenter's screen
 // keep is counted, and marks its byte done as if every line showing it were fetched
-// (present_diff.py holds the mode lines kept).
+// (present_diff.py holds the mode lines kept). rt_keep_store's evaluation at a full list is
+// the test's own (keep_store's "full").
 
 #include <setjmp.h>
 #include <stdint.h>
@@ -33,6 +34,7 @@ extern "C" void rt_stop_service(const char* what)
     longjmp(s_stop, 1);
 }
 void clockLine(uint32_t, uint16_t, int& line, int& cycle) { line = cycle = 0; }
+void dliEvalTo(int, int) {}             // rt_keep_store's, which the test does itself
 bool presentScreenShown(uint16_t) { return true; }
 void presentScreenStore(uint16_t addr, uint16_t)
 {
@@ -65,9 +67,16 @@ const char* keep_init()
     GUARD(r = keepInit());
     return s_why ? s_why : r;
 }
+// "full": the list is full, nothing done (rt_keep_store then evaluates the DLIs due)
 const char* keep_store(int addr, int line, int cycle)
 {
-    GUARD(keepStore((uint16_t)addr, line, cycle));
+    bool ok = true;
+    GUARD(ok = keepStore((uint16_t)addr, line, cycle));
+    return s_why ? s_why : ok ? 0 : "full";
+}
+const char* keep_evaluated(int next)
+{
+    GUARD(keepEvaluated(next));
     return s_why;
 }
 const char* keep_swap_to(int line)

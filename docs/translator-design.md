@@ -824,7 +824,10 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      latest DLI start. Not only the frame's first store: MEASURED (`tests/keep_diff.py`),
      random-121 stores `$98E4` at lines 43 and 245 of one frame with its DLI at line 95 between.
      Not every store: main code's loops store more than 256 read-set bytes in a frame on the
-     loading screen, which has no DLI, on the 68060 (MEASURED, `make test-amiga`). A store into a screen range keeps, for
+     loading screen, which has no DLI, on the 68060 (MEASURED, `make test-amiga`). Nor a store
+     after only DLIs already evaluated (an access's), and an evaluation drops the kept bytes no
+     later DLI needs: a full list evaluates the DLIs before the store (MEASURED, the `a1200-030`
+     setup: more than 256 after the title's first DLI start at the fire button). A store into a screen range keeps, for
      each mode line that shows the byte and that ANTIC has fetched, that line's bytes before the
      store (point 2's lines convert from them).
    - A generator's read for the DLI of line L gets memory with each byte stored after L's start

@@ -57,14 +57,14 @@ Wall time on the development machine (18 cores), with the reference runs already
 
 | Check | Time | What takes it |
 |---|---|---|
-| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 57 presenter plants, 52 plants of the 68000 tests, the keeps on every run and their 16 plants, the bands' cache and its 16 plants, as 12 jobs |
+| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 57 presenter plants, 52 plants of the 68000 tests, the keeps on every run and their 18 plants, the bands' cache and its 16 plants, as 12 jobs |
 | `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 16 plants, `rt_pm_store` and its 12 plants |
 | `make test-sound` | 4 min | the dividers, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 20 plants |
 | `make test-host` | 2 min | 7 tapes' lockstep, in parallel |
 | `make test-stress` | 3 min | random-121's stress runs, seeds 1 and 2 (192,742 NMIs moved each) |
 | `make test-pace` | 2.4 min | |
 | `make test-os` | 36 s | |
-| `make test-amiga` | 1.5 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls |
+| `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup |
 | `make profile` | 14 s | the title and alley scenes in warp |
 
 A plant stops at the first check that finds it, and a random-case test at its first failing

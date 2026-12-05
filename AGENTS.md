@@ -178,5 +178,6 @@ plants, and on the A500 setup the launch (a disk other than the pinned ATR is re
 quit, and the boot: the translated boot reaches `$932D` with the reference's RAM, the VBI
 then advances RTCLOK, the game reads RANDOM on the guest clock, and the loading screen and the
 title, decoded from the bitplanes and sprites, match atari800's frames and the title the A500's
-real video ([Amiga build](docs/amiga-build.md),
+real video; and on the a1200-030 setup the joystick tape plays from the title's fire button into
+the alley and quits ([Amiga build](docs/amiga-build.md),
 [runtime](docs/runtime.md)).

@@ -53,6 +53,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import dli_trace as T  # noqa: E402
 
 KEEP = REPO / "src/runtime/keep.cpp"
+KEEP_MAX = 4                # the list built short: a full list, and its evaluation, at every run
 PLANTS = {
     "order": ("uint16_t pk = keepPos(line, kPresentDliX0);\n    // the first kept byte", "uint16_t pk = keepPos(line + 16, kPresentDliX0);\n    // the first kept byte"),
     "first": ("    if (keepReads(addr)) {", "    bool again = false;\n    for (uint16_t i = 0; i < s_nkept; i++)\n        again = again || s_kept[i].addr == addr;\n    if (keepReads(addr) && !again) {"),
@@ -62,7 +63,9 @@ PLANTS = {
     "clamp": ("    if (p < s_last)\n        p = s_last;\n", ""),
     "restore": ("            mark(keep_screen_ranges[j], s_doneLo, s_doneHi);", "            (void)j;"),
     "after": ("    uint16_t p = s_kept[f].pos;", "    uint16_t p = s_kept[f + 1 < s_nkept ? f + 1 : f].pos;"),
-    "interval": ("        if (j == 0)\n            return;", "        if (j <= 1)\n            return;"),
+    "interval": ("        if (j <= s_next) {", "        if (j <= s_next + 1) {"),
+    "evaluated": ("        if (j <= s_next) {", "        if (j == 0) {"),
+    "drop": ("    if (next == s_ndli)\n        f = s_nkept;", "    if (next >= 0)\n        f = s_nkept;"),
     "since": ("s_kept[i - 1].pos > s_dli[j - 1]; i--)", "s_kept[i - 1].pos > 0; i--)"),
 }
 
@@ -88,10 +91,12 @@ def library(plant: str | None, tmp: Path) -> ctypes.CDLL:
     path.write_text(src)
     lib = tmp / "libkeep.dylib"
     subprocess.run(["clang++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-shared",
+                    f"-DKEEP_MAX={KEEP_MAX}",
                     "-fPIC", "-include", "stdint.h", f"-I{REPO / 'src/runtime'}", str(path),
                     str(REPO / "tests/keep_shim.cpp"), "-o", str(lib)], check=True)
     k = ctypes.CDLL(str(lib))
-    for f in ("keep_init", "keep_store", "keep_swap_to", "keep_swap_out", "keep_frame"):
+    for f in ("keep_init", "keep_store", "keep_swap_to", "keep_swap_out", "keep_frame",
+              "keep_evaluated"):
         getattr(k, f).restype = ctypes.c_char_p
     k.keep_guest.restype = ctypes.POINTER(ctypes.c_uint8)
     k.keep_stat.restype = ctypes.c_uint32
@@ -122,6 +127,8 @@ class Run:
     def __init__(self, lib, keeps: bool, early: float, seed: int, dlis: list[list[int]]):
         self.k, self.keeps, self.early = lib, keeps, early
         self.dlis, self.vbis = dlis, 0
+        self.done = 0               # the frame's DLIs evaluated
+        self.stopped = None         # a loud stop's text: a finding
         self.call("keep_frame", *lines_arg(dlis[0]))
         self.rng = random.Random(seed)
         self.mem = lib.keep_guest()
@@ -132,18 +139,26 @@ class Run:
         self.map0 = bytes(lib.keep_map_bytes()[:0x2000])   # rt_keep_map as keepInit leaves it
         self.n = {"DLIs": 0, "reads": 0, "first reads": 0, "differ": 0, "outside": 0,
                   "later stores": 0, "map differs": 0, "swaps": 0,
-                  "early": 0, "main stores": 0}
+                  "early": 0, "main stores": 0, "full": 0}
         self.bad: list[str] = []
         self.frame = 0
 
     def call(self, what, *a):
         r = getattr(self.k, what)(*a)
         if r:
-            raise SystemExit(f"keep: FAIL {what}{a}: stopped: {r.decode()}")
+            self.stop(what, a, r)
+
+    def stop(self, what, a, r):
+        """A loud stop (or a list still full) is a finding: a difference, and the run ends."""
+        if not self.stopped:
+            self.stopped = f"frame {self.frame}: {what}{a}: {r.decode()}"
+            self.bad.insert(0, self.stopped)
+            self.n["differ"] += 1
 
     def evaluate(self, upto):
         """The pending DLIs at or before scanline upto (None: all)."""
         bound = None        # rt_dli_run's limit after the last swap (dlieval.cpp's evalTo)
+        first = self.done
         while self.pending and (upto is None or self.pending[0][0] <= upto):
             line, events = self.pending.pop(0)
             if self.keeps and not (bound and (line < bound[0] or
@@ -176,8 +191,11 @@ class Run:
                 else:
                     self.mem[e[1]] = e[2]
             self.n["DLIs"] += 1
+            self.done += 1
         if self.keeps:
             self.call("keep_swap_out")
+            if self.done != first:                      # dliEvalTo's, after an evaluation
+                self.call("keep_evaluated", self.done)
 
     def feed(self, r):
         kind = r[0]
@@ -186,6 +204,7 @@ class Run:
         elif kind == "vbi":
             self.evaluate(None)
             self.vbis += 1
+            self.done = 0
             self.call("keep_frame", *lines_arg(self.dlis[self.vbis]))
             self.dli_read.clear()
             if self.keeps and bytes(self.k.keep_map_bytes()[:0x2000]) != self.map0:
@@ -221,7 +240,15 @@ class Run:
                     self.n["early"] += 1
                     self.evaluate(line - 1 if cycle < 32 else line)
                 if self.keeps and self.k.keep_map(a):      # rt_keep's filter
-                    self.call("keep_store", a, line, cycle)
+                    r = self.k.keep_store(a, line, cycle)
+                    if r == b"full":
+                        # rt_keep_store's: the DLIs before the store, then the store again,
+                        # which must find room (else the runtime's loud stop)
+                        self.n["full"] += 1
+                        self.evaluate(line - 1 if cycle < 32 else line)
+                        r = self.k.keep_store(a, line, cycle)
+                    if r:
+                        self.stop("keep_store", (a, line, cycle), r)
 
             self.mem[a] = new
             self.known[a] = 1
@@ -232,8 +259,8 @@ def scripted(lib, screen) -> list[str]:
     stores $11 into a read-set byte A at line 100 over $00; the DLI of line 50 (evaluated after)
     stores $22 into A; the DLI of line 60 must read $22, that of line 120 $11, and memory after
     the evaluation $11; a later evaluation's DLI of line 70 must read $22. Then keepFrame, and a
-    store at line 10 before a DLI at line 20: memory's byte. Then a screen byte done for the frame
-    and back at keepFrame."""
+    store at line 10 before a DLI at line 20: memory's byte. Then a full list, its DLI evaluated and
+    the kept bytes dropped. Then a screen byte done for the frame and back at keepFrame."""
     out = []
     a = next(x for x in range(0x10000) if lib.keep_reads(x))
     m = lib.keep_guest()
@@ -264,6 +291,42 @@ def scripted(lib, screen) -> list[str]:
     lib.keep_swap_to(20)
     if m[a] != 0x33:
         out.append(f"the DLI of line 20 found ${m[a]:02X}, not the store of line 10's $33")
+    lib.keep_swap_out()
+    # a full list: KEEP_MAX read-set bytes stored after the DLI of line 50, and the next store
+    # finds no room; the DLI of line 50 evaluated (dliEvalTo), the list holds nothing its DLI of
+    # line 120 needs, the store needs no keep, and one after line 120 is kept again
+    rs = [x for x in range(0x10000) if lib.keep_reads(x)][:KEEP_MAX + 2]
+    lib.keep_frame(*lines_arg([50, 120]))
+    for i, b in enumerate(rs[:KEEP_MAX]):
+        lib.keep_store(b, 60 + i, 0)
+    if lib.keep_store(rs[KEEP_MAX], 90, 0) != b"full":
+        out.append(f"{KEEP_MAX} bytes kept, yet the list is not full")
+    lib.keep_swap_to(50)
+    lib.keep_swap_out()
+    lib.keep_evaluated(1)
+    kept = lib.keep_stat(1)
+    if lib.keep_store(rs[KEEP_MAX], 90, 0) is not None or lib.keep_stat(1) != kept:
+        out.append("a store after only evaluated DLIs is kept, or finds the list full")
+    m[rs[0]] = 0x44
+    if lib.keep_store(rs[0], 130, 0) is not None or lib.keep_stat(1) != kept + 1:
+        out.append("a store after the DLI of line 120 is not kept after the drop")
+    m[rs[0]] = 0x55
+    lib.keep_swap_to(120)
+    if m[rs[0]] != 0x44:
+        out.append(f"the DLI of line 120 found ${m[rs[0]]:02X}, not $44 from before its store")
+    lib.keep_swap_out()
+    # an evaluation that leaves a store kept after the next DLI's start (an evaluation ends at
+    # the access, after every kept store, so no tape has one): only those before it dropped
+    lib.keep_frame(*lines_arg([50, 120]))
+    m[rs[1]] = 0x66
+    lib.keep_store(rs[1], 130, 0)
+    m[rs[1]] = 0x77
+    lib.keep_swap_to(50)
+    lib.keep_swap_out()
+    lib.keep_evaluated(1)
+    lib.keep_swap_to(120)
+    if m[rs[1]] != 0x66:
+        out.append(f"the DLI of line 120 found ${m[rs[1]]:02X}, not $66: its kept byte dropped")
     lib.keep_swap_out()
     lib.keep_frame(*lines_arg([]))
     # a screen byte done (the shim's presentScreenStore marks it): rt_keep skips it for the
@@ -320,7 +383,7 @@ def main(argv=None) -> int:
             run = Run(lib, keeps, a.early, a.seed, dlis)
             for rec in T.records(a.refdir):
                 run.feed(rec)
-                if a.expect_fail and run.n["differ"]:
+                if run.stopped or (a.expect_fail and run.n["differ"]):
                     break
             run.evaluate(None)
             run.n["kept"] = lib.keep_stat(1)

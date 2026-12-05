@@ -17,7 +17,11 @@
 //   lines 43 and 245 of one frame, its DLI at line 95 between them). The frame's DLI starts come
 //   from the display list the copper starts at the VBI (keepFrame), and the list holds at most
 //   a byte for each of them: main code's loops store many read-set bytes in a frame (MEASURED,
-//   make test-amiga: more than 256 on the loading screen, which has no DLI, on the 68060);
+//   make test-amiga: more than 256 on the loading screen, which has no DLI, on the 68060). A
+//   store after only DLIs already evaluated (an access's, dliEvalTo) keeps nothing, and each
+//   evaluation drops the kept bytes no later DLI needs (keepEvaluated). A full list evaluates
+//   the DLIs before the store, which then needs no keep (MEASURED, the a1200-030 setup: the
+//   title's fire button stores more than 256 read-set bytes after its first DLI's start);
 // - a screen byte: the mode lines that show it and that ANTIC has fetched (their first scanline's
 //   cycle 28 reached) keep their bytes as of now, before the store (presentScreenStore), and the
 //   frame's build converts them from those.
@@ -48,8 +52,12 @@ KeepStats g_keepStats = {};
 
 namespace {
 
-const int kKeepMax = 256;               // the stores into the read set kept in a frame (MEASURED:
-                                        // 14 at most, tests/keep_diff.py)
+#ifndef KEEP_MAX
+#define KEEP_MAX 256
+#endif
+const int kKeepMax = KEEP_MAX;          // the stores into the read set kept at once: a full list
+                                        // evaluates the DLIs due (rt_keep_store; tests/keep_diff.py
+                                        // builds it with a short one)
 
 struct Kept {
     uint16_t addr;
@@ -66,6 +74,7 @@ uint8_t s_readPage[32];                 // the 256-byte pages that hold read-set
 uint8_t s_mixedPage[32];                // and screen bytes too
 uint16_t s_dli[kPresentMaxDli];         // the frame's DLI starts, keepPos, in order
 uint8_t s_ndli = 0;
+uint8_t s_next = 0;                     // the DLIs evaluated, the first s_next (keepEvaluated)
 
 // the bits of range r's bytes within [lo, hi]: whole map bytes where they cover only the range
 // (the ranges never meet, keepInit), as keepFrame runs at each VBI
@@ -137,28 +146,32 @@ void keepDone(uint16_t addr)
         s_doneHi = addr;
 }
 
-void keepStore(uint16_t addr, int line, int cycle)
+bool keepStore(uint16_t addr, int line, int cycle)
 {
     uint16_t p = keepPos(line, cycle);
     if (p < s_last)
         p = s_last;
     s_last = p;
-    g_keepStats.calls++;
     if (keepReads(addr)) {
-        // the latest DLI start before the store: none, and no DLI reads the byte before it; a
-        // store since, and the DLIs read the byte that one replaced
+        // the latest DLI start before the store: none not yet evaluated, and no DLI reads the
+        // byte before it; a store since, and the DLIs read the byte that one replaced
         uint8_t j = s_ndli;
         while (j > 0 && s_dli[j - 1] >= p)
             j--;
-        if (j == 0)
-            return;
+        if (j <= s_next) {
+            g_keepStats.calls++;
+            return true;
+        }
         for (uint16_t i = s_nkept; i > 0 && s_kept[i - 1].pos > s_dli[j - 1]; i--)
-            if (s_kept[i - 1].addr == addr)
-                return;
+            if (s_kept[i - 1].addr == addr) {
+                g_keepStats.calls++;
+                return true;
+            }
         if (s_back != s_nkept)
             rt_stop_service("the keeps: a store while kept bytes are back in memory");
         if (s_nkept == kKeepMax)
-            rt_stop_service("the keeps: the list is full");
+            return false;
+        g_keepStats.calls++;
         Kept& k = s_kept[s_nkept++];
         k.addr = addr;
         k.pos = p;
@@ -166,9 +179,32 @@ void keepStore(uint16_t addr, int line, int cycle)
         k.cur = k.old;
         s_back = s_nkept;
         g_keepStats.kept++;
+        return true;
     }
-    else if (inRanges(keep_screen_ranges, keep_screen_count, addr))
+    g_keepStats.calls++;
+    if (inRanges(keep_screen_ranges, keep_screen_count, addr))
         presentScreenStore(addr, p);
+    return true;
+}
+
+void keepEvaluated(int next)
+{
+    if (s_back != s_nkept)
+        rt_stop_service("the keeps: DLIs evaluated while kept bytes are back in memory");
+    if (next < s_next || next > s_ndli)
+        rt_stop_service("the keeps: the DLIs evaluated are not the frame's");
+    s_next = (uint8_t)next;
+    // the kept bytes whose stores came before the next DLI's start, or all with none left: no DLI
+    // still to be evaluated reads the bytes before them
+    uint16_t f = 0;
+    if (next == s_ndli)
+        f = s_nkept;
+    else
+        while (f < s_nkept && s_kept[f].pos <= s_dli[next])
+            f++;
+    for (uint16_t i = f; i < s_nkept; i++)
+        s_kept[i - f] = s_kept[i];
+    s_nkept = s_back = (uint16_t)(s_nkept - f);
 }
 
 void keepSwapTo(int line)
@@ -228,6 +264,7 @@ void keepFrame(const uint8_t* lines, int n)
             rt_stop_service("the keeps: the frame's DLIs out of order");
     }
     s_ndli = (uint8_t)n;
+    s_next = 0;
     if (s_doneLo <= s_doneHi)                       // the done bytes' bits back
         for (uint16_t j = 0; j < keep_screen_count; j++)
             mark(keep_screen_ranges[j], s_doneLo, s_doneHi);
@@ -250,5 +287,9 @@ extern "C" void rt_keep_store(uint32_t a5, uint32_t addr)
     }
     int line, cycle;
     clockLine(a5, 0, line, cycle);
-    keepStore((uint16_t)addr, line, cycle);
+    if (keepStore((uint16_t)addr, line, cycle))
+        return;
+    dliEvalTo(line, cycle);             // the list full: the DLIs before the store, which leave
+    if (!keepStore((uint16_t)addr, line, cycle))   // no kept byte needed before it
+        rt_stop_service("the keeps: the list is full after the DLIs before the store");
 }

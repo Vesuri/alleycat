@@ -358,8 +358,11 @@ void dliEvalBegin(int list)
 static void evalTo(int line, int cycle);
 void dliEvalTo(int line, int cycle)
 {
+    uint8_t first = st.next;
     evalTo(line, cycle);
     keepSwapOut();                      // memory as main code left it (keep.cpp)
+    if (st.next != first)
+        keepEvaluated(st.next);         // no kept byte lies before the next DLI's start since
 }
 
 static void evalTo(int line, int cycle)

@@ -23,6 +23,7 @@ entry, and the game on from there with the VBI, the DLIs, the guest clock and th
 | `tools/link_audit.sh`, `tools/link_audit_check.sh` | the link audit and its plants |
 | `tools/amiga_quit.sh` | the launch checks |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check ([runtime](runtime.md)) |
+| `tools/amiga_play.sh` | the play check ([runtime](runtime.md), "The keeps") |
 | `tools/runtime_entries_check.py` | the runtime's chip tables against `translator/chips.py` |
 | `tests/ind_read_diff.py` | `rt_ind_r8`, the read through a pointer at `$C000` and above, on the host 68000 core |
 | `manifest/amiga.tsv`, `tools/amiga_pins.sh` | the pinned toolchain, emulator and Kickstart, and their check |
@@ -177,3 +178,7 @@ surface in named scenes of the current build: the instrument of item 25's speed 
      `codeWritten`'s cache flush taken out, must freeze there (a timeout).
 5. `tools/amiga_boot.sh`: the boot check, the loading screen and the title against atari800's
    frames, and their controls ([runtime](runtime.md)).
+6. `tools/amiga_play.sh`: on the `a1200-030` setup, the joystick tape (`tools/a500_tape.py`):
+   the fire button on the title, then the stick right, must reach play and cat-right, run 600
+   vertical blanks more and quit with `rc 0`. Its control is the build before a full keeps'
+   list evaluated the DLIs due, which stops at the fire button (the list is full).

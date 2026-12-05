@@ -546,8 +546,9 @@ inline uint16_t keepPos(int line, int cycle)
 extern "C" uint8_t rt_keep_map[0x2000];
 // The maps from the translator's tables, before the guest runs: 0, or why the runtime cannot run.
 const char* keepInit();
-// Main code's store into guest byte `addr` at `line` and `cycle`, before it lands.
-void keepStore(uint16_t addr, int line, int cycle);
+// Main code's store into guest byte `addr` at `line` and `cycle`, before it lands: false, and
+// nothing done, if the byte needs a keep and the list is full (then the DLIs before it are due).
+bool keepStore(uint16_t addr, int line, int cycle);
 // Whether the DLIs' read set holds `addr`.
 bool keepReads(uint16_t addr);
 // Screen byte `addr` needs no keep for the rest of the frame (rt_keep skips it).
@@ -556,6 +557,9 @@ void keepDone(uint16_t addr);
 void keepSwapTo(int line);
 // After the DLIs evaluated: memory as main code left it.
 void keepSwapOut();
+// The frame's first `next` DLIs are evaluated, memory as main code left it (dliEvalTo): the
+// kept bytes no later DLI needs are dropped.
+void keepEvaluated(int next);
 // The first store kept in the frame after the start of the DLI of `line`: its scanline and cycle,
 // false if none.
 bool keepAfter(int line, int& storeLine, int& storeCycle);

@@ -36,6 +36,7 @@ show as atari800 shows them.
 | `tools/pace_check.sh`, `tests/pace_diff.py`, `tests/pace_shim.cpp`, `tests/clock_entry_diff.py` | `make test-pace`: the rows against the loops they replace, the clock against its definitions, the clock's entries' masking |
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
+| `tools/amiga_play.sh` | the play check: the joystick tape on the `a1200-030` setup |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
 | `tools/a500_tape.py` | an input script on the A500 setup, with the states it reaches |
@@ -361,8 +362,16 @@ clock; `keepReads` tests the map and a bitmap of the read set's 256-byte pages. 
 the read set after the frame's first DLI start, the byte's first since the latest DLI start (the
 starts from the display list the copper starts at the VBI), keeps its old byte and its frame
 position (`keepPos`: the scanline from the VBI's line 248, times 128, plus the cycle, never
-earlier than the frame's last keep's), in a list of up to 256 a frame; a DLI reads the byte its
-first later store replaced, so the other stores need none. A screen byte keeps the bytes of each
+earlier than the frame's last keep's), in a list of up to 256; a DLI reads the byte its first
+later store replaced, so the other stores need none. A DLI already evaluated (an access's,
+`dliEvalTo`) needs no keep: a store after only those keeps nothing, and each evaluation drops
+the kept bytes whose stores came before the next DLI's start (`keepEvaluated`, called only when
+`dliEvalTo` evaluated a DLI: MEASURED on the A500 setup, `tools/a500_tape.py` to the title with
+no input, the title at the 554th vertical blank, against the 553rd before the drop and the 578th
+with a call at every `dliEvalTo`). A full list
+evaluates the DLIs before the store, after which it needs no keep (MEASURED on the `a1200-030`
+setup: the title's fire button stores more than 256 read-set bytes after the first DLI's start,
+`tools/amiga_play.sh`'s control). A screen byte keeps the bytes of each
 mode line that shows it and that ANTIC has fetched (its first scanline's cycle 28 reached),
 before the store (`presentScreenStore`); when no unfetched line shows it, its bit leaves the map
 until the frame's end (`keepDone`). Before the DLI of scanline L runs, `keepSwapTo` puts back the
@@ -372,10 +381,11 @@ first later store replaced. The loop of replays (`rt_dli_run`) runs with memory 
 DLI's start, up to the access or the first kept store after that start, whichever is earlier
 (`keepAfter`). The VBI ends the frame's keeps (`keepFrame`), and marks the screen
 bytes done in the frame again. A keep in an interrupt handler, a store while kept bytes are
-back, a full list, and a frame's DLIs out of order are loud stops. The keeps' data take 9.6 KB: the map (8 KB, which the A500
+back, a list still full after the DLIs before the store, and a frame's DLIs out of order are
+loud stops. The keeps' data take 9.6 KB: the map (8 KB, which the A500
 setup's 512 KB of slow memory left room for, where a second map and a done list did not: the
 sound's chip memory then did not fit), the list and the page bitmaps. MEASURED on the A500 setup
-(`tools/amiga_boot.sh` with `BOOT_QUITAFTER=900`): the boot probe's title frame at the 588th
+(`tools/amiga_boot.sh` with `BOOT_QUITAFTER=900`): the boot probe's title frame at the 594th
 vertical blank, against the 517th before the keeps; with every screen store's clock read and
 the replay loop stopped at any later keep, the 740th. The report's `keeps` line counts the calls
 into C, the read-set bytes kept, the bytes put back and the mode lines kept.
@@ -742,11 +752,16 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    outside the read set; with a handler's own store into a kept byte scripted; without the keeps
    (the control) bytes must differ where main code changes a byte after a DLI read it in its
    frame. The DLIs after one swapped to its start that start before the first kept store after
-   it read unswapped, as `rt_dli_run` replays them (`keepAfter`). Ten plants (the list's order,
+   it read unswapped, as `rt_dli_run` replays them (`keepAfter`). The list is built with 4
+   entries, so it fills on every run: as `rt_keep_store` does, a full list evaluates the DLIs
+   before the store, `keepEvaluated` after each evaluation, and the store again must find room;
+   a full list, its drop, and a store kept after the next DLI's start through an evaluation are
+   scripted too. Twelve plants (the list's order,
    the first store kept only, the latest put back first, a handler's store, the frame's end, the
    positions' clamp, the screen bits not set again at the frame's end, `keepAfter` past the first
-   later store, the stores before the second DLI start left out, a byte's store taken for a
-   repeat of one before the latest DLI start) on random-121's. `tests/keep_entry_diff.py`: entries.s's `rt_keep` on the host 68000 core
+   later store, the stores after only the first DLI start not yet evaluated left out, a store
+   after only evaluated DLIs kept, every kept byte dropped at an evaluation, a byte's store taken
+   for a repeat of one before the latest DLI start) on random-121's. `tests/keep_entry_diff.py`: entries.s's `rt_keep` on the host 68000 core
    against `keep.cpp`'s rule, with six plants (the map, the address, `a1`, the unmask, the CCR,
    `a5`). `tests/dli_gen.py`: in steps 3 and 4 the A500's steps come from the
    generated program's handlers, run on the host 68000 core from the bytes atari800's DLI read,

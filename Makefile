@@ -189,3 +189,4 @@ test-amiga: $(REFRUN) $(ATR)
 	cd amiga && . ./env.sh && $(MAKE)
 	bash tools/amiga_quit.sh
 	bash tools/amiga_boot.sh
+	bash tools/amiga_play.sh
