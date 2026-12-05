@@ -115,6 +115,7 @@ plant dirty-skip collide.cpp 'rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((
 plant choice-extents collide.cpp 'c.ext[0] == e[0] && c.ext[1] == e[1] && c.ext[2] == e[2] &&' ''
 plant extent-narrow collide.cpp 'hi[n] = xmax[n] + width[n] < kClockHi ? xmax[n] + width[n] : kClockHi;' 'hi[n] = xmax[n] + width[n] / 2 < kClockHi ? xmax[n] + width[n] / 2 : kClockHi;'
 plant span-narrow collide.cpp 'width = 8 << (' 'width = 4 << ('
+plant scan-hpos collide.cpp 'if (v > xmax[r])' 'if (v > xmax[r] + 64)'
 plant run-pos collide.cpp 'int next = o.pos + 1 < o.posEnd ? o.pos[1].from : kLast;' 'int next = kLast;'
 plant pm-before-vbi present.cpp 'line = c.shown ? 255 : kPresentFirst;' 'line = kPresentFirst;'
 plant dli-placed present.cpp 's_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0)' 's_tLine[i] + 2'

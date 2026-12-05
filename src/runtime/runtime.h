@@ -339,7 +339,7 @@ struct PresentDli {
 // cycles and the OS's dispatch (BIT NMIST, BPL, JMP (VDSLST)), 11 (docs/runtime.md, "The DLIs").
 const uint8_t kPresentDliX0 = 14 + 7 + 11;
 const int kPresentDliSteps = 1536;
-const int kPresentNoted = 64;
+const int kPresentNoted = 255;      // nnoted's byte
 // A frame's registers: the chip latch as the VBI's delivery left it, or before the frame's first
 // DLI when that comes first (a DLI preempts the deferred VBI and the presenter); the DLIs'
 // steps; and main code's HPOS and SIZE writes, in order. Two: the frame being collected

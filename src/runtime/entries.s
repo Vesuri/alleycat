@@ -954,7 +954,7 @@ PI_DLIS		equ	$1964
 PI_NNOTED	equ	$1c6a
 PI_NOTEDOVER	equ	$1c6b
 PI_NOTED	equ	$1c6c
-PI_NOTEDMAX	equ	64
+PI_NOTEDMAX	equ	255
 PI_DLI		equ	$a0		; PresentDli: first.w, n.w, x0.b (6 bytes)
 PI_TOPTAKEN	equ	$1965
 PI_SHOWN	equ	$1969
@@ -1089,8 +1089,8 @@ REPLAY	macro
 	lea	PI_NOTED(a1),a2
 	adda.w	d0,a2
 	adda.w	d0,a2
-	add.b	d1,d0			; the count after (at most 64 + 48)
-	cmp.b	#PI_NOTEDMAX,d0
+	add.w	d1,d0			; the count after (at most 255 + 48)
+	cmp.w	#PI_NOTEDMAX,d0
 	bhi.s	.over\@
 	move.b	d0,PI_NNOTED(a1)
 .copy\@:	subq.w	#1,d1
@@ -1102,7 +1102,7 @@ REPLAY	macro
 	bra.s	.done\@
 .over\@:	move.b	#1,PI_NOTEDOVER(a1)	; the list full, the rest over
 	move.b	#PI_NOTEDMAX,PI_NNOTED(a1)
-	sub.b	#PI_NOTEDMAX,d0
+	sub.w	#PI_NOTEDMAX,d0
 	sub.w	d0,d1			; the noted steps that fit
 	bne.s	.copy\@
 .done\@:

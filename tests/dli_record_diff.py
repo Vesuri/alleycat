@@ -45,9 +45,9 @@ ENTRIES = REPO / "src/runtime/entries.s"
 LATCH, DLIA5, CUR, ENTRY, PI = 0x20000, 0x20050, 0x20054, 0x20058, 0x21000
 CODE, STACK = 0x1000, 0x1F000
 # present.cpp's PresentInput (its static_asserts hold the offsets dli_record uses)
-SIZE = 0x1C6C + 2 * 64
+SIZE = 0x1C6C + 2 * 255
 O_REGS, O_STEP, O_NSTEPS, O_AT, O_DLIS = 0x50, 0x160, 0x1960, 0x1962, 0x1964
-O_FRAME, O_NNOTED, O_NOTED, NOTED = 0x1C68, 0x1C6A, 0x1C6C, 64
+O_FRAME, O_NNOTED, O_NOTED, NOTED = 0x1C68, 0x1C6A, 0x1C6C, 255
 STEPS, MAXDLI = 1536, 32
 
 PLANTS = {
@@ -61,7 +61,7 @@ PLANTS = {
     "keep-d2": ("\tmovem.l\t(a7)+,d2/a0-a1\n", "\tmovem.l\t(a7)+,a0-a1\n\taddq.l\t#4,a7\n"),
     "note-dma": ("\tcmp.b\t#$40,d0\n\tbeq.s\t.note\n", "\tcmp.b\t#$40,d0\n\tnop\n"),
     "note-index": ("\tsubq.w\t#1,d2\t\t\t; the step's index\n", "\tnop\n"),
-    "note-full": ("\tcmp.b\t#PI_NOTEDMAX,d1\n", "\tcmp.b\t#PI_NOTEDMAX+1,d1\n"),
+    "note-full": ("\tcmp.b\t#PI_NOTEDMAX,d1\n", "\tcmp.b\t#PI_NOTEDMAX-1,d1\n"),
     "slow-count": ("\tmove.w\td6,d2\n\tsub.l\td2,d1\n\tmove.l\td1,-(a7)\n",
                    "\tmove.w\td6,d2\n\tmove.l\td1,-(a7)\n"),
 }

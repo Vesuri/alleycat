@@ -312,8 +312,8 @@ void scanStep(Scan& sc, const PresentStep& st)
 }
 
 // The scan of `in` up to its writes now: from the start when the input or the top it began with
-// differs.
-void frameScan(const PresentInput& in)
+// differs. Its own function, out of walk, for the registers of its loops.
+__attribute__((noinline)) void frameScan(const PresentInput& in)
 {
     Scan& sc = s_scan;
     const uint8_t dma[3] = {in.top[kDmactl], in.top[kGractl], in.top[kPmbase]};
@@ -347,10 +347,29 @@ void frameScan(const PresentInput& in)
     }
     for (; sc.npm < in.npm; sc.npm++)
         scanWrite(sc, in.pm[sc.npm].reg, in.pm[sc.npm].value);
-    // the steps: those the input noted (present.cpp), or every one past its list
+    // the steps: those the input noted (present.cpp), or every one past its list. A noted step
+    // is a write or jump of the DMA registers or a write of HPOS or SIZE (present.cpp, noted);
+    // the HPOS writes, most of them, are taken here
     if (!in.notedOver) {
-        for (; sc.noted < in.nnoted; sc.noted++)
-            scanStep(sc, in.step[in.noted[sc.noted]]);
+        const uint16_t* nt = in.noted;
+        const PresentStep* step = in.step;
+        uint8_t* xmin = sc.xmin;
+        uint8_t* xmax = sc.xmax;
+        uint8_t k = sc.noted, n = in.nnoted;
+        for (; k < n; k++) {
+            const PresentStep& st = step[nt[k]];
+            uint8_t r = st.reg;
+            if (r >= 8) {
+                scanStep(sc, st);
+                continue;
+            }
+            uint8_t v = st.value;
+            if (v < xmin[r])
+                xmin[r] = v;
+            if (v > xmax[r])
+                xmax[r] = v;
+        }
+        sc.noted = k;
         return;
     }
     for (; sc.steps < in.nsteps; sc.steps++)

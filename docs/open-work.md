@@ -262,9 +262,15 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
         built before and after from a program that forces the fishbowl (a scratch annotation):
         the DLIs 83,300 cycles a field before and 28,400 after, the collision model 48,000 and
         93,500 (`scanStep` 252 calls a field, the walk 34,000 cycles of its own a call,
-        `scanWrite` 21,000), main code about 100 and 60. Next: the collision model's frame scan
-        and walk in the fishbowl, until its profile shows main code running and the picture
-        moves;
+        `scanWrite` 21,000), main code about 100 and 60. Then the collision model's scan over
+        only the noted steps (255 a frame, the fishbowl's about 110): the collision model 26,000,
+        the presenter 48,000 (1,500 before), the DLIs 51,200, main code 640; the VBI's service
+        reaches only 60–70% of the fields. MEASURED by the scratch freeze check (that build, the
+        stick moved at random every 25 VBIs): the picture moves, 3 to 6 frames per 25 VBIs, for
+        1,550 VBIs, then freezes again with the VBI's DLI evaluation nested in the presenter's
+        conversions. Next: the DLIs' evaluation (`rt_dli_run`, `rt_dli_cache`'s entries,
+        `presentTimeDli`) and the presenter's `placeDlis` in the fishbowl, until the freeze
+        check runs 5,000 VBIs without a freeze;
       - the guest clock itself (T16): 5–10% of the A500, a lea per block; option C (adds only
         off a spanning tree) is its named optimisation.
       - the sound's renders ([runtime](runtime.md), "The sound"): MEASURED on the A500 setup

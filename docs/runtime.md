@@ -681,12 +681,12 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    overflow, the cycles and the stores, and nothing past the input; half the entries with their
    code for later, written (by a stub of `rt_dli_encode` that changes the registers C may) when
    the reads find their bytes, else not; a sixth of the stores are RANDOM's, against a stub of
-   `rt_dli_random`. Twenty-three plants, fifteen in `dlicode.cpp` (a read's compare, a far and a
+   `rt_dli_random`. Twenty-four plants, fifteen in `dlicode.cpp` (a read's compare, a far and a
    near miss's branch, the room, the steps' count and moves, the latch, the registers, the
    cycles, the stores, the later code's entry, a RANDOM store's kind, op, kept registers and
-   address) and eight in entries.s (REPLAY's
+   address) and nine in entries.s (REPLAY's
    miss, `rt_dli_code`'s compare, its hit, the registers around `rt_dli_encode`, the noted
-   steps' limit, base and part, d2 kept).
+   steps' limit, base, part and count, d2 kept).
    `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the
    input, the latch, guest memory and the counts, with sixteen plants.
    `tests/place_cache_diff.py`: `placeDlis`' cache against `present.cpp` built with
@@ -777,6 +777,10 @@ host model.
   - It also marks the page stored into, so that the walk finds that object's rows again.
   - SIOV's sector copies mark every page.
 - **The walk's cost:**
+  - The frame's input is scanned for the DMA and the writes' extents once a frame, over only the
+    steps the presenter notes for it: the writes of HPOS and SIZE, and the writes and jumps of
+    DMACTL, GRACTL and PMBASE, up to 255 a frame (`PresentInput.noted`), and past them every
+    step. The rooms' fishbowl notes about 110 a frame, its DLIs' HPOS writes.
   - A frame with player and missile DMA off everywhere is not walked.
   - A pair whose bit is already set is passed over, and so is one whose objects' colour clocks
     over the whole frame do not meet (HPOS's extent at the widest SIZE). The pairs so chosen are
@@ -813,7 +817,7 @@ host model.
    Each read's value must equal the one atari800 read.
 4. The control: HPOSP0 one colour clock right in everything the model is given must make some
    read differ.
-5. Fifteen plants in `collide.cpp` and `present.cpp`, each of which must fail on some tape:
+5. Sixteen plants in `collide.cpp` and `present.cpp`, each of which must fail on some tape:
    - no byte kept;
    - the fetched rows one too many;
    - HITCLR leaving the registers;
@@ -825,6 +829,7 @@ host model.
    - no page marked by a store;
    - the frame's extents at half width, and a run's span at half width;
    - the kept choice of pairs blind to the writes' extents;
+   - the scan's HPOS maximum taken only from a write 64 clocks past it;
    - a run ignoring HPOS changes;
    - main code's early HPOS writes after the display;
    - a DLI's writes a line late.

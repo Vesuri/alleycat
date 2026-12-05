@@ -59,10 +59,10 @@ P_GUEST, P_CUR, C_REPLAYED, C_EVALUATED, STATE, CACHE = 0x24000, 0x24004, 0x2400
 ENCODE, MAP = 0x24010, 0x50000      # rt_dli_encode's stub (an rts); the memory mapped
 RANDOM = 0x24014                    # rt_dli_random's stub (an rts)
 # present.cpp's PresentInput and dlieval.cpp's CacheEntry (their static_asserts hold the offsets)
-SIZE = 0x1C6C + 2 * 64
+SIZE = 0x1C6C + 2 * 255
 GUARD = 256                 # bytes after the input, compared too: nothing else written
 O_REGS, O_STEP, O_NSTEPS, O_AT = 0x50, 0x160, 0x1960, 0x1962
-O_NNOTED, O_NOTEDOVER, O_NOTED, NOTED, STEPS = 0x1C6A, 0x1C6B, 0x1C6C, 64, 1536
+O_NNOTED, O_NOTEDOVER, O_NOTED, NOTED, STEPS = 0x1C6A, 0x1C6B, 0x1C6C, 255, 1536
 E_SIZE, E_CODEMAX, E_LATER = 1940, 1384, 14
 E_NREADS, E_NSTORES, E_NSTEPS, E_NWRITES, E_NNOTED, E_AT = 4, 5, 6, 7, 8, 10
 E_RP, E_RV, E_SP, E_SV, E_STEP, E_WRITE, E_NOTED, E_CODE = 12, 140, 172, 204, 212, 404, 500, 548
@@ -73,9 +73,10 @@ LOG, STORES, CSTEPS = 32, 8, 48
 # a plant in entries.s's replay text ("s") or in dlicode.cpp ("c")
 PLANTS = {
     "miss": ("s", "\tbeq.w\t\\2\n", "\tnop\n\tnop\n"),
-    "noted-full": ("s", "\tcmp.b\t#PI_NOTEDMAX,d0\n", "\tcmp.b\t#PI_NOTEDMAX+1,d0\n"),
+    "noted-full": ("s", "\tcmp.w\t#PI_NOTEDMAX,d0\n", "\tcmp.w\t#PI_NOTEDMAX+1,d0\n"),
     "noted-base": ("s", "\tadd.w\td2,d0\n", "\tnop\n"),
     "noted-part": ("s", "\tsub.w\td0,d1\t", "\tnop\t"),
+    "noted-count": ("s", "\tadd.w\td1,d0\t\t\t; the count after", "\tadd.b\td1,d0\t\t\t; the count after"),
     "later-reads": ("s", "\tdbne\td1,.read\n", "\tdbra\td1,.read\n"),
     "later-hit": ("s", "\tbeq.s\t.hit\n\tmovem.l", "\tbra.s\t.hit\n\tmovem.l"),
     "later-keep": ("s", "\tmovem.l\t(a7)+,d1/a0-a2\n", "\tmovem.l\t(a7)+,d1/a1-a2\n\taddq.l\t#4,a7\n"),

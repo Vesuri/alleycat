@@ -94,7 +94,7 @@ static_assert(offsetof(PresentInput, at) == 0x1962, "PI_AT");
 static_assert(offsetof(PresentInput, dlis) == 0x1964, "PI_DLIS");
 static_assert(offsetof(PresentInput, nnoted) == 0x1C6A, "PI_NNOTED");
 static_assert(offsetof(PresentInput, notedOver) == 0x1C6B, "PI_NOTEDOVER");
-static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 64, "PI_NOTED");
+static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 255, "PI_NOTED");
 static_assert(offsetof(PresentInput, dli) == 0xA0 && sizeof(PresentDli) == 6 &&
                   offsetof(PresentDli, n) == 2 && offsetof(PresentDli, x0) == 4,
               "PI_DLI");
