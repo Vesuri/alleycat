@@ -12,14 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 6: whole game
 
-27. **The love screen's scrolling.** Its VBI (`$40C3`, `$4146`) writes HSCROL and VSCROL, and
-    its display list scrolls vertically: the presenter stops on VSCROL, and
-    `tests/dli_timing.py` leaves those frames out (random-121: 28,556 DLIs), since atari800
-    times the lines after a VSCROL region otherwise (`antic.c`'s `vscrol_off`).
-    - Model VSCROL in the walk and the conversions, and the lines' timing after a VSCROL
-      region in `presentTimeDli`.
-    - Accept: random-121's love-screen frames match atari800 in `make test-present`, every
-      pixel, and every DLI instruction of them in `tests/dli_timing.py`.
 28. **DLIs on the copper** (O14, [translator design](translator-design.md) T17). Built: the
     handlers run as band generators outside any interrupt, lazily (at collision accesses,
     NMIEN and the VBI); their timed writes append steps from assembly; a per-DLI cache replays a

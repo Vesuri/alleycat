@@ -87,6 +87,23 @@ def load(refdir):
     return frames
 
 
+NMI_CYCLES = 7                  # the 6502's interrupt sequence (atari800's CPU_NMI)
+
+
+def starts(refdir):
+    """Each DLI's first cycle as the timing model takes it, {(frame, line): cycle}: irq.log's
+    NMI cycle (atari800's ANTIC_xpos as CPU_NMI starts) plus the 7 the NMI takes. The handler's
+    first instruction may start later: on a mode line's first line ANTIC takes its DMA before
+    the drawing point, and an NMI that ends past it lets the CPU run after that DMA."""
+    out = {}
+    for line in open(os.path.join(refdir, "irq.log")):
+        if line.startswith("nmi "):
+            f = dict(kv.split("=") for kv in line.split()[1:])
+            if int(f["nmist"][1:], 16) & 0x80:
+                out[(int(f["frame"]), int(f["line"]))] = int(f["cycle"]) + NMI_CYCLES
+    return out
+
+
 def writes(refdir):
     """io.log's chip writes: {(frame, line, end cycle, pc): value} and the list in order
     (frame, line, cycle, pc, address, value)."""

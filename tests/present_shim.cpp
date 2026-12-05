@@ -94,12 +94,6 @@ void present_walk_lines(const uint8_t* ir, const uint8_t* fetched, const uint8_t
 {
     presentWalkLines(ir, fetched, dli, n);
 }
-// the sprites alone, at the walk's lines present_walk_lines set (presentSpritesFor)
-const char* present_sprites_for(int list)
-{
-    presentSwap();
-    return presentSpritesFor(list);
-}
 // the timing model on steps (kind, reg, value, cycles) x n from scanline `line` at cycle x0,
 // with DMACTL and HSCROL in regs[0] and regs[1] (out: as the steps leave them); each step's
 // line and cycle

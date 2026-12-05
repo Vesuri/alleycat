@@ -41,10 +41,15 @@
 // - A frame whose display list bytes, registers, bands and marks are those of the last frame
 //   built builds nothing: the copper list on show stays (PresentStats.built 0). One that differs
 //   from it only in colours, players and missiles builds the copper list and the sprites alone.
-// - Modes 2, 4, 6, 7 and 8 at normal width are built, and HSCROL on modes 2 and 4. Anything else
-//   the game turns out to show is a loud stop: another mode or width, HSCROL on another mode,
-//   VSCROL, CHACTL's reflection, GTIA's modes, more than one change of CHBASE, CHACTL or HSCROL
-//   within a mode line, a playfield DMA change within the frame.
+// - VSCROL (mode 4, VSCROL 0-7, as antic.c's dctr counts it): a VSCROL region's first mode line
+//   shows its rows VSCROL-7, the mode line that ends the region its rows 0-VSCROL; the walk
+//   takes VSCROL from the top.
+// - Modes 2, 4, 6, 7 and 8 at normal width are built, HSCROL on modes 2 and 4, VSCROL on mode 4.
+//   Anything else the game turns out to show is a loud stop: another mode or width, HSCROL or
+//   VSCROL on another mode, VSCROL past a mode line's rows or changing within the frame, a
+//   VSCROL region ended by a blank line or a jump, CHACTL's reflection, GTIA's modes, more than
+//   one change of CHBASE, CHACTL or HSCROL within a mode line, a playfield DMA change within the
+//   frame.
 // - Players and missiles (buildSprites): player n on sprite n, missile n on sprite 4 + n, every
 //   sprite in front of the playfield, as GTIA draws PRIOR $11 (players over the playfield, and
 //   the fifth player's missiles in COLPF3 over the playfield and under the players). Under PRIOR
@@ -140,14 +145,15 @@ void copy50(uint8_t* d, const uint8_t* s)
 }
 
 // What a display-list instruction's lines show, cached at its first slot: the mode, the lines,
-// the address, whether HSCROL applies, and the registers its rows read (CHBASE, CHACTL and
-// HSCROL, in the parts' fields that apply), part 1 from row `split` (h when they do not
-// change). An instruction that covers slots invalidates the cache of the slots after its first.
+// the glyph row of its first line (VSCROL's, at a VSCROL region's first instruction), the
+// address, whether HSCROL applies, and the registers its rows read (CHBASE, CHACTL and HSCROL,
+// in the parts' fields that apply), part 1 from line `split` (h when they do not change). An
+// instruction that covers slots invalidates the cache of the slots after its first.
 struct Part {
     uint8_t chbase, chactl, hscrol;
 };
 struct Line {
-    uint8_t mode, h, scroll, split;
+    uint8_t mode, h, scroll, split, row;
     Part p[2];
     uint16_t ms;
 };
@@ -159,7 +165,7 @@ inline bool samePart(const Part& a, const Part& b)
 inline bool sameLine(const Line& a, const Line& b)
 {
     return a.mode == b.mode && a.h == b.h && a.scroll == b.scroll && a.split == b.split &&
-           a.ms == b.ms && samePart(a.p[0], b.p[0]) && samePart(a.p[1], b.p[1]);
+           a.row == b.row && a.ms == b.ms && samePart(a.p[0], b.p[0]) && samePart(a.p[1], b.p[1]);
 }
 Line s_line[kPresentLines];
 // the glyphs the instruction's characters use, one bit each, at its first slot (convert's)
@@ -259,6 +265,28 @@ uint8_t s_nspans;
 // Each scanline's display-list instruction (0 where none), and whether the line fetched it.
 uint8_t s_ir[kLines];
 uint8_t s_fetched[kLines];
+// The lines of a DLI instruction that ends a VSCROL region (antic.c's vscrol_off), where
+// atari800 runs the CPU to cycle 4 (ANTIC_NMIST_C - 2) after the line's fetch and before its
+// other DMA (markVscrolOff, from s_ir and s_fetched).
+uint8_t s_vscrolOff[kLines];
+
+void markVscrolOff()
+{
+    bool region = false, off = false;
+    for (int y = 0; y < kLines; y++) {
+        if (s_fetched[y]) {
+            uint8_t ir = s_ir[y], mode = ir & 15;
+            off = false;
+            if (mode >= 2 && (ir & 0x20))
+                region = true;
+            else if (region && !(mode == 1 && (ir & 0x40))) {   // anything but a JVB ends it
+                region = false;
+                off = (ir & 0x80) != 0;
+            }
+        }
+        s_vscrolOff[y] = off;
+    }
+}
 // The DLIs' scanlines, and how many the walk found.
 uint8_t s_dliAt[kPresentLines];
 // each copper list's DLI scanlines, as emitCopper made it
@@ -278,15 +306,23 @@ const int8_t kMd[16] = {-1, -1, 0, 0, 0, 0, 1, 1, 2, 2, 1, 1, 1, 0, 0, 0};
 // the DMA cycles a mode line steals: before the drawing point on its first line (before), its
 // screen bytes after it (load, less the extra already taken for modes 2-5), and its glyphs on
 // every line (font), at HSCROL h
+// (a table and branches, not a switch: gcc's jump table sits in .text, where the link audit
+// reads its words as instructions)
+const uint8_t kDmaFixed[3][4] = {{8, 40, 16, 40}, {0, 20, 0, 20}, {0, 10, 0, 0}};
 void dmaCycles(int md, int h, int& before, int& load, int& extra, int& font)
 {
-    switch (md) {
-    case 0: before = 8; load = 40; extra = 16; font = 40; break;
-    case 1: before = 0; load = 20; extra = 0; font = 20; break;
-    case 2: before = 0; load = 10; extra = 0; font = 0; break;
-    case 3: before = 16; load = 47 - (h >> 2); extra = 23; font = (189 - h) >> 2; break;
-    case 4: before = 0; load = (195 - h) >> 3; extra = 0; font = (193 - h) >> 3; break;
-    default: before = 0; load = h < 12 ? 12 : 11; extra = 0; font = 0; break;
+    if (md < 3) {
+        const uint8_t* t = kDmaFixed[md];
+        before = t[0];
+        load = t[1];
+        extra = t[2];
+        font = t[3];
+    } else if (md == 3) {
+        before = 16; load = 47 - (h >> 2); extra = 23; font = (189 - h) >> 2;
+    } else if (md == 4) {
+        before = 0; load = (195 - h) >> 3; extra = 0; font = (193 - h) >> 3;
+    } else {
+        before = 0; load = h < 12 ? 12 : 11; extra = 0; font = 0;
     }
 }
 
@@ -319,6 +355,11 @@ const char* presentTimeDli(int line, int x0, const PresentStep* st, int n, uint8
                 if ((ir & 0x4F) == 1)
                     x += 2;
             }
+            // atari800's CPU_GO(ANTIC_NMIST_C - 2) here: no instruction starts before it while
+            // the players' or missiles' DMA (5 or 1 cycles) and the fetch put x past it
+            if (s_vscrolOff[y] && !halt && x < 4)
+                return "the presenter: a DLI's handler on a line that ends a VSCROL region, "
+                       "before its cycle 4 (the timing model)";
         }
         first = false;
         int before, ld, extra, font;
@@ -677,7 +718,7 @@ const char* checkRegs(const uint8_t* regs)
 }
 
 // The bands' own checks: the top's and every band's registers, and the playfield's DMA (its
-// enable and width) the same over the frame.
+// enable and width) and VSCROL the same over the frame (the walk takes VSCROL from the top).
 const char* checkBands(const uint8_t* top, const Band* b, uint16_t n)
 {
     uint8_t regs[0x50];
@@ -686,6 +727,8 @@ const char* checkBands(const uint8_t* top, const Band* b, uint16_t n)
     for (uint16_t i = 0; i < n && !why; i++) {
         if (b[i].reg == kDmactl && ((b[i].value ^ top[kDmactl]) & 0x23))
             return "the presenter: the playfield's DMA changes within a frame (DMACTL in a DLI)";
+        if (b[i].reg == kVscrol && ((b[i].value ^ top[kVscrol]) & 15))
+            return "the presenter: VSCROL changes within a frame";
         regs[b[i].reg] = b[i].value;
         why = checkRegs(regs);
     }
@@ -694,8 +737,8 @@ const char* checkBands(const uint8_t* top, const Band* b, uint16_t n)
 
 // ---- the last frame built, for the frames that change nothing -----------------------------
 // The registers a frame depends on: DMACTL, CHACTL, CHBASE, PRIOR, GRACTL, PMBASE, HSCROL,
-// COLBK, COLPF0-3 and COLPM0-3.
-const int kSigRegs = 16;
+// VSCROL, COLBK, COLPF0-3 and COLPM0-3.
+const int kSigRegs = 17;
 void sigRegs(const uint8_t* regs, uint8_t* out)
 {
     out[0] = regs[kDmactl];
@@ -705,14 +748,15 @@ void sigRegs(const uint8_t* regs, uint8_t* out)
     out[4] = regs[kGractl];
     out[5] = regs[kPmbase];
     out[6] = regs[kHscrol];
-    out[7] = regs[kColbk];
+    out[7] = regs[kVscrol];
+    out[8] = regs[kColbk];
     for (int i = 0; i < 4; i++) {
-        out[8 + i] = regs[kColpf0 + i];
-        out[12 + i] = regs[kColpm0 + i];
+        out[9 + i] = regs[kColpf0 + i];
+        out[13 + i] = regs[kColpm0 + i];
     }
 }
-// What differs from a signature: kStructure (DMACTL to HSCROL), kColours (the rest)
-const int kSigStructure = 7;
+// What differs from a signature: kStructure (DMACTL to VSCROL), kColours (the rest)
+const int kSigStructure = 8;
 const uint8_t kStructure = 1, kColours = 2;
 uint8_t sigDiff(const uint8_t* regs, const uint8_t* sig)
 {
@@ -1123,7 +1167,7 @@ void convert(int first, int h, const Line& key)
             break;
         }
         case 4: {
-            const uint8_t* font = rt_guest + (uint16_t)(cbase + r);
+            const uint8_t* font = rt_guest + (uint16_t)(cbase + key.row + r);
             for (int b = b0; b <= 40; b++) {
                 uint8_t c = codes[b + off];
                 uint32_t t = s_mode4[c >> 7][font[(c & 0x7F) << 3]];
@@ -2436,17 +2480,20 @@ void presentSwap()
 
 namespace {
 
-// A display-list instruction the walk found: its first scanline, lines, IR, screen bytes and
-// address.
+// A display-list instruction the walk found: its first scanline, lines, IR, screen bytes, the
+// glyph row of its first line, and its address.
 struct Ins {
-    uint8_t line, h, ir, bytes;
+    uint8_t line, h, ir, bytes, row;
     uint16_t ms;
 };
 Ins s_ins[kPresentLines];
 uint8_t s_nins;
 
 // The walk's first part: the display list's instructions, each scanline's instruction and
-// fetch, and the DLIs' lines.
+// fetch, and the DLIs' lines. A VSCROL region (antic.c's vscrol_flag: consecutive mode lines
+// with IR bit 5), on mode 4 with VSCROL v of 0-7 (the top's; checkBands stops on a change):
+// its first instruction shows its rows v-7, the ones after all 8, and the mode line that ends
+// it (the first without bit 5) its rows 0-v. A blank line or a jump that ends one stops.
 const char* walkList(const uint8_t* regs, bool on)
 {
     newWalk();
@@ -2456,6 +2503,8 @@ const char* walkList(const uint8_t* regs, bool on)
     s_sigReq = 0;
     uint8_t nextDli = 0;
     int line = kPresentFirst;
+    const uint8_t vscrol = regs[kVscrol] & 15;
+    bool region = false;
     if (on) {
         uint16_t dl = (uint16_t)(regs[kDlistl] | regs[kDlisth] << 8);
         uint16_t ms = 0;
@@ -2464,8 +2513,10 @@ const char* walkList(const uint8_t* regs, bool on)
             dl = dlNext(dl);
             uint8_t mode = ins & 0x0F;
             int h;
-            uint8_t bytes = 0;
+            uint8_t bytes = 0, row = 0;
             s_fetched[line] = 1;
+            if (mode < 2 && region && !(mode == 1 && (ins & 0x40)))
+                return "the presenter: a VSCROL region ended by a blank line or a jump";
             if (mode == 1) {                // JMP, or JVB: the rest of the frame is blank
                 if (ins & 0x80)
                     return "the presenter: a DLI on a jump instruction";
@@ -2483,13 +2534,25 @@ const char* walkList(const uint8_t* regs, bool on)
                     ms = (uint16_t)(dlRead(dl) | dlRead(dlNext(dl)) << 8);
                     dl = dlNext(dlNext(dl));
                 }
-                if (ins & 0x20)
-                    return "the presenter: VSCROL in a display list";
                 if (mode != 2 && mode != 4 && mode != 6 && mode != 7 && mode != 8)
                     return "the presenter: an ANTIC mode other than 2, 4, 6, 7 and 8";
                 if ((ins & 0x10) && mode != 2 && mode != 4)
                     return "the presenter: HSCROL on an ANTIC mode other than 2 and 4";
                 h = kHeight[mode];
+                if ((ins & 0x20) || region) {
+                    if (mode != 4)
+                        return "the presenter: VSCROL on an ANTIC mode other than 4";
+                    if (vscrol >= kHeight[mode])
+                        return "the presenter: VSCROL past a mode line's rows";
+                    if (!(ins & 0x20)) {            // the region's end: its rows 0-v
+                        h = vscrol + 1;
+                        region = false;
+                    } else if (!region) {           // its first: its rows v-7
+                        row = vscrol;
+                        h -= vscrol;
+                        region = true;
+                    }
+                }
                 bytes = (ins & 0x10) ? kScrollBytes : kBytes[mode];
             }
             Ins& in = s_ins[s_nins++];
@@ -2497,6 +2560,7 @@ const char* walkList(const uint8_t* regs, bool on)
             in.h = (uint8_t)(line + h > kLast ? kLast - line : h);
             in.ir = ins;
             in.bytes = bytes;
+            in.row = row;
             in.ms = ms;
             if (bytes)
                 ms = msAdd(ms, bytes);
@@ -2507,6 +2571,7 @@ const char* walkList(const uint8_t* regs, bool on)
             line += h;
         }
     }
+    markVscrolOff();
     s_sigReq = nextDli;
     return 0;
 }
@@ -2535,7 +2600,7 @@ const char* walkKeys()
         uint8_t mode = in.ir & 15;
         line = in.line + in.h;
         if (mode < 2) {
-            Line key = {0, in.h, 0, in.h, {{0, 0, 0}, {0, 0, 0}}, 0};
+            Line key = {0, in.h, 0, in.h, 0, {{0, 0, 0}, {0, 0, 0}}, 0};
             showLines(in.line, key, false, 0, 0);
             for (int r = 0; r < in.h; r++)
                 setDelay(in.line + r, 0);
@@ -2544,9 +2609,10 @@ const char* walkKeys()
         cu.to(in.line);
         Line key;
         key.mode = mode;
-        key.h = kHeight[mode];
+        key.h = in.h;
         key.scroll = (in.ir & 0x10) ? 1 : 0;
         key.split = key.h;
+        key.row = in.row;
         key.ms = in.ms;
         key.p[0] = key.p[1] = partOf(in.ir, cu.regs);
         for (int r = 1; r < in.h; r++)
@@ -2578,7 +2644,7 @@ const char* walkKeys()
         }
     }
     if (line < kLast) {
-        Line key = {0, (uint8_t)(kLast - line), 0, (uint8_t)(kLast - line), {{0, 0, 0}, {0, 0, 0}}, 0};
+        Line key = {0, (uint8_t)(kLast - line), 0, (uint8_t)(kLast - line), 0, {{0, 0, 0}, {0, 0, 0}}, 0};
         showLines(line, key, false, 0, 0);
         for (int l = line; l < kLast; l++)
             setDelay(l, 0);
@@ -2790,24 +2856,6 @@ int presentListDlis(int list, const uint8_t*& lines)
     return s_listDlis[list] < kPresentMaxDli ? s_listDlis[list] : kPresentMaxDli;
 }
 
-const char* presentSpritesFor(int list)
-{
-    if (!s_tables)
-        buildTables();
-    s_sigValid = false;
-    s_splitGen = 0;
-    s_maskList = -1;
-    s_pmBase = rt_guest + 0xA000;
-    const char* why = placeDlis(*s_in, s_band, s_nband);
-    if (!why)
-        why = buildSprites(list);
-    if (!why) {
-        maskSprites();
-        why = emitCopper(list, false);
-    }
-    return why;
-}
-
 const char* presentFrame(int list)
 {
     const char* why = presentBuild(list);
@@ -2824,6 +2872,7 @@ void presentWalkLines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* 
         s_ir[l] = ir[l];
         s_fetched[l] = fetched[l];
     }
+    markVscrolOff();
     for (int i = 0; i < kPresentLines; i++)
         s_delay[i] = 0;
     s_ndelay = 0;

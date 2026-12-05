@@ -160,8 +160,8 @@ the host 6502 core (`tests/os_diff.py`), with its plants. `make test-pace` check
 (`translator/hle.py`) on the host 68000 core against the translated loops they replace, and the
 guest clock (`src/runtime/clock.cpp`) against its definitions (`tests/pace_diff.py`), with
 plants. `make test-present` checks the presenter's host model (`src/runtime/present.cpp`)
-against atari800's frames of the loading screen, the title, the alley and the rooms, with their
-DLIs, players and missiles (`tests/present_diff.py`), its DLI timing model against every
+against atari800's frames of the loading screen, the title, the alley, the rooms and the love
+screen, with their DLIs, players and missiles (`tests/present_diff.py`), its DLI timing model against every
 DLI instruction atari800 runs on the tapes (`tests/dli_timing.py`), the DLIs' step recorder
 and cache replay on the host 68000 core (`tests/dli_record_diff.py`, `tests/dli_replay_diff.py`),
 and the bands' cache against the presenter without it (`tests/place_cache_diff.py`), with plants.

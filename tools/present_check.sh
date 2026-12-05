@@ -6,10 +6,9 @@
 #  2. The reference: refrun to the frame states present-loading and present-title (OUTDIR/ref), and
 #     to the players' and missiles' states on their tapes (OUTDIR/ref-TAPE, TAPES below), with the
 #     io, irq and dli traces the presenter's inputs are rebuilt from.
-#  3. tests/present_diff.py: present-loading, present-title and each tape's pm states in full (each
-#     frame, the marks and the colours alone), the love screen's (VSCROL) as sprites alone
-#     (--sprites); tests/dli_timing.py: every DLI of each run placed by the timing model as
-#     atari800 places it, and the A500's share; each must end "ok".
+#  3. tests/present_diff.py: present-loading, present-title and each tape's states in full (each
+#     frame, the marks and the colours alone); tests/dli_timing.py: every DLI of each run placed
+#     by the timing model as atari800 places it, and the A500's share; each must end "ok".
 #  4. tests/dli_record_diff.py: entries.s's dli_record, the DLIs' timed entries that append their
 #     steps, on the host 68000 core against the library's rt_present_dli_w, and its plants;
 #     tests/dli_replay_diff.py: entries.s's rt_dli_replay, the DLIs' cache, against its contract
@@ -38,12 +37,12 @@ build() { # build OUT SOURCE
 build build/present/libpresent.dylib src/runtime/present.cpp ||
 	{ echo "present: FAIL building the host library"; exit 1; }
 
-# the players' and missiles' states: tape, input script, states in full, states as sprites alone
+# the players' and missiles' states and the love screen's: tape, input script, states
 # (reference/states.txt)
-TAPES="attract:attract.txt:pm-attract: keys:keys.txt:pm-keys: random-106:random-106.txt:pm-106:
-random-121:random-121.txt:pm-121-wide,pm-121-miss:pm-121-all random-275:random-275.txt:pm-275:
-random-347:random-347.txt:pm-347,pm-347-overlap,pm-347-weeds:
-random-438:random-438.txt:pm-438-dish,pm-438-mouse: random-204:random-204.txt:pm-204-front:"
+TAPES="attract:attract.txt:pm-attract keys:keys.txt:pm-keys random-106:random-106.txt:pm-106
+random-121:random-121.txt:pm-121-wide,pm-121-miss,pm-121-all,love-121-v0,love-121-v1,love-121-v3,love-121-v7
+random-275:random-275.txt:pm-275 random-347:random-347.txt:pm-347,pm-347-overlap,pm-347-weeds
+random-438:random-438.txt:pm-438-dish,pm-438-mouse random-204:random-204.txt:pm-204-front"
 # the presenter's own tapes, not in reference/tapes.txt (the every-tape suites do not run them),
 # and their frame limits
 OWN_TAPES="random-438:9500 random-204:5800"
@@ -65,25 +64,23 @@ for t in $TAPES; do
 	limit="$(awk -v t="$tape" '$1 == t { print $4 }' reference/tapes.txt)"
 	for o in $OWN_TAPES; do [ "${o%%:*}" = "$tape" ] && limit="${o#*:}"; done
 	[ -n "$limit" ] || { echo "present: FAIL tape $tape is in neither reference/tapes.txt nor OWN_TAPES"; exit 1; }
-	states="${rest#*:}"; full="${states%%:*}"; spr="${states#*:}"
-	reference "$out/ref-$tape" "$full${spr:+,$spr}" "reference/input/${rest%%:*}" --max-frames "$limit"
+	reference "$out/ref-$tape" "${rest#*:}" "reference/input/${rest%%:*}" --max-frames "$limit"
 done
 
 # the checks against atari800, in order: present-loading and present-title, then each tape's pm
 # states; each present_diff.py followed by its run's dli_timing.py
 checks=$((2 + 2 * $(echo $TAPES | wc -w)))
 run_check() { # K LIB [options]: check K of 0 .. checks - 1
-	local k="$1" lib="$2" i=2 t tape rest states full spr
+	local k="$1" lib="$2" i=2 t tape rest
 	shift 2
 	case $k in
 	0) python3 tests/present_diff.py "$lib" "$ref" present-loading present-title "$@"; return ;;
 	1) python3 tests/dli_timing.py "$lib" "$ref" "$@"; return ;;
 	esac
 	for t in $TAPES; do
-		tape="${t%%:*}"; rest="${t#*:}"; states="${rest#*:}"; full="${states%%:*}"; spr="${states#*:}"
+		tape="${t%%:*}"; rest="${t#*:}"
 		if [ "$k" -eq $i ]; then
-			python3 tests/present_diff.py "$lib" "$out/ref-$tape" $(echo "$full" | tr , ' ') \
-				${spr:+--sprites "$spr"} "$@"
+			python3 tests/present_diff.py "$lib" "$out/ref-$tape" $(echo "${rest#*:}" | tr , ' ') "$@"
 			return
 		fi
 		if [ "$k" -eq $((i + 1)) ]; then python3 tests/dli_timing.py "$lib" "$out/ref-$tape" "$@"; return; fi
@@ -118,7 +115,7 @@ diff_run() {
 }
 if diff_run diff build/present/libpresent.dylib; then
 	grep '^present: present-\|^present: pm-\|^dli: [a-z0-9-]*: ' "$out/diff.log"
-	ok "the loading screen, the title, the alley's and the rooms' frames, and every DLI ($(grep -c '^present: ok\|^dli: ok' "$out/diff.log") runs)"
+	ok "the loading screen, the title, the alley's, the rooms' and the love screen's frames, and every DLI ($(grep -c '^present: ok\|^dli: ok' "$out/diff.log") runs)"
 else
 	grep 'FAIL\|^present: [a-z-]*: ' "$out/diff.log" | head -12
 	bad "the host model against atari800 (see $out/diff.log)"
@@ -260,8 +257,8 @@ plant time-pm-dma 'if (dmactl & 0x08)
                 x += 4;' 'if (dmactl & 0x08)
                 x += 3;'
 plant time-lms '((ir & 0x40) && mode != 0)' '((ir & 0x40) && mode == 0)'
-plant time-before 'case 0: before = 8;' 'case 0: before = 9;'
-plant time-scroll 'case 3: before = 16; load = 47 - (h >> 2);' 'case 3: before = 16; load = 47 - (h >> 1);'
+plant time-before '{{8, 40, 16, 40}' '{{9, 40, 16, 40}'
+plant time-scroll 'before = 16; load = 47 - (h >> 2);' 'before = 16; load = 47 - (h >> 1);'
 plant time-halt 'if (halt && lim >= kWsyncCycle) {
                 x = kWsyncCycle;' 'if (halt && lim >= kWsyncCycle) {
                 x = kWsyncCycle + 1;'
@@ -271,5 +268,10 @@ plant scroll-chars 'off = 3 - (pt.hscrol >> 2);' 'off = 4 - (pt.hscrol >> 2);'
 plant scroll-delay 'uint8_t d = (uint8_t)(2 * (hs & 3));' 'uint8_t d = (uint8_t)(hs & 3);'
 plant delay-list 'if (d != above)' 'if (d != above && false)'
 plant scroll-edge 'uint8_t m = (uint8_t)((1 << (2 * (pt.hscrol & 3))) - 1);' 'uint8_t m = 0xFF;'
+# VSCROL
+plant vscrol-first 'h -= vscrol;' '(void)0;'
+plant vscrol-end 'h = vscrol + 1;' 'h = vscrol;'
+plant vscrol-sig 'out[7] = regs[kVscrol];' 'out[7] = 0;'
+plant vscrol-band 'if (b[i].reg == kVscrol && ((b[i].value ^ top[kVscrol]) & 15))' 'if (false)'
 job_wait || fail=1
 exit $fail

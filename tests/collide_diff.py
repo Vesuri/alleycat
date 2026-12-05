@@ -13,7 +13,7 @@ delivery makes the calls:
   display-list fetches and DLI entries;
 - the latch, from every chip write; the frame's top at the end of the VBI, or before the first
   DLI's handler if that comes first; each DLI from the latch as its NMI found it, its steps exact
-  from the trace (tests/dli_trace.py);
+  from the trace (tests/dli_trace.py) from the NMI's end (irq.log's cycle and the NMI's 7);
 - HPOS and SIZE: the deferred VBI's (presentPmVbi), main code's at its scanline and its
   instruction's first cycle (presentPmWrite);
 - a store into $A300-$A7FF by main code, at its scanline, before it lands (collideStore);
@@ -171,13 +171,15 @@ def main():
                     raise SystemExit(f"collide: FAIL {name}: frame {f['frame']}: {why.decode()}")
                 top_taken = False
                 dlis = 0
-                stack.append(["vbi", None, None, None])
+                stack.append(["vbi", None, None, None, None])
             elif kind == "nmi":
                 top()
-                stack.append(["dli", dlis, bytes(latch), int(f["frame"])])
+                # its first cycle: the NMI's and its 7 (dli_trace.starts)
+                stack.append(["dli", dlis, bytes(latch), int(f["frame"]),
+                              int(f["cycle"]) + dli_trace.NMI_CYCLES])
                 dlis += 1
             else:
-                stack.append([kind, None, None, None])
+                stack.append([kind, None, None, None, None])
             continue
         if kind == "rti":
             if stack:
@@ -187,7 +189,7 @@ def main():
                 elif k[0] == "dli":
                     ins = frames[k[3]].dlis[k[1]]
                     exact, _, _ = dli_trace.steps(ram, ins, wv, k[3])
-                    lib.collide_dli_begin(k[2], ins[0][3])
+                    lib.collide_dli_begin(k[2], k[4])
                     at = 0
                     for kd, reg, v, c in exact:
                         if shift and kd == dli_trace.KIND_WRITE and reg == 0x00:

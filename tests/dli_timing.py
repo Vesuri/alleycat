@@ -6,18 +6,16 @@ For every DLI in a reference run's `--trace dli` (tests/dli_trace.py):
 
 1. exact: its steps from the NMI, each instruction at atari800's cycles, run through
    src/runtime/present.cpp's presentTimeDli (built for the host, tests/present_shim.cpp) from the
-   scanline and cycle of the NMI's first instruction, with the frame's display-list lines and
-   DMACTL and HSCROL as io.log's writes before it leave them: every instruction's scanline and
-   first cycle must be atari800's;
+   NMI's scanline and end (irq.log's cycle and the NMI's 7, dli_trace.starts), with the frame's
+   display-list lines and DMACTL and HSCROL as io.log's writes before it leave them: every
+   instruction's scanline and first cycle must be atari800's;
 2. the A500's: the handler's steps as the translated handler gives them (base cycles, runs
    between the writes, the nominal start kPresentDliX0), run the same way: the share of the
    writes that show on atari800's line (a write by an instruction starting before cycle 28
    shows on its line, else from the next), per handler. Reported; the A500's line is the
    accepted approximation (docs/design.md).
 
-Frames whose display list uses VSCROL are left out and counted: atari800 times the lines after
-a VSCROL region otherwise (antic.c's vscrol_off), which the model does not, and the presenter
-stops on VSCROL (the love screen's, docs/open-work.md).
+The DLIs of frames whose display list has a VSCROL region (the love screen's) are counted.
 
 usage: dli_timing.py LIB REFDIR [--expect-fail]
 Last line "dli: ok (...)" or "dli: FAIL ...".
@@ -76,6 +74,7 @@ def main():
     mem = memory(refdir)
     frames = T.load(refdir)
     wv, seq = T.writes(refdir)
+    x0s = T.starts(refdir)
     dmactl, hscrol, wi = 0x22, 0, 0
     insns = ndli = bad = vscrol = 0
     shown = collections.Counter()
@@ -85,9 +84,12 @@ def main():
         F = frames[fr]
         ir, fetched = F.lines()
         model.lines(ir, fetched)
-        skip = any(f[1] & 0x20 and f[1] & 15 >= 2 for f in F.fetches)
+        region = any(f[1] & 0x20 and f[1] & 15 >= 2 for f in F.fetches)
         for ins in F.dlis:
-            L, x0 = ins[0][2], ins[0][3]
+            L = ins[0][2]
+            x0 = x0s.get((fr, L))
+            if x0 is None:
+                raise SystemExit(f"dli: FAIL frame {fr}: no NMI in irq.log for the DLI at line {L}")
             while wi < len(seq) and seq[wi][:3] < (fr, L, x0):
                 a, v = seq[wi][4], seq[wi][5]
                 if a == 0xD400:
@@ -96,16 +98,9 @@ def main():
                     hscrol = v & 15
                 wi += 1
             exact, a500, traced = T.steps(mem, ins, wv, fr)
-            if skip:
-                vscrol += 1
-                for s in exact:
-                    if s[0] == T.KIND_WRITE and s[1] == 0x40:
-                        dmactl = s[2]
-                    elif s[0] == T.KIND_WRITE and s[1] == 0x44:
-                        hscrol = s[2] & 15
-                continue
             got = model.time(L, x0, exact, dmactl, hscrol)
             ndli += 1
+            vscrol += region
             for k, (g, t) in enumerate(zip(got, traced)):
                 insns += 1
                 if tuple(g) != tuple(t):
@@ -137,7 +132,7 @@ def main():
     per = ", ".join(f"${h:04X} {100 * same[h] / shown[h]:.2f}% of {shown[h]}"
                     for h in sorted(shown))
     print(f"dli: {name}: {ndli} DLIs, {insns} instructions, {bad} placed otherwise than atari800; "
-          f"{vscrol} DLIs of frames with VSCROL left out")
+          f"{vscrol} of them in frames with VSCROL")
     if tot:
         print(f"dli: {name}: the A500's writes on atari800's line: {100 * ok / tot:.2f}% of {tot} "
               f"({per})")

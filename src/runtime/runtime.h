@@ -460,10 +460,6 @@ void presentPmWait();
 void presentSnapRows(int from, int to);
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
-// The sprites alone into copper list `list` and its sprite blocks, with the walk's lines as
-// presentWalkLines set them (for the host check of frames whose playfield the presenter cannot
-// show yet).
-const char* presentSpritesFor(int list);
 // The timing model: DLI steps s[0..n) from scanline `line` at cycle x0, with DMACTL and HSCROL
 // as given (the steps' writes change them): each step's scanline and first cycle (a run's
 // first part's) into lines[] and cycles[]. Returns a loud stop's text, or 0.

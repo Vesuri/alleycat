@@ -16,7 +16,11 @@ pm-keys          frame 1517                     # keys tape: players and missile
 pm-106           frame 1929                     # random-106: all eight objects, player 2 double width
 pm-121-wide      frame 1899                     # random-121: player 3 double width, players over it
 pm-121-miss      frame 4395                     # random-121: missiles over players
-pm-121-all       frame 6138                     # random-121: all eight objects, 14 HPOS writes in main code
+pm-121-all       frame 6138                     # random-121: all eight objects, 14 HPOS writes in main code; the love screen, VSCROL 5, HSCROL 4
+love-121-v0      frame 6117                     # random-121: the love screen, VSCROL 0 (its DLI on a mode line's first line), HSCROL 9
+love-121-v1      frame 6121                     # random-121: the love screen, VSCROL 1, HSCROL 8
+love-121-v3      frame 6130                     # random-121: the love screen, VSCROL 3, HSCROL 6
+love-121-v7      frame 6086                     # random-121: the love screen, VSCROL 7, HSCROL 0
 pm-275           frame 3272                     # random-275: all eight objects
 pm-347           frame 2339                     # random-347: players over players, missiles over players
 pm-347-weeds     frame 2942                     # random-347: the fishbowl (PRIOR $18), fish behind PF0's weeds

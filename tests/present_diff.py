@@ -10,7 +10,7 @@ and missiles as GTIA drew them, with the objects on each colour clock):
    that frame (io.log, irq.log, trace-dli.bin): the latch after the writes before the frame's
    first DLI, as the VBI leaves it; each DLI from the latch as the code before it left it, its
    steps exact from its NMI (tests/dli_trace.py: every instruction at atari800's cycles, from the
-   NMI's first cycle); and main code's HPOS and SIZE writes at their line and cycle
+   NMI's end, irq.log's cycle and the NMI's 7); and main code's HPOS and SIZE writes at their line and cycle
    (presentPmWrite), told apart by the interrupts' entries and RTIs. PM memory is given as ANTIC
    fetched it on each line (pm.bin's GRAFP0-3 and GRAFM): the game rewrites it while the frame
    is drawn, and the A500 reads it at the next VBI.
@@ -42,12 +42,12 @@ and missiles as GTIA drew them, with the objects on each colour clock):
    presented from scratch; so does the change built into another list, then the frame
    recoloured into the first. At least one frame of a run that has such a pixel must be checked
    so.
+8. VSCROL (vscrol_check), on a frame whose display list has a VSCROL region: the frame again,
+   unmarked, with another VSCROL in the top and every DLI's latch, converts its lines again,
+   equals the frame presented from scratch with it and differs from the frame before; with a
+   DLI's write of another VSCROL it stops.
 
---sprites STATE,...: frames whose playfield the presenter cannot show yet (the love screen's
-VSCROL): the sprites alone (presentSpritesFor, at the walk's lines from the trace's display-list
-fetches), steps 1-4 on the pixels a player or missile covers.
-
-usage: present_diff.py LIB REFDIR [STATE...] [--sprites STATE,...] [--expect-fail]
+usage: present_diff.py LIB REFDIR [STATE...] [--expect-fail]
 Last line "present: ok (...)" or "present: FAIL ...".
 """
 import ctypes
@@ -313,6 +313,7 @@ class Input:
 
 
 COLOUR_REGS = (0x16, 0x17, 0x18, 0x19, 0x1A)
+VSCROL = 0x45
 
 
 class Lib:
@@ -324,7 +325,6 @@ class Lib:
         L.present_copper.restype = ctypes.POINTER(ctypes.c_uint16)
         L.present_marked.restype = ctypes.c_uint8
         L.present_sprites.restype = ctypes.POINTER(ctypes.c_uint16)
-        L.present_sprites_for.restype = ctypes.c_char_p
         self.L = L
         self.planes_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_planes_chip"))
         self.copper_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_copper_chip"))
@@ -350,17 +350,6 @@ class Lib:
     def run(self, inp, list_=0):
         self.collect(inp)
         why = self.L.present_frame(list_)
-        return why.decode() if why else None
-
-    def sprites_for(self, ram, inp, walk, lines, list_=0):
-        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(ram)
-        self.L.present_memory(buf, 1)
-        ir, fetched = walk
-        ls = (ctypes.c_uint8 * max(1, len(lines)))(*lines)
-        self.L.present_walk_lines((ctypes.c_uint8 * 262)(*ir), (ctypes.c_uint8 * 262)(*fetched),
-                                  ls, len(lines))
-        self.collect(inp)
-        why = self.L.present_sprites_for(list_)
         return why.decode() if why else None
 
     def stats(self):
@@ -403,9 +392,9 @@ def words_bytes(words, n):
     return bytes(out)
 
 
-def compare(lib, ref_frame, mask, pal, what, only=None):
+def compare(lib, ref_frame, mask, pal, what):
     """Mismatches of the presented frame against the reference: (bytes, rgb, compared, rows).
-    mask: pixels left out; only: the pixels compared, when given."""
+    mask: pixels left out."""
     rgb, index, _, _ = lib.decode()
     changes = lib.changes()
     if lib.stats()[2] > 256:
@@ -421,7 +410,7 @@ def compare(lib, ref_frame, mask, pal, what, only=None):
     rows = {}
     for y in range(H):
         for x in range(*X_WINDOW):
-            if mask and mask[y][x] or only and not only[y][x]:
+            if mask and mask[y][x]:
                 continue
             n += 1
             want = ref_frame[y * W + x]
@@ -438,9 +427,8 @@ def compare(lib, ref_frame, mask, pal, what, only=None):
 
 
 def state_inputs(refdir, state, trace):
-    """A state's presenter input (Input), its DLIs' lines, the walk's lines from the trace's
-    display-list fetches, the guest memory with PM memory as fetched, pm.bin's records and
-    frame.bin."""
+    """A state's presenter input (Input), its DLIs' lines, the guest memory with PM memory as
+    fetched, pm.bin's records and frame.bin."""
     frame, top, starts, lines = inputs(refdir, state)
     d = os.path.join(refdir, state)
     latch = read_latch(os.path.join(d, "chips.txt"))
@@ -449,7 +437,7 @@ def state_inputs(refdir, state, trace):
     top = bytearray(top)
     for r in range(0x0D):
         top[r] = vbi.get(r, latch[r])
-    frames, wv = trace
+    frames, wv, x0s = trace
     F = frames.get(frame)
     if F is None or len(F.dlis) != len(starts):
         raise SystemExit(f"present: {state}: the trace has {len(F.dlis) if F else 0} DLIs in frame "
@@ -460,13 +448,13 @@ def state_inputs(refdir, state, trace):
             raise SystemExit(f"present: {state}: a DLI's first instruction at line {ins[0][2]}, "
                              f"its NMI at {line}")
         exact, steps500, _ = dli_trace.steps(ram, ins, wv, frame)
-        dlis.append((latch_k, ins[0][3], exact))
+        dlis.append((latch_k, x0s[(frame, line)], exact))
         a500.append((latch_k, dli_trace.X0_A500, steps500))
     recs = pm_records(refdir, state)
     mem = pm_memory(ram, recs)
     ref = open(os.path.join(d, "frame.bin"), "rb").read()
     state_inputs.a500 = Input(bytes(top), a500, pm)
-    return frame, Input(bytes(top), dlis, pm), lines, F.lines(), mem, recs, ref
+    return frame, Input(bytes(top), dlis, pm), lines, mem, recs, ref
 
 
 def check_sprites(lib, state, frame, pm, recs, failures):
@@ -488,11 +476,6 @@ def check_sprites(lib, state, frame, pm, recs, failures):
 
 def main():
     argv = sys.argv[1:]
-    sprite_states = []
-    if "--sprites" in argv:
-        i = argv.index("--sprites")
-        sprite_states = [x for x in argv[i + 1].split(",") if x]
-        del argv[i:i + 2]
     expect_fail = "--expect-fail" in argv
     args = [a for a in argv if not a.startswith("--")]
     if len(args) < 2:
@@ -506,9 +489,10 @@ def main():
     dli_recoloured = [0]
     masked, unmasked = [0], [0]
     snapped = [0]
-    trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0])
+    vscrolled = [0]
+    trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0], dli_trace.starts(refdir))
     for state in args[2:]:
-        frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
+        frame, inp, lines, ram, recs, ref = state_inputs(refdir, state, trace)
         a500 = state_inputs.a500
         # the A500's steps (docs/runtime.md, "The DLIs"): must not stop; their differences reported
         why = lib.present(ram, a500, True)
@@ -649,29 +633,15 @@ def main():
             # back to the frame's own memory
             lib.present(bytes(mram), inp, True)
         snapped[0] += snap_check(lib, state, ram, inp, failures)
+        if any(f[1] & 0x20 and f[1] & 15 >= 2 for f in trace[0][frame].fetches):
+            vscrol_check(lib, state, ram, inp, failures)
+            vscrolled[0] += 1
         # PRIOR $18: the playfield under a player it covers changed, marked alone
         r = unmask_check(lib, state, ram, inp, recs, failures)
         masked[0] += r is not None
         unmasked[0] += bool(r)
 
-    for state in sprite_states:
-        frame, inp, lines, walk, ram, recs, ref = state_inputs(refdir, state, trace)
-        why = lib.sprites_for(ram, inp, walk, lines)
-        if why:
-            failures.append(f"{state}: the presenter stopped: {why}")
-            continue
-        summary = check_sprites(lib, state, frame, inp.pm, recs, failures)
-        only = [[X_WINDOW[0] <= x < X_WINDOW[1] and recs[y][PM_REGS + x // 2] != 0
-                 for x in range(W)] for y in range(H)]
-        bad_b, bad_c, n, rows = compare(lib, ref, None, pal, state, only=only)
-        total += n
-        print(f"present: {state} (frame {frame}, sprites alone): {n} pixels compared; {summary}")
-        if bad_b or bad_c:
-            rs = sorted(rows)
-            failures.append(f"{state}: {bad_b} colour bytes and {bad_c} 12-bit colours of players "
-                            f"and missiles differ, on {len(rs)} rows {rs[:12]}")
-
-    nstates = len(args) - 2 + len(sprite_states)
+    nstates = len(args) - 2
     print(f"present: {total} pixels compared over {nstates} frames; {pm_changed[0]} frames' "
           f"sprites built again after PM memory changed; {dli_recoloured[0]} recoloured by their "
           f"DLIs' colours alone (every DLI's, the last DLI's writes')")
@@ -681,6 +651,9 @@ def main():
         print(f"present: {snapped[0]} frames shown with a line's kept screen bytes")
         if not snapped[0]:
             failures.append("no frame was shown with a line's kept screen bytes")
+    if vscrolled[0]:
+        print(f"present: {vscrolled[0]} frames with a VSCROL region shown again with VSCROL changed, "
+              f"and stopped on a DLI's VSCROL")
     if masked[0]:
         print(f"present: {masked[0]} frames show the playfield over a player (PRIOR $18), "
               f"{unmasked[0]} of them shown again with the playfield there changed")
@@ -813,6 +786,44 @@ def unmask_check(lib, state, ram, inp, recs, failures):
         lib.present(ram, inp, True)
         return True
     return False
+
+
+def vscrol_check(lib, state, ram, inp, failures):
+    """A frame with a VSCROL region: the frame again, unmarked, with VSCROL another (v + 3 of
+    0-7, in the top and in each DLI's latch), is walked again (its lines converted), equals the
+    frame presented from scratch with it and differs from the frame before; a DLI's write of
+    another VSCROL stops (the walk takes VSCROL from the top)."""
+    lib.present(ram, inp, True)
+    before = lib.decode()[0]
+    v = (inp.top[VSCROL] + 3) & 7
+
+    def vs(latch):
+        b = bytearray(latch)
+        b[VSCROL] = v
+        return bytes(b)
+    vinp = Input(vs(inp.top), [(vs(lt), x0, st) for lt, x0, st in inp.dlis], inp.pm)
+    c0 = lib.stats()[1]
+    why = lib.run(vinp)
+    c1 = lib.stats()[1]
+    got = lib.decode()[0]
+    why2 = lib.present(ram, vinp, True)
+    fresh = lib.decode()[0]
+    if why or why2:
+        failures.append(f"{state}: the frame with VSCROL changed stopped: {why or why2}")
+    elif c1 == c0:
+        failures.append(f"{state}: the frame with VSCROL changed converted nothing")
+    elif got != fresh:
+        failures.append(f"{state}: the frame with VSCROL changed differs from one presented from "
+                        f"scratch")
+    elif got == before:
+        failures.append(f"{state}: the frame with VSCROL changed shows the frame before")
+    lt, x0, st = inp.dlis[-1]
+    dinp = Input(inp.top, inp.dlis[:-1] + [(lt, x0, st + [(dli_trace.KIND_WRITE, VSCROL,
+                                                            inp.top[VSCROL] ^ 1, 4)])], inp.pm)
+    why = lib.present(ram, dinp, True)
+    if not why or "VSCROL changes within a frame" not in why:
+        failures.append(f"{state}: a DLI's write of VSCROL: {why or 'no stop'}")
+    lib.present(ram, inp, True)
 
 
 def snap_check(lib, state, ram, inp, failures):

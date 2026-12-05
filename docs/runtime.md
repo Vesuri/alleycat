@@ -506,17 +506,25 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   `kAtariPalette` ([donor changes](donor-changes.md)).
 - **The walk** reads the display list from DLIST each frame (T9: display lists are not marked):
   modes 2, 4, 6, 7 and 8, blank lines, JMP and JVB. Each instruction's lines are converted again
-  when their key changes (the mode, the lines, the address, and per part of the line CHBASE,
-  CHACTL and HSCROL as the DLIs leave them, at most one change within a mode line) or a granule
+  when their key changes (the mode, the lines, the first line's glyph row, the address, and per
+  part of the line CHBASE, CHACTL and HSCROL as the DLIs leave them, at most one change within a
+  mode line) or a granule
   they read is marked (T9): their screen bytes, or a glyph they use, as a bitmap per line
   against the character set's marked glyphs. The conversions are lookup tables per glyph byte.
 - **HSCROL** on modes 2 and 4 (the rooms' handlers write it): ANTIC fetches 48 bytes a line;
   slot byte b holds screen byte b + 3 − h/4 and BPLCON1's delay is 2(h mod 4) lowres pixels,
   moved by the copper where it changes. Slot bytes 0 and 41 are masked so that the playfield
   shows only within frame x 32–351, as atari800 draws it (MEASURED).
-- **Loud stops:** another mode, VSCROL (the love screen's, item 27), HSCROL on another mode, a
-  DLI on a jump, a GTIA mode, CHACTL's vertical reflection, a playfield width other than
-  normal, the playfield's DMA changing within a frame, more than 8 character sets in a frame.
+- **VSCROL** on mode 4 (the love screen's VBI writes it, 0–7), as `antic.c` counts its rows
+  (`dctr`): a VSCROL region is consecutive mode lines with IR bit 5. Its first mode line shows
+  glyph rows v–7, the ones after it all 8, and the mode line that ends the region (the first
+  without bit 5) rows 0–v, so the region and its end are 32 + 1 lines for any v. The walk takes
+  v from the top, and a VSCROL band that differs from it stops. VSCROL is in the signature's
+  structure (a frame with another VSCROL is walked).
+- **Loud stops:** another mode, HSCROL or VSCROL on another mode, VSCROL past a mode line's
+  rows or changing within a frame, a VSCROL region ended by a blank line or a jump, a DLI on a
+  jump, a GTIA mode, CHACTL's vertical reflection, a playfield width other than normal, the
+  playfield's DMA changing within a frame, more than 8 character sets in a frame.
 - **Players and missiles** (`buildSprites`), single-line at PMBASE `$A0` with PRIOR `$11` or
   `$18`: player n on sprite n, missile n on sprite 4 + n, all in front of the playfield (BPLCON2
   `$0024`), lower sprites in front, as GTIA puts players over missiles. Player 0 and 2 are
@@ -574,8 +582,15 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   list's fetch (LMS and JVB 2 more, JMP 2 more), the playfield's and the character set's DMA
   by mode, HSCROL and DMACTL as the steps leave them, refresh, and WSYNC holding the CPU to
   cycle 106 (on a later line once past it); a run splits across those limits, a write or a
-  WSYNC does not. On the A500 the handler starts at cycle 32 (`kPresentDliX0`) and counts base
-  cycles. The writes become bands: (line, register, value), in line order, the frame's
+  WSYNC does not. The handler starts at the NMI's end (its cycle and the 7 it takes); on a mode
+  line's first line that line's DMA before the drawing point comes first, so an NMI that ends
+  past cycle 28 less it runs the handler after the line's DMA (MEASURED on the love screen at
+  VSCROL 0, whose DLI is on the first line of a mode 4 line: the NMI at cycle 13, the handler's
+  first instruction at 101). On the lines of a DLI instruction that ends a VSCROL region,
+  atari800 also runs the CPU to cycle 4 after the fetch and before the line's other DMA
+  (`antic.c`'s `vscrol_off`): the players' or missiles' DMA and the fetch put the CPU past it
+  on the love screen, and a handler before it there stops (DERIVED, unexercised). On the A500
+  the handler starts at cycle 32 (`kPresentDliX0`) and counts base cycles. The writes become bands: (line, register, value), in line order, the frame's
   registers by line for the copper, the sprites, the walk and the collision model.
   `placeDlis` keeps each DLI's bands, one cache for the frame presented and one for the
   collision model's: a DLI whose steps, first cycle, and DMACTL and HSCROL on entry are the
@@ -632,19 +647,19 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
 2. The reference to the frame states `present-loading` and `present-title`, and to the players'
    and missiles' states on their tapes (`pm-attract`, `pm-keys`, `pm-106`, `pm-121-wide`,
    `pm-121-miss`, `pm-121-all`, `pm-275`, `pm-347`, the fishbowl's `pm-347-overlap` and
-   `pm-347-weeds`, room 0's `pm-438-dish` and `pm-438-mouse`, and room 1's `pm-204-front`:
-   [reference states](../reference/states.txt)),
+   `pm-347-weeds`, room 0's `pm-438-dish` and `pm-438-mouse`, and room 1's `pm-204-front`), and
+   the love screen's (`pm-121-all` at VSCROL 5, `love-121-v0`, `love-121-v1`, `love-121-v3`
+   and `love-121-v7` at VSCROL 0, 1, 3 and 7: [reference states](../reference/states.txt)),
    with the io, irq and dli traces (`--trace io,irq,dli`, [reference loop](reference-loop.md)).
 3. `tests/dli_timing.py`, on the reference and every tape: each DLI's instructions from its NMI
    to its RTI, at atari800's cycles (`tests/dli_trace.py`), through `presentTimeDli` from the
-   NMI's traced line and cycle, with the frame's display-list lines: every instruction's line
-   and first cycle must be atari800's. Frames whose display list uses VSCROL are left out and
-   counted: atari800 times the lines after a VSCROL region otherwise (`antic.c`'s
-   `vscrol_off`), and the presenter stops on VSCROL (item 27). It also runs the A500's steps
+   NMI's line and end (`irq.log`'s cycle and the NMI's 7), with the frame's display-list lines:
+   every instruction's line and first cycle must be atari800's. It counts the DLIs of frames
+   with a VSCROL region (the love screen's). It also runs the A500's steps
    (from cycle 32, base cycles, runs between the writes) and reports per handler the share of
    writes that show on atari800's line.
 4. `tests/present_diff.py` rebuilds each frame's input from the traces: the top, each DLI's
-   exact steps, and main code's HPOS and SIZE writes with each one's starting cycle (the traced
+   exact steps from its NMI's end, and main code's HPOS and SIZE writes with each one's starting cycle (the traced
    cycle less the store's). It presents the frame, decodes the copper list, the planes with
    BPLCON1's delay, and the sprite blocks (`tools/copper_decode.py`, which follows sprite DMA,
    the SPRxPOS moves and BPLCON2), and compares frame x 24–359 with atari800's colour bytes
@@ -667,9 +682,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    the stores since left out; with no wait since the last build, guest memory; the changes
    between two waits, and the stores left out once a build reads guest memory again, rebuild
    them. The kept screen bytes: a mode line's byte changed and marked after its bytes were kept
-   shows as kept, and the next build shows memory (at least one frame a run). `pm-121-all`'s frame, on the love
-   screen (VSCROL), is built with the sprites alone (`presentSpritesFor`) and compared on the
-   pixels `pm.bin` says a player or missile covers. Each state then again with the A500's
+   shows as kept, and the next build shows memory (at least one frame a run). VSCROL, on a
+   frame with a VSCROL region: the frame again, unmarked, with another VSCROL in the top and
+   every DLI's latch, converts its lines again, equals a fresh build and differs from the frame
+   before; with a DLI's write of another VSCROL it stops. Each state then again with the A500's
    steps, which must not stop; their colour bytes and objects that differ from atari800's are
    counted.
 5. `tests/dli_record_diff.py`: entries.s's `dli_record` (the DLIs' timed entries, which append
@@ -700,7 +716,7 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Fifty-one plants, each of which must fail: the kept screen bytes not read, and not marked
+6. Fifty-five plants, each of which must fail: the kept screen bytes not read, and not marked
    again where memory differs; a list's planes left stale by another list's
    copy, the waits' PM memory not read, its changes not marked, and the stores left out not
    marked back on guest memory; mode 2's glyph, mode 2's colour, a DLI's line,
@@ -718,7 +734,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    in another list after them; for the timing model, WSYNC's cycle, the refresh,
    the players' DMA, the LMS fetch, mode 2's early DMA, HSCROL's load, WSYNC's release, the draw
    cycle; for HSCROL, the screen byte, the delay, the delay's changes not listed, the edge
-   mask. No test frame has a DLI's display-list jump, so a jump's line (from the next line) is
+   mask; for VSCROL, the region's first mode line's lines and its end's, VSCROL left out of the
+   signature, a VSCROL band let through. The region's first mode line is blank on every love
+   screen frame of random-121 (its 40 bytes at `$B8A0` are 0), so its rows v–7 (against 0–7 −
+   v) are DERIVED (`antic.c`'s `dctr`) and unexercised. No test frame has a DLI's display-list jump, so a jump's line (from the next line) is
    unexercised, nor a band of PRIOR alone (the game's DLIs do not write it), so PRIOR's place
    among the band lines' colour registers is too, nor a band that changes DMACTL, GRACTL,
    PMBASE or PRIOR with players or missiles on show, so the sprites' following of them is too
@@ -731,11 +750,13 @@ title), pm-keys and pm-121-wide (the alley, 25 DLIs), pm-106, pm-121-miss and pm
 HSCROL), pm-275, pm-347-overlap and pm-347-weeds (the fishbowl, PRIOR `$18`, 24 DLIs: missiles
 over players, and 10 pixels of fish under PF0's weeds), pm-438-dish, pm-438-mouse and
 pm-204-front (rooms 0 and 1, missiles beside and over a double-width player's half): no
-difference, with the A500's steps too; pm-121-all, 926 players' and
-missiles' pixels: no difference. The fishbowl's two frames show the playfield over a player, and
-both show the player with that playfield changed. The timing model: all 8,388,894 instructions
-of 341,061 DLIs on the reference and the eight tapes on atari800's line and cycle; 28,556 DLIs of
-random-121's VSCROL frames left out. The A500's steps put 96.4–100% of the writes on atari800's
+difference, with the A500's steps too; the love screen's pm-121-all, love-121-v0, love-121-v1,
+love-121-v3 and love-121-v7 (VSCROL 5, 0, 1, 3 and 7, HSCROL 4, 9, 8, 6 and 0, 22 DLIs, 910 to
+990 players' and missiles' pixels): no difference, with the A500's steps too, and each walked
+again with VSCROL changed. The fishbowl's two frames show the playfield over a player, and
+both show the player with that playfield changed. The timing model: all 9,245,574 instructions
+of 369,617 DLIs on the reference and the eight tapes on atari800's line and cycle, among them
+random-121's 28,556 in frames with a VSCROL region. The A500's steps put 96.4–100% of the writes on atari800's
 line per tape, by handler `$5ABA` (the title's) 99.9%, `$76E3` 96.6–97.3%, `$4956` 93.7–96.4%,
 `$49F4` 100%, `$8BEF` (the fishbowl's) 99.5%. Every plant fails.
 
@@ -809,7 +830,8 @@ host model.
    DLI's instructions, in order ([reference loop](reference-loop.md)).
 3. `tests/collide_diff.py` replays them into the model, as the A500's delivery makes the calls:
    - the frame's end at each VBI's entry;
-   - the latch, the frame's top and each DLI's exact steps at its RTI (`tests/dli_trace.py`);
+   - the latch, the frame's top and each DLI's exact steps at its RTI (`tests/dli_trace.py`),
+     from its NMI's end;
    - main code's HPOS and SIZE writes;
    - main code's PM stores before they land, at their scanline;
    - HITCLR and each read at the first cycle of its instruction.
