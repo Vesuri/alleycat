@@ -209,6 +209,17 @@ static void report(uint16_t kind)
     out(" late=");
     outHex(g_vbiLate, 6);
     flush();
+    // the keeps (T17 point 4): rt_keep_store's calls, read-set bytes kept, kept bytes put back
+    // for a DLI, mode lines kept as fetched
+    out("AlleyCat: keeps: calls=");
+    outHex(g_keepStats.calls, 6);
+    out(" kept=");
+    outHex(g_keepStats.kept, 6);
+    out(" back=");
+    outHex(g_keepStats.back, 6);
+    out(" rows=");
+    outHex(g_keepStats.rows, 6);
+    flush();
     // the collision model: reads, HITCLRs, PM bytes kept as fetched, lines walked with an
     // object, and the raster lines the last and the longest frame end took (collideFrame)
     out("AlleyCat: collide: reads=");
@@ -302,6 +313,8 @@ int main()
             rc = 10;
         } else if (const char* cpu = cpuAdapt()) {
             rc = fail(cpu);
+        } else if (const char* keeps = keepInit()) {
+            rc = fail(keeps);
         } else if (!takeover()) {
             handBack();
             rc = fail("graphics.library does not open");

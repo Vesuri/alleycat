@@ -33,7 +33,7 @@ TAG = {"boot": "b", "game": "g"}
 IMAGE_ID = {"boot": 0, "game": 1}
 ENTRY_D = {"boot": 0, "game": None}      # game: from the game-entry capture's P (T7)
 RUNTIME = ("rt_native_top", L.INTENA, chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
-           chips.POINTER_W, L.PM_STORE, chips.INDEXED_WT) + L.STOPS
+           chips.POINTER_W, L.PM_STORE, L.KEEP, chips.INDEXED_WT) + L.STOPS
 STATE_BYTES = ("G_V", "G_D", "G_I")
 # T17 point 5: the runtime's log entries a DLI (dlieval.cpp kDliLogMax), the operand modes that
 # reach memory, and the instructions whose access the log knows
@@ -42,6 +42,55 @@ MEMORY_MODES = ("zp", "zpx", "zpy", "abs", "abx", "aby")
 LOGGED_READS = ("LDA", "LDX", "LDY", "AND", "ORA", "EOR", "BIT", "CMP", "CPX", "CPY", "ADC",
                 "SBC")
 LOGGED_RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
+# T17 point 4: the screen ranges whose stores the presenter keeps as of their rows' fetch
+SCREEN_RANGES = tuple((image.addr(r["first"]), image.addr(r["last"]))
+                      for r in image.rows("display.csv") if r["kind"] == "screen")
+
+
+def ranges_of(addrs: set[int]) -> list[tuple[int, int]]:
+    """A set of addresses as sorted inclusive ranges."""
+    out: list[list[int]] = []
+    for a in sorted(addrs):
+        if out and out[-1][1] == a - 1:
+            out[-1][1] = a
+        else:
+            out.append([a, a])
+    return [(a, b) for a, b in out]
+
+
+# T17 point 4: an indexed read's table in a cacheable handler: its base and the next
+# DLI_INDEX_MAX - 1 bytes, the most DLIs a frame has (runtime.h kPresentMaxDli), as the handlers
+# index their tables by the DLI counter; the runtime checks every read such a handler's run logs
+# against the set (dlieval.cpp), a cached replay reading what its run read
+DLI_INDEX_MAX = 32
+
+
+def read_set(g, code: set[int], logged: bool) -> set[int]:
+    """T17 point 4: the guest bytes a DLI handler's code may read: each constant operand's
+    address, and each indexed operand's table from its base, over DLI_INDEX_MAX values for a
+    handler whose code logs its reads (checked at run time), else over the index's 256 (page
+    zero's wrapped); the chips excluded. A read through a pointer has no bounded set and fails
+    generation: a handler that makes one would read bytes main code's keeps cannot cover."""
+    out: set[int] = set()
+    n = DLI_INDEX_MAX if logged else 0x100
+    for a in code:
+        i = g.insns[a]
+        if i.mnem in ("JMP", "JSR") or i.mnem in ("STA", "STX", "STY"):
+            continue
+        m, o = i.mode, i.operand
+        if m in ("izx", "izy"):
+            raise EmitError(f"game ${a:04X}: a DLI handler reads through a pointer: its read set "
+                            f"is unbounded (T17 point 4)")
+        if m in ("zp", "abs"):
+            got = {o}
+        elif m in ("zpx", "zpy"):
+            got = {(o + k) & 0xFF for k in range(n)}
+        elif m in ("abx", "aby"):
+            got = {(o + k) & 0xFFFF for k in range(n)}
+        else:
+            continue
+        out |= {x for x in got if not chips.in_chips(x)}
+    return out
 
 
 def dli_store(i, ea, rw: str) -> str | None:
@@ -207,6 +256,17 @@ class Program:
         # T17 point 5: each DLI handler's log bound (0: not cacheable), and the code that logs;
         # the game image's only, as the runtime evaluates those (dli_eval_table)
         self.dli_log = {n: self.dli_cacheable(n) if n == "game" else {} for n in image.IMAGES}
+        # T17 point 4: the DLIs' read set, and the bytes main code's stores keep (it and the
+        # screen ranges), the game image's only
+        self.dli_reads = set().union(*[
+            read_set(self.cfgs["game"], flow.closure(self.p["game"], [h]), bool(b))
+            for h, b in self.dli_log["game"].items()] or [set()])
+        rest = self.dli_code["game"] - set().union(*[flow.closure(self.p["game"], [h])
+                                                     for h in self.dli_log["game"]] or [set()])
+        if rest:
+            raise EmitError(f"game: DLI code no handler's closure holds: ${min(rest):04X}")
+        self.keep_ranges = ranges_of(self.dli_reads | {x for a, b in SCREEN_RANGES
+                                                      for x in range(a, b + 1)})
         self.logged = {n: set().union(*[flow.closure(self.p[n], [h])
                                         for h, b in self.dli_log[n].items() if b] or [set()])
                        for n in image.IMAGES}
@@ -313,6 +373,8 @@ class Program:
         c.log = a in self.logged[n]
         c.random_store = self.dli_random.get((n, a))
         c.inline_chips = a not in self.dli_code[n]
+        if n == "game" and a not in self.handler_code[n]:
+            c.keep = lambda lo, hi: chips.meets(lo, hi, self.keep_ranges)
         return c
 
     def dli_cacheable(self, n: str) -> dict[int, int]:
@@ -665,6 +727,8 @@ class Program:
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
         out += ["\txdef\tdli_eval_table,dli_eval_count", ""]
+        out += ["\txdef\tkeep_read_ranges,keep_read_count,keep_screen_ranges,keep_screen_count",
+                ""]
         out += ["\tsection\t.text,code", "\tinclude\t\"support.s\""]
         out += [f"\tinclude\t\"{n}.s\"" for n in image.IMAGES]
         out += ["", "\tsection\t.bss,bss", "G_V:\tds.b\t1", "G_D:\tds.b\t1", "G_I:\tds.b\t1",
@@ -689,6 +753,14 @@ class Program:
                 "dli_eval_table:"]
         out += [f"\tdc.w\t${a:04x},{self.dli_log['game'][a]}" for a in ev]
         out += [f"dli_eval_count:\tdc.w\t{len(ev)}"]
+        # T17 point 4: the DLIs' read set and the screen ranges, each range first and last
+        reads = ranges_of(self.dli_reads)
+        out += ["", "; the DLIs' read set and the screen ranges, whose stores by main code the",
+                "; runtime keeps (T17 point 4): first, last", "keep_read_ranges:"]
+        out += [f"\tdc.w\t${a:04x},${b:04x}" for a, b in reads]
+        out += [f"keep_read_count:\tdc.w\t{len(reads)}", "keep_screen_ranges:"]
+        out += [f"\tdc.w\t${a:04x},${b:04x}" for a, b in SCREEN_RANGES]
+        out += [f"keep_screen_count:\tdc.w\t{len(SCREEN_RANGES)}"]
         return out
 
     def dli_evaluable(self, units: dict[str, Unit]) -> list[int]:

@@ -52,10 +52,23 @@ reference() { # DIR STOPS INPUT [refrun options]: refrun with the traces, unless
 	local dir="$1" stops="$2" input="$3" last="${2##*,}"
 	shift 3
 	if [ -f "$dir/$last/frame.bin" ] && [ -f "$dir/$last/pm.bin" ] && [ -f "$dir/irq.log" ] &&
-		[ -f "$dir/trace-dli.bin" ]; then return 0; fi
+		[ -f "$dir/trace-dli.bin" ] && python3 tests/dli_trace.py --has-keeps "$dir"; then
+		return 0
+	fi
 	REF_VIDEO=ntsc "$root/tools/atari800/ref_run.sh" "$dir" "$stops" "$input" --trace io,irq,dli "$@" \
 		> "$dir.log" 2>&1 || { echo "present: FAIL the reference (see $dir.log)"; exit 1; }
 }
+# the generated program's DLI handlers (tests/dli_gen.py) and its keep set (tests/keep_diff.py):
+# on the map's images (tools/map.sh check makes them if missing), the program written once into
+# OUTDIR/gen
+map="$root/tmp/map"
+img="$map/image"
+if [ ! -f "$img/game-entry/ram.bin" ]; then
+	"$root/tools/map.sh" check "$map" > "$out/map.log" 2>&1 ||
+		{ echo "present: FAIL the map check (see $out/map.log)"; exit 1; }
+fi
+python3 -m translator.gen "$img" "$map/survey" --out "$out/gen" > "$out/gen.log" 2>&1 ||
+	{ echo "present: FAIL the generation (see $out/gen.log)"; exit 1; }
 ref="$out/ref"
 reference "$ref" present-loading,present-title -
 for t in $TAPES; do
@@ -74,16 +87,19 @@ run_check() { # K LIB [options]: check K of 0 .. checks - 1
 	local k="$1" lib="$2" i=2 t tape rest
 	shift 2
 	case $k in
-	0) python3 tests/present_diff.py "$lib" "$ref" present-loading present-title "$@"; return ;;
-	1) python3 tests/dli_timing.py "$lib" "$ref" "$@"; return ;;
+	0) python3 tests/present_diff.py "$lib" "$ref" present-loading present-title --gen="$img" "$@"; return ;;
+	1) python3 tests/dli_timing.py "$lib" "$ref" --gen="$img" "$@"; return ;;
 	esac
 	for t in $TAPES; do
 		tape="${t%%:*}"; rest="${t#*:}"
 		if [ "$k" -eq $i ]; then
-			python3 tests/present_diff.py "$lib" "$out/ref-$tape" $(echo "${rest#*:}" | tr , ' ') "$@"
+			python3 tests/present_diff.py "$lib" "$out/ref-$tape" $(echo "${rest#*:}" | tr , ' ') \
+				--gen="$img" "$@"
 			return
 		fi
-		if [ "$k" -eq $((i + 1)) ]; then python3 tests/dli_timing.py "$lib" "$out/ref-$tape" "$@"; return; fi
+		if [ "$k" -eq $((i + 1)) ]; then
+			python3 tests/dli_timing.py "$lib" "$out/ref-$tape" --gen="$img" "$@"; return
+		fi
 		i=$((i + 2))
 	done
 	return 2
@@ -125,6 +141,7 @@ fi
 . "$root/tools/jobs.sh"
 job_init "$out/jobs" '^present: FAIL'
 
+
 # case_run NAME WHAT TEST [args]: a 68000 entry's test; case_plant NAME WHAT TEST --plant P: one
 # of its plants, which must fail (the test stops at its first failing case)
 case_run() {
@@ -145,6 +162,28 @@ case_plant() {
 		bad "$what (see $out/$name.log)"
 	fi
 }
+# the keeps (keep.cpp) against every DLI read of each run, and their plants on random-121's
+keep_run() { # NAME REFDIR [--plant P --expect-fail]
+	local name="$1" dir="$2"
+	shift 2
+	if python3 tests/keep_diff.py "$dir" --program "$out/gen/program.s" --tmp "$out" "$@" \
+		> "$out/$name.log" 2>&1; then
+		ok "keeps $name ($(tail -1 "$out/$name.log" | sed 's/^[^(]*(//; s/)$//; s/^keep: //'))"
+	else
+		tail -4 "$out/$name.log"; bad "keeps $name (see $out/$name.log)"
+	fi
+}
+job keep-ref keep_run keep-ref "$ref"
+for t in $TAPES; do
+	job "keep-${t%%:*}" keep_run "keep-${t%%:*}" "$out/ref-${t%%:*}"
+done
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import keep_diff as K; print(" ".join(K.PLANTS))'); do
+	job "keep-plant-$p" keep_run "keep-plant-$p" "$out/ref-random-121" --plant "$p" --expect-fail
+done
+job keep-entry case_run keep-entry "rt_keep against keep.cpp's rule" tests/keep_entry_diff.py --tmp "$out"
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import keep_entry_diff as K; print(" ".join(K.PLANTS))'); do
+	job "keep-entry-$p" case_plant "keep-entry-$p" "rt_keep plant $p" tests/keep_entry_diff.py --tmp "$out" --plant "$p"
+done
 L=build/present/libpresent.dylib
 job dli-record case_run dli-record "dli_record against rt_present_dli_w" tests/dli_record_diff.py $L
 for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-index note-full slow-count; do
@@ -209,6 +248,10 @@ plant pm-snap-marks 'marks[k >> 1] = 0xFF;' '(void)marks;'
 plant pm-live-marks 'p[k] = 0xFFFFFFFF;' 'p[k] = 0;'
 plant snap-unused 'if (snap.in == s_in && snap.frame == s_in->frame' 'if (false && snap.in == s_in && snap.frame == s_in->frame'
 plant snap-remark 'rt_dirty[msAdd(key.ms, i) >> 3] = 0xFF;' '(void)0;'
+plant screen-fetch 'if (keepPos(s, kDrawCycle) > pos) {' 'if (keepPos(s, kDrawCycle) > pos + 65536) {'
+plant screen-shown 'if (!(r.in == &c && r.frame == c.frame))
+            return true;' 'if (false && !(r.in == &c && r.frame == c.frame))
+            return true;'
 plant mode2-glyph 'p1[b] = (uint8_t)~g;' 'p1[b] = g;'
 plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (uint8_t)((c[2] & 0xF0) | (c[3] & 0x0F));'
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'

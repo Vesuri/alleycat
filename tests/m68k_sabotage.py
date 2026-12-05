@@ -147,6 +147,24 @@ def late_pm_store(i, ctx, out):
     return out[:k] + out[k + 1:s + 1] + [out[k]] + out[s + 1:]
 
 
+def late_keep(i, ctx, out):
+    """rt_keep after the store it precedes (T17 point 4)."""
+    k = next((j for j, ln in enumerate(out) if ln == f"\tjsr\t{L.KEEP}"), None)
+    if k is None:
+        return out
+    s = next((j for j in range(k + 1, len(out)) if out[j].startswith("\tmove.b\t")), None)
+    if s is None:
+        return out
+    return out[:k] + out[k + 1:s + 1] + [out[k]] + out[s + 1:]
+
+
+def no_pointer_keep(i, ctx, out):
+    """A pointer store's rt_keep dropped (T17 point 4)."""
+    if i.mode not in ("izx", "izy"):
+        return out
+    return [ln for ln in out if ln != f"\tjsr\t{L.KEEP}"]
+
+
 def wrong_chain(i, ctx, out):
     if i.mnem != "RTS" or ctx.depth != 2:
         return out
@@ -254,6 +272,12 @@ PLANTS = [
      lambda: patched(L, "lower", cold_plant(short_pm_range))),
     ("pm-store-start", "program", "a pointer store's test on the way to RAM a page late (T9)",
      lambda: patched(L, "lower", text_plant(late_pm_start))),
+    ("keep-dropped", "program", "no rt_keep before main code's stores into the keep set (T17 "
+     "point 4)", lambda: patched(L.Body, "keep", lambda self, k: None)),
+    ("keep-late", "program", "rt_keep after the store, not before it (T17 point 4)",
+     lambda: patched(L, "lower", text_plant(late_keep))),
+    ("keep-pointer", "program", "a pointer store's rt_keep dropped (T17 point 4)",
+     lambda: patched(L, "lower", text_plant(no_pointer_keep))),
     ("leader-flags", "program", "no flags brought home at a fall-through into a leader (T6)",
      lambda: patched(E, "Mover", NoCanonical)),
     ("clock-fold", "program", "the guest clock folds every JSR's return point into the JSR's "

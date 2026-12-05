@@ -29,6 +29,9 @@ entry and at a DLI's timed write (translator/chips.py DLI_TIMED; rt_chip_wx_t's 
 upper word), a5 - d6 against the cycles the 6502 had run to the end of that instruction, on the
 same terms.
 
+The keeps (T17 point 4): in main code, every byte of the DLIs' read set or a screen range the
+68000 stores must have had an rt_keep of its address (from a1) before its first store.
+
 The DLIs' cache (T17 point 5): in a cacheable handler's code, the log the 68000 writes through
 a2 against the accesses of the 6502's run, entry by entry: before each instruction that reads its
 memory operand, the address and the byte; after each that stores to it, the address and the byte
@@ -51,7 +54,8 @@ must leave its JSR's address in the guest stack it dropped.
 
 The stack page (T10): a store through a run-time address into $0100-$01FF must reach
 rt_stop_stack with its guest address in d7; a third of the states aim the block's pointer
-stores into PM memory and a sixth at page one and its edges. Then every block whose first
+stores into PM memory, a sixth at page one and its edges, and a sixth at the first byte of each of
+the keep set's ranges (T17 point 4). Then every block whose first
 pointer store, a STA (zp),Y, comes before any change of Y runs aimed exactly at $0100 and at
 $01FF.
 """
@@ -272,6 +276,8 @@ class Runner:
             return wx_t
         if name == L.PM_STORE:
             return lambda core: D.pm_store_stub(core, self.pm_calls)
+        if name == L.KEEP:
+            return lambda core: D.keep_stub(core, self.keep_calls)
         if name in chips.all_entries():
             base = chips.untimed(name)
             rw = name.split("_", 2)[1]
@@ -311,10 +317,13 @@ class Runner:
         pick = rng.random()
         if self.aim is not None:                  # the stack-page pass: one edge, exactly
             self.pm_pointers(n, a, mem, rng, (self.aim,), y, exact=True)
-        elif pick < 0.33:                           # the block's pointer stores into PM (T9)
+        elif pick < 0.33:                         # the block's pointer stores into PM (T9)
             self.pm_pointers(n, a, mem, rng, (0xA300, 0xA7FF, 0xA700, 0xA6FF, None), y)
         elif pick < 0.5:                          # into the stack page and its edges (T10)
             self.pm_pointers(n, a, mem, rng, (0x00FF, 0x0100, 0x01FF, 0x0200, 0x0180), y,
+                             exact=True)
+        elif pick < 0.67:                         # into the keep set's bytes (T17 point 4)
+            self.pm_pointers(n, a, mem, rng, tuple(f for f, _ in pg.prog.keep_ranges), y,
                              exact=True)
         targets = pg.dispatch_targets[n]
         if targets and rng.random() < 0.5:        # a depth-2 RTS that finds its table (T11)
@@ -357,6 +366,7 @@ class Runner:
         c.e.write(D.DIRTY, bytes(0x2000))
         c.e.write(D.INTENA, b"\xc0\x00")
         self.pm_calls = []
+        self.keep_calls = []
         c.w("d0", rng.getrandbits(24) << 8 | a_)
         c.w("d1", rng.getrandbits(16) << 16 | x)
         c.w("d2", rng.getrandbits(16) << 16 | y)
@@ -482,6 +492,12 @@ class Runner:
             diffs += pm[:1]
             self.counts["PM bytes checked"] += sum(1 for w in c.written
                                                    if L.pm_range(w - D.GUEST, w - D.GUEST))
+            # T17 point 4: main code's stores into the keep set, each after an rt_keep of its byte
+            if self.main_code:
+                kr = self.pg.prog.keep_ranges
+                diffs += D.keep_unchecked(c.written, self.keep_calls, kr)[:1]
+                self.counts["kept bytes checked"] += sum(
+                    1 for w in c.written if D.chips.meets(w - D.GUEST, w - D.GUEST, kr))
         return diffs
 
     def block(self, n: str, a: int) -> None:
@@ -489,6 +505,7 @@ class Runner:
         prog = pg.prog
         mem, st = self.state(n, a)
         self.enter(n, a, mem, st)
+        self.main_code = n == "game" and a not in prog.handler_code[n]
         entry = pg.host[(n, a)]
         self.entry, self.entry_guest, self.at_once = entry, (n, a), False
         self.chip_bad = None
@@ -807,12 +824,14 @@ def main(argv=None) -> int:
     print(f"blocks: return protocol: {k['returns resumed']} resumed; "
           f"{k['stack-page stop']} stack-page stores stopped; "
           f"{k['display bytes marked']} display bytes marked, {k['PM bytes checked']} PM bytes "
-          f"with rt_pm_store first; {k['DLI log entries checked']} DLI log entries checked; "
+          f"with rt_pm_store first; {k['kept bytes checked']} kept bytes with rt_keep first; "
+          f"{k['DLI log entries checked']} DLI log entries checked; "
           f"{k['DLI handler runs']} DLI handler runs, {k['DLI handler bounds reached']} bounds "
           f"reached")
     need = ("leader", "native return", "os entry", "returns resumed", "stack-page stop",
             "dispatched", "dispatcher stop", "clock: blocks counted",
             "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked",
+            "kept bytes checked",
             "DLI log entries checked", "DLI handler runs", "DLI handler bounds reached")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing

@@ -12,19 +12,6 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
 
 ## Phase 6: whole game
 
-28. **DLIs on the copper** (O14, [translator design](translator-design.md) T17). Built: the
-    handlers run as band generators outside any interrupt, lazily (at collision accesses,
-    NMIEN and the VBI); their timed writes append steps from assembly; a per-DLI cache replays a
-    DLI whose logged reads are unchanged (T17 point 5); a handler the translator cannot evaluate
-    keeps the copper interrupt. Their cost on the A500 is item 25's.
-    - Build the read sets and main code's keeps into them (T17 point 4). The screen bytes the
-      presenter keeps for the DLIs evaluated before the VBI (`presentSnapRows`) are as of that
-      evaluation; with reads as of the DLI's line, they must be as of the lines' fetch instead
-      (a screen store into a row fetched in the frame keeps its byte), or a line's HSCROL and
-      bytes part again.
-    - Accept: `make test-present` and `tests/dli_timing.py` as now, from generated steps; on the
-      A500 the alley's bands from the keeps, where main code stores into the read set during
-      the frame.
 22. **Input and the remaining OS services.** Built: the joystick, the trigger and CONSOL
     into PORTA, TRIG0 and CONSOL; the keyboard through POKEY's IRQ and the OS's handler to CH
     (`make test-os`); the OS VBI's attract colours; the pacing rates in the report (`make

@@ -11,6 +11,7 @@ runs the fewest checks that cover it, and each check once.
 | `src/runtime/present.cpp`, `runtime.h`, `palette.h` | `make test-present`, `make test-collide` (it builds `present.cpp`), `make test-amiga` |
 | `src/runtime/collide.cpp` | `make test-collide`, `make test-amiga` |
 | `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run` and `rt_pm_store`), `make test-pace` (its rows and the clock's entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
+| `src/runtime/keep.cpp` | `make test-present` (`tests/keep_diff.py`), `make test-amiga` |
 | `src/runtime/dlieval.cpp`, `dlicode.cpp`, `dlicode.h` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts and build `dlicode.cpp`), `make test-amiga` |
 | `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga` |
 | `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga` |
@@ -56,7 +57,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 
 | Check | Time | What takes it |
 |---|---|---|
-| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 55 presenter plants, 52 plants of the 68000 tests, the bands' cache and its 16 plants, as 12 jobs |
+| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 57 presenter plants, 52 plants of the 68000 tests, the keeps on every run and their 16 plants, the bands' cache and its 16 plants, as 12 jobs |
 | `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 16 plants, `rt_pm_store` and its 12 plants |
 | `make test-sound` | 4 min | the dividers, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 20 plants |
 | `make test-host` | 2 min | 7 tapes' lockstep, in parallel |

@@ -453,11 +453,15 @@ void presentPmMemory();
 // A pacing wait (clock.cpp): PM memory as main code's pass left it, which the next build's
 // sprites read (its changes marked), so that a frame shows no redraw in part.
 void presentPmWait();
-// The DLIs evaluated before the vertical blank (dlieval.cpp) govern scanlines [from, to): the
-// screen bytes of the mode lines starting there, as the last walk found them, kept for the
-// frame being collected, whose build converts those lines from them (their HSCROL and bytes
-// from one instant).
-void presentSnapRows(int from, int to);
+// Main code's store into screen byte `addr` at frame position `pos` (keep.cpp), before it lands:
+// each mode line of the last walk that shows the byte and that ANTIC has fetched (its first
+// scanline's cycle 28 at or before pos) keeps its screen bytes as of now, once a frame, for the
+// frame being collected, whose build converts the line from them; a byte no unkept line shows is
+// done for the frame (keepDone).
+void presentScreenStore(uint16_t addr, uint16_t pos);
+// Whether a mode line of the last walk that shows screen byte `addr` has not kept its bytes in
+// this frame (else a store to it keeps nothing, and needs no time).
+bool presentScreenShown(uint16_t addr);
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
 // The timing model: DLI steps s[0..n) from scanline `line` at cycle x0, with DMACTL and HSCROL
@@ -529,6 +533,42 @@ extern uint32_t g_dliEvaluated;
 extern uint32_t g_dliReplayed, g_dliChecked, g_dliCheckBad;
 // The scanline and cycle of the guest time at a5 - d6 in its NTSC frame (clock.cpp).
 void clockLine(uint32_t a5, uint16_t d6, int& line, int& cycle);
+
+// ---- the keeps (keep.cpp, docs/translator-design.md T17 point 4) -----------------------------
+// A frame position: the scanline from the VBI that starts the frame (line 248) times 128, plus
+// the cycle.
+inline uint16_t keepPos(int line, int cycle)
+{
+    return (uint16_t)(((line >= 248 ? line - 248 : line + 14) << 7) + cycle);
+}
+// The bytes a store keeps, but the screen bytes done for the frame: a bit a byte, bit a & 7 of
+// byte a >> 3 (entries.s's rt_keep).
+extern "C" uint8_t rt_keep_map[0x2000];
+// The maps from the translator's tables, before the guest runs: 0, or why the runtime cannot run.
+const char* keepInit();
+// Main code's store into guest byte `addr` at `line` and `cycle`, before it lands.
+void keepStore(uint16_t addr, int line, int cycle);
+// Whether the DLIs' read set holds `addr`.
+bool keepReads(uint16_t addr);
+// Screen byte `addr` needs no keep for the rest of the frame (rt_keep skips it).
+void keepDone(uint16_t addr);
+// Before the DLI of scanline `line`: memory as of its start, by the kept bytes.
+void keepSwapTo(int line);
+// After the DLIs evaluated: memory as main code left it.
+void keepSwapOut();
+// The first store kept in the frame after the start of the DLI of `line`: its scanline and cycle,
+// false if none.
+bool keepAfter(int line, int& storeLine, int& storeCycle);
+// At the vertical blank, after the frame's DLIs: the next frame's keeps start, its DLIs those of
+// scanlines `lines` (n of them, in order).
+void keepFrame(const uint8_t* lines, int n);
+struct KeepStats {
+    uint32_t calls;                 // rt_keep_store's calls
+    uint32_t kept;                  // read-set bytes kept
+    uint32_t back;                  // kept bytes put back for a DLI
+    uint32_t rows;                  // mode lines kept as fetched
+};
+extern KeepStats g_keepStats;
 // rt_pm_store's state (entries.s): the a5 at which guest time reaches the next scanline (0 after
 // a fold, which moves a5), and the last PM row ANTIC has fetched in the frame, -1 for none.
 extern "C" uint32_t rt_coll_next;

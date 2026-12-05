@@ -761,6 +761,11 @@ class Host:
                 self.counts["rt_pm_store calls"] += 1
                 return False
             return pm_store
+        if name == D.L.KEEP:
+            def keep(core):
+                self.counts["rt_keep calls"] += 1
+                return False
+            return keep
         if name in (chips.INDEXED_R, chips.POINTER_R, chips.INDEXED_W, chips.POINTER_W,
                     chips.INDEXED_WT):
             rw = "r" if name in (chips.INDEXED_R, chips.POINTER_R) else "w"

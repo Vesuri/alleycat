@@ -178,6 +178,7 @@ class Side:
         c.write(D.CODE, pg.code)
         self.calls: list[tuple] = []
         self.waits: list[tuple] = []
+        self.keeps: list[int] = []          # the guest addresses rt_keep was called with
         self.stop: str | None = None
         self.limit = 0
         self.spin = 0           # the calls of rt_clock_spin that answer "not yet"
@@ -234,6 +235,11 @@ class Side:
                 core.w("d0", 1 if len(self.spins) <= self.spin else 0)
                 return False
             return spin
+        if name == "rt_keep":           # the keeps (T17 point 4): no guest effect; recorded
+            def keep(core):
+                self.keeps.append((core.r("a1") - D.GUEST) & 0xFFFFFFFF)
+                return False
+            return keep
         if name.startswith("rt_hle_wait_"):
             def hook(core):
                 self.waits.append((name, core.r("a5")))
@@ -268,7 +274,7 @@ class Side:
         if h66 is not None and h66 not in stops:
             c.stubs[h66] = lambda core: (self.calls.append(
                 (core.r("d1") & 0xFFFF, core.r("a5"))), False)[1]
-        self.calls, self.waits, self.stop = [], [], None
+        self.calls, self.waits, self.keeps, self.stop = [], [], [], None
         c.e.write(D.GUEST, bytes(mem))
         c.e.write(D.STATE, bytes(3))
         c.e.write(D.INTENA, b"\xc0\x00")
@@ -351,10 +357,10 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
             lib.set(gt, kal)
             stop = side.run(side.pg.host[g + (0x55FB,)], {side.pg.host[g + (0x560F,)]}, rg, mem,
                             0x2700 | rng.getrandbits(1) << 4)
-            out.append((stop, side.calls, side.state()))
+            out.append((stop, side.calls, side.state(), side.keeps))
             if side is hs:
                 passes = lib.passes()[0] - p0
-        (s1, c1, st1), (s2, c2, st2) = out
+        (s1, c1, st1, k1), (s2, c2, st2, k2) = out
         name = f"pace_alley X={x} a5={a5} guest=${gt[0]:08X}.{gt[1]:04X}"
         if s1 or s2:
             ck.fail(f"{name}: stopped: row {s1}, loop {s2}")
@@ -362,6 +368,8 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
         d = diff(st1, st2, ("A", "X", "a5", "S", "mem") + live(hle_pg, 0x560F))
         if c1 != c2:
             d.append(f"$66BA calls {c1[:3]} / {c2[:3]}")
+        if k1 != k2:
+            d.append(f"the keeps {k1[:4]} / {k2[:4]}")
         if passes != 1:
             d.append(f"the row counts {passes} passes, not 1")
         if d:
@@ -369,6 +377,7 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
         ck.count("alley cases")
         ck.count("alley $66BA calls", len(c1))
         ck.count("alley cases calling $66BA", bool(c1))
+        ck.count("alley keeps", len(k1))
     # pace_room: every A
     for a in range(256):
         a5 = rng.randrange(0, 60000)

@@ -810,15 +810,27 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    store by main code into a few small tables (`STA $98DC,Y` and `STA $98DD,Y` at `$7A5C` and
    `$7A5F`, the `$989C,Y` stores at `$339F–$33B1`, `STA $9A65`), none by an interrupt. So reading
    at one instant would move those bands by a frame's motion. Instead:
-   - The translator derives each handler's read set: its absolute addresses, and each indexed
-     table from its base over the counter's bound (the most DLIs a frame's display list
-     requests, 25 on the tapes).
-   - A main-code store that may reach the read set (an absolute store into it, an indexed store
-     whose range meets it) calls a runtime keep, as `rt_pm_store` does for PM memory: the
-     frame's first store to a byte keeps the byte it replaces and the store's line by the guest
-     clock (T16). A pointer store that may reach the set stops at run time.
-   - A generator's read for the DLI of line L gets the kept byte where that byte's first store
-     in the frame came after L, else memory. `make test-present` holds the frames to atari800's.
+   - The translator derives the handlers' read set (`emit.read_set`): each read operand's
+     address, and for an indexed one its base and the next 31 bytes in a cacheable handler (the
+     counter's bound, at most 25 DLIs a frame on the tapes) or 256 bytes in another; not the
+     chip registers. A pointer read in a handler fails generation. The runtime checks each
+     logged read of every run against the set, and a read outside it is a loud stop.
+   - A main-code store in the game image that may reach the read set or a screen range
+     (`display.csv`'s `screen`) calls `rt_keep` before it lands, its host address in `a1` (a LEA,
+     which leaves the CCR alone), as `rt_pm_store` does for PM memory; a pointer store calls it
+     at run time with the address it computed. A store into the read set keeps the byte it
+     replaces and its frame position by the guest clock (T16) where a DLI of the frame may read
+     the byte before it: after the frame's first DLI start, and the byte's first store since the
+     latest DLI start. Not only the frame's first store: MEASURED (`tests/keep_diff.py`),
+     random-121 stores `$98E4` at lines 43 and 245 of one frame with its DLI at line 95 between.
+     Not every store: main code's loops store more than 256 read-set bytes in a frame on the
+     loading screen, which has no DLI, on the 68060 (MEASURED, `make test-amiga`). A store into a screen range keeps, for
+     each mode line that shows the byte and that ANTIC has fetched, that line's bytes before the
+     store (point 2's lines convert from them).
+   - A generator's read for the DLI of line L gets memory with each byte stored after L's start
+     back to the byte before its first such store, and the handlers' own stores to such a byte
+     become the byte that store replaced. `tests/keep_diff.py` holds every DLI read of every
+     `make test-present` run to atari800's, and `make test-present` the frames.
 5. **The cache: a DLI whose reads are unchanged replays its steps.** Running and recording a
    DLI's handler costs about 10,900 A500 cycles, and the alley runs 25 a frame (MEASURED: an
    FS-UAE profile of 20 alley fields at play+60, built with `DLI_CACHE_OFF`); replayed, about

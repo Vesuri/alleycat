@@ -88,7 +88,7 @@ m68k-amiga-elf-gcc -m68000 -msoft-float -O2 -nostdlib -ffunction-sections -fno-r
 	-std=gnu++17 -fpermissive -Wno-write-strings $inc -c -o "$out/plants/stop.o" "$out/plants/stop.cpp" &&
 m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-sections,-Ttext=0 \
 	obj/GCCRuntime.o "$out/plants/stop.o" "$out/plants/stop_entry.o" obj/Takeover.o obj/entries.o \
-	obj/os.o obj/vbi.o obj/chips.o obj/clock.o obj/RealTime.o obj/labels.o obj/VbiDelivery.o obj/Display.o obj/Audio.o obj/Input.o obj/sound.o obj/present.o obj/collide.o obj/dlicode.o obj/dlieval.o obj/font.o obj/atr.o obj/sha256.o obj/AmigaHardware.o obj/CopperList.o obj/AmigaHardwareAssembler.o \
+	obj/os.o obj/vbi.o obj/chips.o obj/clock.o obj/RealTime.o obj/labels.o obj/VbiDelivery.o obj/Display.o obj/Audio.o obj/Input.o obj/sound.o obj/present.o obj/collide.o obj/dlicode.o obj/dlieval.o obj/keep.o obj/font.o obj/atr.o obj/sha256.o obj/AmigaHardware.o obj/CopperList.o obj/AmigaHardwareAssembler.o \
 	obj/CopperListAssembler.o obj/Util.o obj/UtilAssembler.o obj/gcc8_c_support.o obj/gcc8_a_support.o \
 	../build/gen/program.o -o "$out/plants/stop.elf" &&
 elf2hunk "$out/plants/stop.elf" "$out/plants/stop" -s > /dev/null ||
@@ -109,7 +109,7 @@ m68k-amiga-elf-gcc -m68000 -msoft-float -O2 -fomit-frame-pointer -nostdlib -fno-
 	"$out/plants/Takeover.cpp" &&
 m68k-amiga-elf-gcc -m68000 -msoft-float -nostdlib -Wl,--emit-relocs,--gc-sections,-Ttext=0 \
 	obj/GCCRuntime.o obj/main.o obj/Audio.o obj/Input.o obj/Display.o obj/RealTime.o "$out/plants/Takeover.o" \
-	obj/VbiDelivery.o obj/atr.o obj/chips.o obj/clock.o obj/collide.o obj/dlicode.o obj/dlieval.o obj/labels.o \
+	obj/VbiDelivery.o obj/atr.o obj/chips.o obj/clock.o obj/collide.o obj/dlicode.o obj/dlieval.o obj/keep.o obj/labels.o \
 	obj/os.o obj/present.o obj/sha256.o obj/sound.o obj/vbi.o obj/font.o obj/AmigaHardware.o obj/Bitmap.o \
 	obj/CopperList.o obj/Palette.o obj/Palette24Bit.o obj/Sprite.o obj/Util.o obj/gcc8_c_support.o \
 	obj/gcc8_a_support.o obj/AmigaHardwareAssembler.o obj/BitmapAssembler.o obj/CopperListAssembler.o \

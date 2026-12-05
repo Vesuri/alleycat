@@ -88,9 +88,17 @@ static FILE *trace_pc, *trace_irq, *trace_io, *trace_code;
        Y u8, 0 u16
      1 a display-list fetch: 1 u8, IR u8, its address u16, line u16, machine cycle u16, its
        operand u16 (LMS, JMP), 0 u16
-     2 a frame's start: 2 u8, 0 u8, 0 u16, frame u32, 0 u32 */
+     2 a frame's start: 2 u8, 0 u8, 0 u16, frame u32, 0 u32
+     3 a memory read by the DLI instruction before it (its operand's, or a pointer's byte; not the
+       chips' or the stack's): 3 u8, value u8, address u16, 0 u32, 0 u32
+     4 a store into a byte some DLI has read in the run so far, before it lands (the keeps, T17
+       point 4): 4 u8, in an interrupt u8 (1, else 0 for main code), address u16, line u16,
+       machine cycle u16, the byte before u8, the byte stored u8, 0 u16
+     5 the VBI's NMI: 5 u8, 0 u8, 0 u16, line u16, machine cycle u16, 0 u32 */
 static FILE *trace_dli;
 static int in_dli;              /* inside a DLI: from its NMI to its RTI */
+static int dli_depth;           /* open interrupts (NMI, IRQ, BRK entries less RTIs) */
+static UBYTE dli_seen[65536];   /* bytes some DLI has read */
 static void survey_dl_hook(UWORD at, UBYTE ir, UWORD operand);
 /* --trace ram: PM memory at PMBASE $A0 ($A000-$A7FF) at the start, then every CPU store into it */
 #define RAM_FIRST 0xa000
@@ -831,6 +839,48 @@ static void rt_insn(UWORD pc, UBYTE op)
 		rt_store = a;
 }
 
+static int rt_operand(UWORD pc, UBYTE op, int *kind, long *ptr);
+
+static void dli_read(long a)
+{
+	if (a >= 0xd000 && a < 0xd800)
+		return;
+	dli_seen[a] = 1;
+	fputc(3, trace_dli);
+	fputc(MEMORY_mem[a], trace_dli);
+	put_u16(trace_dli, (UWORD) a);
+	put_u32(trace_dli, 0);
+	put_u32(trace_dli, 0);
+}
+
+/* --trace dli: the reads of a DLI's instruction, before it runs */
+static void dli_reads(UWORD pc, UBYTE op)
+{
+	int kind, a;
+	long ptr;
+	a = rt_operand(pc, op, &kind, &ptr);
+	if (ptr >= 0) {
+		dli_read(ptr);
+		dli_read((UBYTE) (ptr + 1));
+	}
+	if (kind & 1)
+		dli_read(a);
+}
+
+static void dli_store_hook(UWORD addr, UBYTE value)
+{
+	if (!dli_seen[addr])
+		return;
+	fputc(4, trace_dli);
+	fputc(dli_depth > 0, trace_dli);
+	put_u16(trace_dli, addr);
+	put_u16(trace_dli, ANTIC_ypos);
+	put_u16(trace_dli, machine_cycle());
+	fputc(MEMORY_mem[addr], trace_dli);
+	fputc(value, trace_dli);
+	put_u16(trace_dli, 0);
+}
+
 static void insn_hook(void)
 {
 	UWORD pc = CPU_regPC;
@@ -860,7 +910,10 @@ static void insn_hook(void)
 		fputc(CPU_regX, trace_dli);
 		fputc(CPU_regY, trace_dli);
 		put_u16(trace_dli, 0);
+		dli_reads(pc, op);
 	}
+	if (trace_dli && op == 0x40 && dli_depth > 0)
+		dli_depth--;
 	if (in_dli && op == 0x40)
 		in_dli = 0;
 	if (trace_pc) {
@@ -887,6 +940,17 @@ static void irq_hook(int kind, UWORD pc)
 	static const UWORD vectors[] = {0xfffa, 0xfffe, 0xfffe};
 	survey_irq(kind, pc);
 	budget_irq(kind, pc);
+	if (trace_dli) {
+		dli_depth++;
+		if (kind == 0 && !(ANTIC_NMIST & 0x80)) {
+			fputc(5, trace_dli);
+			fputc(0, trace_dli);
+			put_u16(trace_dli, 0);
+			put_u16(trace_dli, ANTIC_ypos);
+			put_u16(trace_dli, machine_cycle());
+			put_u32(trace_dli, 0);
+		}
+	}
 	if ((trace_dli || trace_rt) && kind == 0 && (ANTIC_NMIST & 0x80)) {
 		if (in_dli)
 			die(EXIT_EMULATOR, "--trace dli: a DLI's NMI inside a DLI (frame %lu line %d)", frame_no, ANTIC_ypos);
@@ -1104,8 +1168,12 @@ int main(int argc, char **argv)
 	ALLEYCAT_hw_write_hook = hw_write_hook;
 	ALLEYCAT_code_write_hook = code_write_hook;
 	ALLEYCAT_line_hook = line_hook;
+	if (trace_ram && trace_dli)
+		die(EXIT_USAGE, "--trace ram and dli both take the RAM write hook");
 	if (trace_ram)
 		ALLEYCAT_ram_write_hook = ram_write_hook;
+	if (trace_dli)
+		ALLEYCAT_ram_write_hook = dli_store_hook;
 	if (survey_split_name)
 		survey_open(survey_split_name);
 	if (survey_split_name || trace_dli)

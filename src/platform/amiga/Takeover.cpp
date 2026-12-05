@@ -31,6 +31,7 @@ extern "C" void* rt_os_level2;
 extern "C" uint16_t rt_irq_owed;
 extern "C" uint8_t rt_cpu_frames;
 extern "C" uint16_t rt_pm_store_ccr[];
+extern "C" uint16_t rt_keep_ccr[];
 
 static struct View* s_savedView = 0;
 static uint32_t* s_osCopperList = 0;
@@ -62,7 +63,7 @@ void codeWritten(void* p, uint32_t n)
 
 // The runtime's three differences between the 68000 and later CPUs: exception frames with a
 // format word (entries.s's rt_level1, rt_level2), MOVE from SR privileged in user mode, where
-// entries.s's rt_pm_store saves the CCR, and the caches over the code the runtime writes
+// entries.s's rt_pm_store and rt_keep save the CCR, and the caches over the code the runtime writes
 // (codeWritten). Before the guest runs; 0, or why the runtime cannot run.
 const char* cpuAdapt()
 {
@@ -72,6 +73,9 @@ const char* cpuAdapt()
     if (rt_pm_store_ccr[0] != 0x40E7)               // move.w sr,-(a7)
         return "rt_pm_store does not begin with MOVE from SR";
     rt_pm_store_ccr[0] = 0x42E7;                      // move.w ccr,-(a7)
+    if (rt_keep_ccr[0] != 0x40E7)
+        return "rt_keep does not begin with MOVE from SR";
+    rt_keep_ccr[0] = 0x42E7;
     CacheClearU();
     rt_cpu_frames = 1;
     return 0;

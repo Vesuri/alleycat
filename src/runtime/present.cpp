@@ -168,6 +168,16 @@ inline bool sameLine(const Line& a, const Line& b)
            a.row == b.row && a.ms == b.ms && samePart(a.p[0], b.p[0]) && samePart(a.p[1], b.p[1]);
 }
 Line s_line[kPresentLines];
+// the mode lines of s_line that show screen bytes, for presentScreenStore's scan: rebuilt when
+// s_line changes (showLines), as main code's screen stores come several a frame
+struct ShowLine {
+    uint16_t ms;
+    uint16_t at;                        // the index of its first scanline in s_line
+    uint8_t bytes;
+};
+ShowLine s_shows[kPresentLines];
+int s_nshows = 0;
+bool s_showsStale = true;
 // the glyphs the instruction's characters use, one bit each, at its first slot (convert's)
 uint32_t s_used[kPresentLines][4];
 // each slot's BPLCON1: 2 x (HSCROL % 4) for both playfields' planes on an HSCROL line, else 0
@@ -233,6 +243,7 @@ void buildTables()
     }
     for (int i = 0; i < kPresentLines; i++)
         s_line[i].mode = kInvalid;
+    s_showsStale = true;
     s_tables = true;
 }
 
@@ -1084,9 +1095,9 @@ uint32_t s_planeGen = 1;
 // before it shows.
 uint32_t s_planesStale[kPresentLists][(kPresentLines + 31) / 32];
 
-// A mode line's screen bytes as the DLIs evaluated before the vertical blank found them
-// (presentSnapRows), at its first slot: the frame's input they were taken for (the input and its
-// count), the line's address and bytes.
+// A mode line's screen bytes as ANTIC fetched them, kept when main code first stores into one of
+// them after the fetch (presentScreenStore, T17 point 4), at its first slot: the frame's input
+// they were kept for (the input and its count), the line's address and bytes.
 struct RowSnap {
     const PresentInput* in;
     uint16_t frame, ms;
@@ -1115,9 +1126,10 @@ void convert(int first, int h, const Line& key)
     uint8_t codes[kScrollBytes];
     uint8_t bytes = key.scroll ? kScrollBytes : kBytes[key.mode];
     fetch(key.ms, bytes, codes);
-    // the bytes the line's DLIs saw, when they were evaluated before the vertical blank: its
-    // HSCROL and its bytes then come from the same instant. A byte memory no longer holds is
-    // marked again (the build cleared its mark), so that the next build converts the line anew.
+    // the bytes as ANTIC fetched them, when main code stored into them after the fetch: its
+    // DLIs' HSCROL, read as of their scanline, and its bytes then come from the same instant. A
+    // byte memory no longer holds is marked again (the build cleared its mark), so that the next
+    // build converts the line anew.
     const RowSnap& snap = s_snap[first];
     if (snap.in == s_in && snap.frame == s_in->frame && snap.ms == key.ms && snap.bytes == bytes)
         for (uint8_t i = 0; i < bytes; i++)
@@ -1249,6 +1261,7 @@ void showLines(int line, const Line& key, bool spanDirty, const SetUse* set0, co
     c = key;
     for (int r = 1; r < h; r++)
         s_line[first + r].mode = kInvalid;
+    s_showsStale = true;
     Pending& q = s_pend[s_npend++];
     q.first = (int16_t)first;
     q.h = (int16_t)h;
@@ -1546,26 +1559,67 @@ uint8_t rt_pm_dirty = 0xF8;     // PM pages main code wrote (bits 3-7, $A3-$A7):
 }
 void presentPmMemory() { rt_pm_dirty = 0xF8; }
 
-void presentSnapRows(int from, int to)
+namespace {
+void showsFresh()
+{
+    if (s_showsStale) {
+        s_nshows = 0;
+        for (int i = 0; i < kPresentLines; i++) {
+            const Line& L = s_line[i];
+            if (L.mode == kInvalid || L.mode == 0)
+                continue;           // no mode line's first slot, or blank
+            ShowLine& w = s_shows[s_nshows++];
+            w.ms = L.ms;
+            w.at = (uint16_t)i;
+            w.bytes = L.scroll ? kScrollBytes : kBytes[L.mode];
+        }
+        s_showsStale = false;
+    }
+}
+}  // namespace
+
+bool presentScreenShown(uint16_t addr)
 {
     const PresentInput& c = presentCollecting();
-    if (from < kPresentFirst)
-        from = kPresentFirst;
-    if (to > kLast)
-        to = kLast;
-    for (int s = from; s < to; s++) {
-        const Line& L = s_line[s - kPresentFirst];
-        if (L.mode == kInvalid || L.mode == 0)
-            continue;               // no mode line's first slot, or blank
-        RowSnap& r = s_snap[s - kPresentFirst];
+    showsFresh();
+    for (int i = 0; i < s_nshows; i++) {
+        const ShowLine& L = s_shows[i];
+        if ((addr & 0xF000) != (L.ms & 0xF000) || ((addr - L.ms) & 0x0FFF) >= L.bytes)
+            continue;
+        const RowSnap& r = s_snap[L.at];
+        if (!(r.in == &c && r.frame == c.frame))
+            return true;
+    }
+    return false;
+}
+
+void presentScreenStore(uint16_t addr, uint16_t pos)
+{
+    const PresentInput& c = presentCollecting();
+    showsFresh();
+    bool unkept = false;
+    for (int i = 0; i < s_nshows; i++) {
+        const ShowLine& L = s_shows[i];
+        // the line shows the byte: its address in the line's bytes, with ANTIC's 4 KB wrap
+        if ((addr & 0xF000) != (L.ms & 0xF000) || ((addr - L.ms) & 0x0FFF) >= L.bytes)
+            continue;
+        RowSnap& r = s_snap[L.at];
         if (r.in == &c && r.frame == c.frame)
-            continue;               // taken already in this frame
+            continue;               // kept already in this frame
+        int s = L.at + kPresentFirst;
+        if (keepPos(s, kDrawCycle) > pos) {
+            unkept = true;          // not fetched yet: memory's bytes are its
+            continue;
+        }
         r.in = &c;
         r.frame = c.frame;
         r.ms = L.ms;
-        r.bytes = L.scroll ? kScrollBytes : kBytes[L.mode];
+        r.bytes = L.bytes;
         fetch(L.ms, r.bytes, r.b);
+        g_keepStats.rows++;
     }
+    if (!unkept)
+        keepDone(addr);
 }
 
 void presentPmWait()

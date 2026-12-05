@@ -158,6 +158,8 @@
 	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title
 	xdef	g_inVbi,g_inDli,g_vbiLate
 	xdef	rt_pm_store,rt_pm_store_ccr,rt_cpu_frames
+	xdef	rt_keep,rt_keep_ccr
+	xref	rt_keep_map,rt_keep_store
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
@@ -1406,6 +1408,38 @@ rt_pm_store_ccr:
 .done:	move.w	#$c000,rt_intena
 	move.l	(a7)+,d0
 .out:	move.w	(a7)+,ccr
+	rts
+
+;---- the keeps (keep.cpp, docs/translator-design.md T17 point 4) ------------------------------
+; Before main code's store that may reach the DLIs' read set or a screen range (the translator's
+; keep), with the store's host address in a1. Keeps every register and the CCR. A byte whose bit
+; rt_keep_map has (bit a & 7 of byte a >> 3, a the guest address) goes to C (rt_keep_store, with
+; a5 and the guest address) with the VBI masked, as the VBI ends the frame's keeps (keepFrame). Its first instruction saves the CCR by MOVE from SR, which cpuAdapt
+; (Takeover.cpp) rewrites on a 68010 or later (rt_keep_ccr), as rt_pm_store's.
+; tests/keep_entry_diff.py runs it on the host 68000 core against its rule.
+rt_keep:
+rt_keep_ccr:
+	move.w	sr,-(a7)
+	movem.l	d0-d1/a0,-(a7)
+	move.l	a1,d1
+	sub.l	rt_guest,d1		; the guest address
+	move.w	d1,d0
+	lsr.w	#3,d0
+	lea	rt_keep_map,a0
+	btst	d1,0(a0,d0.w)
+	beq.s	.out			; no byte a store keeps, or done for the frame
+	move.w	#$4000,rt_intena
+	movem.l	a1,-(a7)
+	moveq	#0,d0
+	move.w	d1,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	jsr	rt_keep_store
+	addq.l	#8,a7
+	movem.l	(a7)+,a1
+	move.w	#$c000,rt_intena
+.out:	movem.l	(a7)+,d0-d1/a0
+	move.w	(a7)+,ccr
 	rts
 
 ; The collision registers' reads and HITCLR, with the guest clock as the clock's entries take it

@@ -10,14 +10,16 @@ For every DLI in a reference run's `--trace dli` (tests/dli_trace.py):
    display-list lines and DMACTL and HSCROL as io.log's writes before it leave them: every
    instruction's scanline and first cycle must be atari800's;
 2. the A500's: the handler's steps as the translated handler gives them (base cycles, runs
-   between the writes, the nominal start kPresentDliX0), run the same way: the share of the
+   between the writes, the nominal start kPresentDliX0); with --gen=CAPDIR, from the generated
+   program (tests/dli_gen.py: its code on the host 68000 core, given the bytes the DLI read),
+   which must equal those made from atari800's instructions, DLI by DLI; run the same way: the share of the
    writes that show on atari800's line (a write by an instruction starting before cycle 28
    shows on its line, else from the next), per handler. Reported; the A500's line is the
    accepted approximation (docs/design.md).
 
 The DLIs of frames whose display list has a VSCROL region (the love screen's) are counted.
 
-usage: dli_timing.py LIB REFDIR [--expect-fail]
+usage: dli_timing.py LIB REFDIR [--gen=CAPDIR] [--expect-fail]
 Last line "dli: ok (...)" or "dli: FAIL ...".
 """
 import collections
@@ -26,6 +28,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dli_gen  # noqa: E402
 import dli_trace as T  # noqa: E402
 
 DRAW = 28
@@ -71,6 +74,8 @@ def main():
     model = Model(pos[0])
     refdir = pos[1]
     name = os.path.basename(refdir.rstrip("/"))
+    gen = dli_gen.from_args(argv)
+    gen_bad, generated = [], 0
     mem = memory(refdir)
     frames = T.load(refdir)
     wv, seq = T.writes(refdir)
@@ -85,7 +90,7 @@ def main():
         ir, fetched = F.lines()
         model.lines(ir, fetched)
         region = any(f[1] & 0x20 and f[1] & 15 >= 2 for f in F.fetches)
-        for ins in F.dlis:
+        for di, ins in enumerate(F.dlis):
             L = ins[0][2]
             x0 = x0s.get((fr, L))
             if x0 is None:
@@ -112,8 +117,12 @@ def main():
             h = T.handler(mem, ins)
             if not ins[-1][0] == 0x40 or h is None:
                 continue
+            if gen:
+                a500 = dli_gen.checked(gen, h, F.reads[di], a500, f"frame {fr} line {L}", gen_bad)
+                generated += 1
             ga = model.time(L, T.X0_A500, a500, dmactl, hscrol)
-            ew = [k for k, s in enumerate(exact) if s[0] == T.KIND_WRITE]
+            ew = [k for k, s in enumerate(exact)                # POKEY's sound: no A500 step
+                  if s[0] == T.KIND_WRITE and not 0x20 <= s[1] < 0x30]
             aw = [k for k, s in enumerate(a500) if s[0] == T.KIND_WRITE]
             if len(ew) != len(aw):
                 raise SystemExit(f"dli: FAIL frame {fr}: {len(ew)} exact writes, {len(aw)} A500")
@@ -138,6 +147,17 @@ def main():
               f"({per})")
     if first_bad:
         print(f"dli: {name}: {first_bad}")
+    if gen:
+        print(f"dli: {name}: the A500's steps from the generated program: {generated} DLIs, "
+              f"{len(gen_bad)} differ from atari800's instructions'")
+        for b in gen_bad[:4]:
+            print(f"dli: {name}: {b}")
+        if gen_bad and not expect_fail:
+            print(f"dli: FAIL ({len(gen_bad)} DLIs' generated steps differ)")
+            return 1
+        if gen and not generated:
+            print("dli: FAIL no DLI generated")
+            return 1
     if expect_fail:
         print(f"dli: {'ok, the plant differs' if bad else 'FAIL nothing differs'}")
         return 0 if bad else 1

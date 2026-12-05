@@ -77,7 +77,8 @@ FLAGS6 = ("N", "V", "D", "I", "Z", "C")
 
 def stub_names() -> list[str]:
     return (["T_EXIT", "T_RET", chips.INDEXED_R, chips.INDEXED_W, chips.POINTER_R,
-             chips.POINTER_W, "rt_native_top", L.PM_STORE, chips.INDEXED_WT] + list(L.STOPS)
+             chips.POINTER_W, "rt_native_top", L.PM_STORE, L.KEEP, chips.INDEXED_WT]
+            + list(L.STOPS)
             + chips.all_entries())
 
 
@@ -93,6 +94,23 @@ def pm_unchecked(written, calls) -> list[str]:
     before = {a for a, late in calls if not late}
     return [f"PM byte ${w - GUEST:04X} written without rt_pm_store before it"
             for w in sorted(written) if L.pm_range(w - GUEST, w - GUEST) and w - GUEST not in before]
+
+
+def keep_stub(core, calls: list) -> bool:
+    """rt_keep (T17 point 4): the store's host address in a1, and whether the code had written
+    its byte already."""
+    a = (core.r("a1") - GUEST) & 0xFFFF
+    calls.append((a, GUEST + a in core.written))
+    return False
+
+
+def keep_unchecked(written, calls, ranges) -> list[str]:
+    """Bytes of the keep set (ranges) written without an rt_keep of their address before the
+    first store."""
+    before = {a for a, late in calls if not late}
+    return [f"kept byte ${w - GUEST:04X} written without rt_keep before it"
+            for w in sorted(written) if chips.meets(w - GUEST, w - GUEST, ranges)
+            and w - GUEST not in before]
 
 
 STUBS = {n: STUB + 4 * k for k, n in enumerate(stub_names())}
@@ -222,6 +240,8 @@ class Runner:
             return lambda core: True
         if name == L.PM_STORE:
             return lambda core: pm_store_stub(core, self.pm_calls)
+        if name == L.KEEP:
+            return lambda core: False
         if name in (chips.INDEXED_R, chips.POINTER_R):
             return lambda core: (setb(core, "d7", gread(core, core.r("d6"))), False)[1]
         if name in (chips.INDEXED_W, chips.POINTER_W, chips.INDEXED_WT):

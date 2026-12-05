@@ -3,16 +3,20 @@ docs/reference-loop.md), as the presenter's timing model takes them (docs/runtim
 src/runtime/present.cpp, presentTimeDli).
 
 trace-dli.bin holds 12-byte records: a frame's start (type 2: its number), a display-list fetch
-(type 1: the IR, its address, the scanline, the cycle, the operand), and every instruction from a
+(type 1: the IR, its address, the scanline, the cycle, the operand), every instruction from a
 DLI's NMI to its RTI (type 0: the opcode, the PC, the scanline and the cycle the instruction starts
-at, X and Y). With io.log's writes and the guest memory, a DLI becomes the presenter's steps:
+at, X and Y), the memory reads of the DLI instruction before (type 3: the byte, the address), the
+stores into bytes some DLI has read (type 4: whether in an interrupt, the address, the scanline,
+the cycle, the byte before, the byte stored) and the VBI's NMI (type 5: the scanline, the cycle);
+records() gives them all in order (tests/keep_diff.py). With io.log's writes and the guest memory, a DLI becomes the presenter's steps:
 
 - exact: every instruction atomic, at its cycles as atari800 counts them (the NMOS base,
   translator/clock.py's, a page crossing of an indexed read and a taken branch's), from the
   NMI's first cycle on its scanline (the OS's dispatch included);
 - the A500's: the handler from its first instruction (after JMP (VDSLST)), at the nominal start
   (runtime.h's kPresentDliX0), each write and WSYNC atomic at the base cycles before it, the
-  instructions between them a run (what the translated handler counts in a5).
+  instructions between them a run (what the translated handler counts in a5); a POKEY sound
+  write is an instruction of the run, as the runtime latches it and makes no step.
 """
 import os
 import re
@@ -49,6 +53,7 @@ class Frame:
         self.number = number
         self.fetches = []           # (line, IR, address, cycle, operand)
         self.dlis = []              # [(op, pc, line, cycle, x, y)]
+        self.reads = []             # each DLI's [(instruction index, address, byte)]
 
     def lines(self):
         """Each scanline's instruction and whether the line fetched it (262 each), as the walk
@@ -64,26 +69,52 @@ class Frame:
         return ir, fetched
 
 
-def load(refdir):
-    """{frame: Frame} from REFDIR/trace-dli.bin."""
+def records(refdir):
+    """Every record of REFDIR/trace-dli.bin in order: ("frame", number), ("fetch", line, IR,
+    address, cycle, operand), ("insn", op, pc, line, cycle, x, y), ("read", address, byte),
+    ("store", in an interrupt, address, line, cycle, before, stored), ("vbi", line, cycle)."""
     raw = open(os.path.join(refdir, "trace-dli.bin"), "rb").read()
-    frames, cur, dli = {}, None, None
     for k in range(0, len(raw), 12):
         t = raw[k]
         if t == 2:
-            fr = struct.unpack_from("<I", raw, k + 4)[0]
-            cur = frames.setdefault(fr, Frame(fr))
+            yield ("frame", struct.unpack_from("<I", raw, k + 4)[0])
         elif t == 1:
             _, ir, at, line, x, opd = struct.unpack_from("<BBHHHH", raw, k)
-            cur.fetches.append((line, ir, at, x, opd))
+            yield ("fetch", line, ir, at, x, opd)
+        elif t == 0:
+            yield ("insn",) + struct.unpack_from("<BBHHHBB", raw, k)[1:]
+        elif t == 3:
+            _, v, a = struct.unpack_from("<BBH", raw, k)
+            yield ("read", a, v)
+        elif t == 4:
+            _, intr, a, line, x, old, new = struct.unpack_from("<BBHHHBB", raw, k)
+            yield ("store", intr, a, line, x, old, new)
+        elif t == 5:
+            _, _, _, line, x = struct.unpack_from("<BBHHH", raw, k)
+            yield ("vbi", line, x)
         else:
-            _, op, pc, line, x, rx, ry = struct.unpack_from("<BBHHHBB", raw, k)
+            raise SystemExit(f"dli: FAIL record type {t} at {k} in trace-dli.bin")
+
+
+def load(refdir):
+    """{frame: Frame} from REFDIR/trace-dli.bin."""
+    frames, cur, dli = {}, None, None
+    for r in records(refdir):
+        if r[0] == "frame":
+            cur = frames.setdefault(r[1], Frame(r[1]))
+        elif r[0] == "fetch":
+            cur.fetches.append(r[1:])
+        elif r[0] == "insn":
+            op = r[1]
             if dli is None:
                 dli = []
                 cur.dlis.append(dli)
-            dli.append((op, pc, line, x, rx, ry))
+                cur.reads.append([])
+            dli.append(r[1:])
             if op == 0x40:          # RTI
                 dli = None
+        elif r[0] == "read" and dli is not None:
+            cur.reads[-1].append((len(dli) - 1, r[1], r[2]))
     return frames
 
 
@@ -170,7 +201,7 @@ def steps(mem, ins, wv, frame):
         if not started:
             started = d.mnem == "JMP" and d.mode == "ind"
             continue
-        if kind == KIND_INSN:
+        if kind == KIND_INSN or 0x20 <= idx < 0x30:     # POKEY's sound: the latch, no step
             acc += base
             continue
         while acc > 255:
@@ -189,3 +220,11 @@ def handler(mem, ins):
         if op == 0x6C and k + 1 < len(ins):
             return ins[k + 1][1]
     return None
+
+
+if __name__ == "__main__":
+    # --has-keeps REFDIR: exit 0 when REFDIR/trace-dli.bin has the keeps' records (a VBI's), as
+    # refrun writes them since they were added; an older trace is run again (present_check.sh)
+    if len(sys.argv) == 3 and sys.argv[1] == "--has-keeps":
+        sys.exit(0 if any(r[0] == "vbi" for r in records(sys.argv[2])) else 1)
+    sys.exit("usage: dli_trace.py --has-keeps REFDIR")

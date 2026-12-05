@@ -47,7 +47,7 @@ and missiles as GTIA drew them, with the objects on each colour clock):
    equals the frame presented from scratch with it and differs from the frame before; with a
    DLI's write of another VSCROL it stops.
 
-usage: present_diff.py LIB REFDIR [STATE...] [--expect-fail]
+usage: present_diff.py LIB REFDIR [STATE...] [--gen=CAPDIR] [--expect-fail]
 Last line "present: ok (...)" or "present: FAIL ...".
 """
 import ctypes
@@ -59,6 +59,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import copper_decode  # noqa: E402
+import dli_gen  # noqa: E402
 import dli_trace  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -448,6 +449,11 @@ def state_inputs(refdir, state, trace):
             raise SystemExit(f"present: {state}: a DLI's first instruction at line {ins[0][2]}, "
                              f"its NMI at {line}")
         exact, steps500, _ = dli_trace.steps(ram, ins, wv, frame)
+        if state_inputs.gen:
+            h = dli_trace.handler(ram, ins)
+            k = F.dlis.index(ins)
+            steps500 = dli_gen.checked(state_inputs.gen, h, F.reads[k], steps500,
+                                       f"{state} line {line}", state_inputs.gen_bad)
         dlis.append((latch_k, x0s[(frame, line)], exact))
         a500.append((latch_k, dli_trace.X0_A500, steps500))
     recs = pm_records(refdir, state)
@@ -455,6 +461,9 @@ def state_inputs(refdir, state, trace):
     ref = open(os.path.join(d, "frame.bin"), "rb").read()
     state_inputs.a500 = Input(bytes(top), a500, pm)
     return frame, Input(bytes(top), dlis, pm), lines, mem, recs, ref
+
+
+state_inputs.gen, state_inputs.gen_bad = None, []
 
 
 def check_sprites(lib, state, frame, pm, recs, failures):
@@ -491,6 +500,7 @@ def main():
     snapped = [0]
     vscrolled = [0]
     trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0], dli_trace.starts(refdir))
+    state_inputs.gen = dli_gen.from_args(argv)
     for state in args[2:]:
         frame, inp, lines, ram, recs, ref = state_inputs(refdir, state, trace)
         a500 = state_inputs.a500
@@ -648,7 +658,7 @@ def main():
     if args[2:] and not dli_recoloured[0]:
         failures.append("no frame was recoloured by its DLIs' colours alone")
     if args[2:]:
-        print(f"present: {snapped[0]} frames shown with a line's kept screen bytes")
+        print(f"present: {snapped[0]} frames shown with a line's screen bytes kept as fetched")
         if not snapped[0]:
             failures.append("no frame was shown with a line's kept screen bytes")
     if vscrolled[0]:
@@ -659,6 +669,10 @@ def main():
               f"{unmasked[0]} of them shown again with the playfield there changed")
         if not unmasked[0]:
             failures.append("no frame's player was shown again with the PF0 or PF1 over it changed")
+    if state_inputs.gen:
+        print(f"present: the A500's steps from the generated program: "
+              f"{len(state_inputs.gen_bad)} DLIs differ from atari800's instructions'")
+        failures += state_inputs.gen_bad
     if failures:
         for f in failures:
             print("present:", f)
@@ -827,9 +841,12 @@ def vscrol_check(lib, state, ram, inp, failures):
 
 
 def snap_check(lib, state, ram, inp, failures):
-    """The screen bytes kept for the DLIs evaluated before the vertical blank (presentSnapRows):
-    a mode line's byte changed and marked after they were kept shows as kept, and the next build
-    shows memory. Returns 1 when a byte whose change shows was tried."""
+    """The screen bytes kept as ANTIC fetched them (presentScreenStore, T17 point 4): a mode
+    line's byte stored by main code after every line's fetch (scanline 247), changed and marked,
+    shows as kept, and the next build shows memory; the same store before any line's fetch (the
+    VBI's scanline 248) keeps nothing, and the frame shows memory. presentScreenShown, rt_keep's
+    filter before the clock, holds the byte shown before the store and not after the first.
+    Returns 1 when a byte whose change shows was tried."""
     lib.present(ram, inp, True)
     before = lib.decode()[0]
     for a, v in mark_targets(ram, inp.top):
@@ -840,24 +857,40 @@ def snap_check(lib, state, ram, inp, failures):
         lib.present(ram, inp, True)
         if fresh == before:
             continue
-        lib.collect(inp)
-        lib.L.present_snap_rows(8, 248)
-        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mram))
-        lib.L.present_memory(buf, 0)
-        lib.L.present_mark(a)
-        why = lib.L.present_frame(0)
-        got = lib.decode()[0]
-        why2 = lib.run(inp)
-        after = lib.decode()[0]
-        lib.present(ram, inp, True)
-        if why or why2:
-            failures.append(f"{state}: the kept screen bytes: {(why or why2).decode()}")
-        elif got != before:
-            failures.append(f"{state}: ${a:04X} changed after its line's bytes were kept, and "
-                            f"the frame does not show them as kept")
+        shown = []
+        for line in (247, 248):
+            lib.collect(inp)
+            if not lib.L.present_screen_shown(a):
+                failures.append(f"{state}: ${a:04X}, whose change shows, is shown by no unkept line "
+                                f"(presentScreenShown)")
+                return 1
+            lib.L.present_screen_store(a, line, 0)
+            if line == 247 and lib.L.present_screen_shown(a):
+                failures.append(f"{state}: ${a:04X} kept after every line's fetch, yet a line "
+                                f"that shows it is unkept (presentScreenShown)")
+                return 1
+            buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mram))
+            lib.L.present_memory(buf, 0)
+            lib.L.present_mark(a)
+            why = lib.L.present_frame(0)
+            got = lib.decode()[0]
+            why2 = lib.run(inp)
+            after = lib.decode()[0]
+            lib.present(ram, inp, True)
+            if why or why2:
+                failures.append(f"{state}: the kept screen bytes: {(why or why2).decode()}")
+                return 1
+            shown.append((got, after))
+        (got, after), (early, _) = shown
+        if got != before:
+            failures.append(f"{state}: ${a:04X} stored after its line's fetch, and the frame does "
+                            f"not show its line's bytes as fetched")
         elif after != fresh:
-            failures.append(f"{state}: ${a:04X} changed after its line's bytes were kept, and "
-                            f"the next frame does not show memory")
+            failures.append(f"{state}: ${a:04X} stored after its line's fetch, and the next frame "
+                            f"does not show memory")
+        elif early != fresh:
+            failures.append(f"{state}: ${a:04X} stored before any line's fetch, and the frame "
+                            f"does not show memory")
         return 1
     return 0
 

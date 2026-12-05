@@ -50,6 +50,7 @@ CXX_SRCS := \
     $(RUNTIME)/collide.cpp \
     $(RUNTIME)/dlicode.cpp \
     $(RUNTIME)/dlieval.cpp \
+    $(RUNTIME)/keep.cpp \
     $(RUNTIME)/labels.cpp \
     $(RUNTIME)/os.cpp \
     $(RUNTIME)/present.cpp \

@@ -23,6 +23,9 @@ static uint16_t s_copper[kPresentLists][kPresentCopperWords];
 static uint16_t s_sprites[kPresentLists][kPresentSprites * kPresentSpriteWords];
 
 extern "C" void rt_stop_service(const char*) { __builtin_trap(); }
+// keep.cpp's, which the host checks hold apart (tests/keep_diff.py)
+KeepStats g_keepStats = {};
+void keepDone(uint16_t) {}
 
 extern "C" {
 // the stand-in chip addresses
@@ -56,8 +59,14 @@ void present_memory(const uint8_t* ram, int markAll)
 void present_mark(uint16_t a) { rt_dirty[a >> 3] = 0xFF; }
 // a pacing wait (clock.cpp's rt_clock_wait): PM memory as the pass left it
 void present_pm_wait() { presentPmWait(); }
-// the DLIs evaluated before the vertical blank: scanlines [from, to)'s screen bytes kept
-void present_snap_rows(int from, int to) { presentSnapRows(from, to); }
+// main code's store into screen byte a at scanline `line` and `cycle` (keep.cpp's keepStore),
+// before it lands: the mode lines fetched that show it keep their bytes
+void present_screen_store(int a, int line, int cycle)
+{
+    presentScreenStore((uint16_t)a, keepPos(line, cycle));
+}
+// whether a mode line that shows screen byte a has not kept its bytes in this frame
+int present_screen_shown(int a) { return presentScreenShown((uint16_t)a); }
 uint8_t present_marked(uint16_t a) { return rt_dirty[a >> 3]; }
 void present_top(const uint8_t* latch)
 {

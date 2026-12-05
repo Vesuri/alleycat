@@ -52,7 +52,6 @@ uint32_t g_dliCheckBad = 0;
 namespace {
 
 const uint8_t kNmien = 0x4E;            // NMIEN's latch (chips.cpp)
-const int kLinesFrame = 262;            // an NTSC frame's scanlines: the VBI's evaluation of the rest
 const uint16_t kVdslst = 0x0200;
 const int kDliLogMax = 32;              // translator/emit.py DLI_LOG_MAX
 const int kDliCacheSteps = 48;          // the steps an entry keeps; a DLI with more runs
@@ -187,12 +186,14 @@ bool fill(CacheEntry& e, int n, uint16_t first)
     return true;
 }
 
-// The handler's run, into entry e when it is cacheable (else 0) and its run fits.
+// The handler's run, into entry e when it is cacheable (else 0) and its run fits. A cacheable
+// handler's reads, which its code logs, must be in the read set the keeps cover (T17 point 4:
+// the translator bounds its indexed tables by the most DLIs a frame has).
 void run(const void* label, CacheEntry* e)
 {
     uint16_t first = presentCollecting().nsteps;
     LogEntry* end = (LogEntry*)rt_dli_eval_call(label, rt_main_a4 - 3, s_log);
-    if (!e)
+    if (!st.bound)
         return;
     // the entries counted by their 6 bytes (no division: the link audit)
     uint32_t bytes = (uint32_t)((uint8_t*)end - (uint8_t*)s_log);
@@ -201,10 +202,14 @@ void run(const void* label, CacheEntry* e)
         n++;
     if ((uint8_t*)end < (uint8_t*)s_log || n > st.bound || n * (int)sizeof(LogEntry) != (int)bytes)
         rt_stop_service("the DLIs: a handler's log passed its bound");
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         if (s_log[i].store != 0 && s_log[i].store != 0xFF && s_log[i].store > kDliRandomEor)
             rt_stop_service("the DLIs: a log entry of no kind");
-    e->label = fill(*e, n, first) ? label : 0;
+        if (!s_log[i].store && !keepReads((uint16_t)(s_log[i].p - rt_guest)))
+            rt_stop_service("the DLIs: a handler read a byte outside its read set (the keeps)");
+    }
+    if (e)
+        e->label = fill(*e, n, first) ? label : 0;
 }
 
 #ifdef DLI_CACHE_CHECK
@@ -345,6 +350,7 @@ void dliEvalBegin(int list)
         st.line[k] = lines[k];
     st.n = (uint8_t)n;
     st.next = 0;
+    keepFrame(st.line, n);
 }
 
 // The DLIs before an access at cycle `cycle` of scanline `line`: a DLI's handler starts at
@@ -352,21 +358,26 @@ void dliEvalBegin(int list)
 static void evalTo(int line, int cycle);
 void dliEvalTo(int line, int cycle)
 {
-    uint8_t k0 = st.next;
     evalTo(line, cycle);
-    // evaluated before the vertical blank: the lines they govern, from the first's to the next
-    // DLI's, keep their screen bytes as of now for the frame's build (present.cpp)
-    if (st.next != k0 && line < kLinesFrame) {
-        int to = st.next < st.n ? st.line[st.next] + 1 : kLinesFrame;
-        presentSnapRows(st.line[k0] + 1, to);
-    }
+    keepSwapOut();                      // memory as main code left it (keep.cpp)
 }
 
 static void evalTo(int line, int cycle)
 {
     for (;;) {
 #if !defined(DLI_CACHE_OFF) && !defined(DLI_CACHE_CHECK)
-        rt_dli_run(line, cycle);        // the DLIs that replay, in assembly; the rest here
+        // the DLIs that replay, in assembly, with memory as of the next one's start, up to the
+        // access or the first kept store after that start, whichever comes first (no store
+        // between them changes what they read; rt_dli_run's due rule: a line, and a cycle at or
+        // past the DLI's start); the rest here
+        if (st.next < st.n) {
+            int sl, sc;
+            keepSwapTo(st.line[st.next]);
+            if (keepAfter(st.line[st.next], sl, sc) && (sl < line || (sl == line && sc <= cycle)))
+                rt_dli_run(sl, sc - 1);     // the DLIs that start before the store
+            else
+                rt_dli_run(line, cycle);
+        }
 #endif
         if (st.next >= st.n)
             return;
@@ -391,6 +402,7 @@ static void evalTo(int line, int cycle)
             st.bound = r->bound;
         }
         const void* label = st.label;
+        keepSwapTo(L);                  // memory as of the DLI's start, by the kept bytes
         rt_present_top();
         PresentInput& c = presentCollecting();
         CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;

@@ -334,14 +334,12 @@ requests no copper interrupt for it (`g_presentDliIrq`). The frame's DLIs are th
 list the copper runs (`dliEvalBegin`, at the VBI); each is evaluated, in order, when the frame
 needs it: before a collision access at or after its scanline (`g_collideBefore`), before main
 code's NMIEN write that changes bit 7 (`antic_w_nmien`), and at the VBI for the rest. The DLIs
-evaluated before the VBI read memory then, not at the build: the mode lines they govern (from the
-first one's scanline to the next DLI's) keep their screen bytes as of that evaluation
-(`presentSnapRows`, by the last walk's lines), and the frame's build converts them from those
-bytes, so that a line's HSCROL and its bytes come from one instant; a byte memory no longer holds
-is marked again, and the next build converts the line from memory. MEASURED before it, on a
-recording of the a1200-030 setup: the clotheslines jumped 32 pixels for one frame at an HSCROL
-wrap, when the cat's PM stores (`rt_pm_store`, its scanline's DLIs evaluated) came before the
-pass's table write (`STA $9827,X` at `$672D`) and its bytes' shift. A DLI runs
+evaluated read memory as of their own scanline, by the keeps (below), and the mode lines
+convert from their screen bytes as of their fetch, so that a line's HSCROL and its bytes come
+from one instant. MEASURED before the screen keeps, on a recording of the a1200-030 setup: the
+clotheslines jumped 32 pixels for one frame at an HSCROL wrap, when the cat's PM stores
+(`rt_pm_store`, its scanline's DLIs evaluated) came before the pass's table write (`STA $9827,X`
+at `$672D`) and its bytes' shift. A DLI runs
 only if NMIEN enables DLIs when it is evaluated, with VDSLST's handler then; a VDSLST that is no
 translated handler stops. `rt_dli_eval_call` runs the handler with constants: A, X and Y 0, N
 set, V, D and C clear, Z set, I set, `a4` 3 bytes below main code's S as last seen
@@ -351,6 +349,36 @@ registers are taken if not yet (`rt_present_top`), the registers changed outside
 last become the DLI's jumps (`presentDliBegin`), and the DLI's steps are closed
 (`rt_present_dli`). RANDOM in a handler is on the guest clock; VCOUNT, and WSYNC other than by
 its timed entry, are loud stops.
+
+**The keeps** (T17 point 4, `keep.cpp`). The translator's tables `keep_read_ranges` (the
+DLIs' read set) and `keep_screen_ranges` (the screen) mark a bitmap, `rt_keep_map`, at
+`keepInit`, which stops if the two meet. Before each main-code store that may reach them the
+program calls entries.s's `rt_keep` with the byte's host address in `a1`; it keeps every
+register and the CCR, and calls `rt_keep_store` with the VBI masked only for a byte whose bit
+the map has. There, a screen byte that no unkept mode line shows (`presentScreenShown`, from a
+list of the walk's mode lines rebuilt when the walk changes) is marked done without the guest
+clock; `keepReads` tests the map and a bitmap of the read set's 256-byte pages. A store into
+the read set after the frame's first DLI start, the byte's first since the latest DLI start (the
+starts from the display list the copper starts at the VBI), keeps its old byte and its frame
+position (`keepPos`: the scanline from the VBI's line 248, times 128, plus the cycle, never
+earlier than the frame's last keep's), in a list of up to 256 a frame; a DLI reads the byte its
+first later store replaced, so the other stores need none. A screen byte keeps the bytes of each
+mode line that shows it and that ANTIC has fetched (its first scanline's cycle 28 reached),
+before the store (`presentScreenStore`); when no unfetched line shows it, its bit leaves the map
+until the frame's end (`keepDone`). Before the DLI of scanline L runs, `keepSwapTo` puts back the
+old bytes of the stores after L's start, the latest first; after the evaluation `keepSwapOut`
+returns memory as main code left it, a handler's own store to such a byte becoming the byte its
+first later store replaced. The loop of replays (`rt_dli_run`) runs with memory as of the next
+DLI's start, up to the access or the first kept store after that start, whichever is earlier
+(`keepAfter`). The VBI ends the frame's keeps (`keepFrame`), and marks the screen
+bytes done in the frame again. A keep in an interrupt handler, a store while kept bytes are
+back, a full list, and a frame's DLIs out of order are loud stops. The keeps' data take 9.6 KB: the map (8 KB, which the A500
+setup's 512 KB of slow memory left room for, where a second map and a done list did not: the
+sound's chip memory then did not fit), the list and the page bitmaps. MEASURED on the A500 setup
+(`tools/amiga_boot.sh` with `BOOT_QUITAFTER=900`): the boot probe's title frame at the 588th
+vertical blank, against the 517th before the keeps; with every screen store's clock read and
+the replay loop stopped at any later keep, the 740th. The report's `keeps` line counts the calls
+into C, the read-set bytes kept, the bytes put back and the mode lines kept.
 
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
 (6 bytes: the host address, the byte, read or store). A store to a POKEY sound register logs
@@ -682,8 +710,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    The pacing waits' PM memory: after a wait, the sprites show PM memory as the wait found it,
    the stores since left out; with no wait since the last build, guest memory; the changes
    between two waits, and the stores left out once a build reads guest memory again, rebuild
-   them. The kept screen bytes: a mode line's byte changed and marked after its bytes were kept
-   shows as kept, and the next build shows memory (at least one frame a run). VSCROL, on a
+   them. The kept screen bytes (`presentScreenStore`): a mode line's byte stored after every
+   line's fetch (scanline 247), changed and marked, shows as kept, and the next build shows
+   memory; the same store at the VBI's scanline 248, before any fetch, keeps nothing; the byte
+   is shown by an unkept line before the store and not after the first (at least one frame a
+   run). VSCROL, on a
    frame with a VSCROL region: the frame again, unmarked, with another VSCROL in the top and
    every DLI's latch, converts its lines again, equals a fresh build and differs from the frame
    before; with a DLI's write of another VSCROL it stops. Each state then again with the A500's
@@ -704,6 +735,22 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    address) and nine in entries.s (REPLAY's
    miss, `rt_dli_code`'s compare, its hit, the registers around `rt_dli_encode`, the noted
    steps' limit, base, part and count, d2 kept).
+   `tests/keep_diff.py`: the keeps (`keep.cpp` built for the host with `tests/keep_shim.cpp`,
+   on the generated program's tables) on every run's trace: main code's stores into the read
+   set, before they land, and each DLI evaluated at the VBI, or at random earlier at a tenth of
+   them, with memory swapped to its line: every byte its reads find must be atari800's, and none
+   outside the read set; with a handler's own store into a kept byte scripted; without the keeps
+   (the control) bytes must differ where main code changes a byte after a DLI read it in its
+   frame. The DLIs after one swapped to its start that start before the first kept store after
+   it read unswapped, as `rt_dli_run` replays them (`keepAfter`). Ten plants (the list's order,
+   the first store kept only, the latest put back first, a handler's store, the frame's end, the
+   positions' clamp, the screen bits not set again at the frame's end, `keepAfter` past the first
+   later store, the stores before the second DLI start left out, a byte's store taken for a
+   repeat of one before the latest DLI start) on random-121's. `tests/keep_entry_diff.py`: entries.s's `rt_keep` on the host 68000 core
+   against `keep.cpp`'s rule, with six plants (the map, the address, `a1`, the unmask, the CCR,
+   `a5`). `tests/dli_gen.py`: in steps 3 and 4 the A500's steps come from the
+   generated program's handlers, run on the host 68000 core from the bytes atari800's DLI read,
+   and each DLI's must equal the steps from atari800's instructions.
    `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the
    input, the latch, guest memory and the counts, with sixteen plants.
    `tests/place_cache_diff.py`: `placeDlis`' cache against `present.cpp` built with
@@ -717,8 +764,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Fifty-five plants, each of which must fail: the kept screen bytes not read, and not marked
-   again where memory differs; a list's planes left stale by another list's
+6. Fifty-seven plants, each of which must fail: the kept screen bytes not read, and not marked
+   again where memory differs, a screen store's keep of lines not yet fetched, a byte's unkept
+   line not found (`presentScreenShown`); a list's planes left stale by another list's
    copy, the waits' PM memory not read, its changes not marked, and the stores left out not
    marked back on guest memory; mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour

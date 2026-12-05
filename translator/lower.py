@@ -44,6 +44,9 @@ PM_RANGES = tuple((image.addr(r["first"]), image.addr(r["last"]))
                   for r in image.rows("display.csv") if r["kind"] == "pm")
 PM_STORE = "rt_pm_store"
 PM_STORE_EFFECT = Effect(frozenset(), False, False, frozenset(), True)   # keeps everything
+# T17 point 4: main code's stores that may reach the DLIs' read set or a screen range, which the
+# runtime keeps before they land (rt_keep)
+KEEP = "rt_keep"
 REG = {"A": "d0", "X": "d1", "Y": "d2"}
 INDEX = {"abx": "d1", "aby": "d2", "zpx": "d1", "zpy": "d2"}
 INTENA = "rt_intena"  # T13: the runtime's INTENA address (Amiga $DFF09A), writable in user mode
@@ -120,6 +123,8 @@ class Ctx:
                                                # DLI code, whose chip accesses go by entry)
     random_store: tuple | None = None          # T17 point 5: a logged store of RANDOM's value,
                                                # (kind, operand) (emit.random_form)
+    keep: Callable[[int, int], bool] | None = None     # T17 point 4: main code's, whether a
+                                               # store into [lo, hi] may reach the keep set
 
 
 @dataclass
@@ -155,6 +160,7 @@ class Body:
     def calls(self) -> dict:
         t = dict(HELPERS)
         t[PM_STORE] = PM_STORE_EFFECT
+        t[KEEP] = PM_STORE_EFFECT
         if self.ctx.os_entry:
             t[self.ctx.os_entry] = OS_EFFECT
         return t
@@ -443,6 +449,7 @@ class Body:
             return
         if k != "checked":
             self.pm_store(k)
+            self.keep(k)
             self.emit(f"move.b\t{src},{op}")
             self.marks(k)
             return
@@ -462,6 +469,10 @@ class Body:
         self.emit(f"bcs.w\t{low}")
         self.at(store)
         self.emit("eori.w\t#$8000,d7")
+        if self.ctx.keep:
+            self.emit(f"lea\t{op},a1")
+            self.emit(f"jsr\t{KEEP}")
+            self.stats["keep"] += 1
         self.emit(f"move.b\t{src},{op}")
         self.marks(k)
         self.at(back)
@@ -484,6 +495,7 @@ class Body:
             raise LowerError(f"${self.i.addr:04X}: {self.i.text()}: a read-modify-write of the "
                              f"chips or through a run-time address")
         self.pm_store(k)
+        self.keep(k)
         self.log(k, ea, False)
         op(ea)
         return k
@@ -549,6 +561,28 @@ class Body:
         for ln in lines:
             self.emit(ln)
         self.stats["PM store check"] += 1
+
+    def keep(self, k: str) -> None:
+        """T17 point 4: before main code's store that may reach the DLIs' read set or a screen
+        range (ctx.keep), rt_keep with the store's host address in a1 (by LEA, which keeps the
+        CCR), so the runtime keeps the byte it replaces for the DLIs and the presenter
+        (docs/runtime.md, "The keeps"). It keeps every register and the CCR. A pointer store's
+        call is in write()."""
+        i = self.i
+        if not self.ctx.keep:
+            return
+        m, o = i.mode, i.operand
+        if k == "const" and self.ctx.keep(o, o):
+            lines = [f"lea\t{guest(o)},a1"]
+        elif k == "index" and self.ctx.keep(o, o + 0xFF):
+            lines = [f"lea\t(0,a0,{INDEX[m]}.w),a1"]
+        elif k == "zpi" and self.ctx.keep(0, 0xFF):
+            lines = ["lea\t(0,a6,d7.w),a1"]
+        else:
+            return
+        for ln in lines + [f"jsr\t{KEEP}"]:
+            self.emit(ln)
+        self.stats["keep"] += 1
 
     def marks(self, k: str) -> None:
         """T9: mark the dirty lines of a store that may hit display memory, after the store.
