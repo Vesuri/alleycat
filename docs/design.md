@@ -6,7 +6,7 @@ the owner when the work reaches them; until then the stated default applies.
 | # | Decision | Value | Status |
 |---|---|---|---|
 | O1 | Original | *Alley Cat* (Synapse Software, 1983), Atari 8-bit, US release, the k-file ATR in `manifest/originals.sha256` ([source inventory](source-inventory.md)) | decided |
-| O2 | Target | Amiga 500: 68000 at 7.09 MHz, OCS, PAL | decided |
+| O2 | Target | Amiga 500: 68000 at 7.09 MHz, OCS, PAL. Phase 6 is verified on the FS-UAE `a1200-030` setup; the A500's checks and its speed are phase 7's (item 25) | decided (owner, 2026-12-06: phase 6 on the `a1200-030` setup) |
 | O3 | Approach | Offline static translation of the game's 6502 code to 68000 assembly, on the method of the Secret Weapons of the Luftwaffe, X-Wing and Wing Commander 2 translators. Not a transliteration to C (the Rescue on Fractalus method) | decided |
 | O4 | Atari custom chips | The models of ANTIC, GTIA, POKEY and PIA (display, colour, players/missiles, collisions, audio, input) come from Rescue on Fractalus ([donors](donors.md)) | decided |
 | O5 | Memory | 512 KB Chip + 512 KB slow ("trapdoor") RAM, the common A500. The tapes execute 7,237 distinct game instructions; with the 64 KB guest image, the runtime and the chip buffers it should fit with room to spare (INFERRED; [source inventory](source-inventory.md), "CPU budget") | decided |

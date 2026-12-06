@@ -605,7 +605,7 @@ the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The owner ch
 three HLE rows and the dropped lag (O10, [design](design.md)). Built: the guest clock
 (`translator/clock.py`), the rows (`translator/hle.py`) and the runtime's timing
 (`src/runtime/clock.cpp`, [runtime](runtime.md), "Pacing"), held by `make test-blocks` and
-`make test-pace`. Not yet measured on the target: a paced screen's rate (item 22).
+`make test-pace`, and on the `a1200-030` setup the alley's rate by `make test-input`; the rooms' rate is item 24's.
 
 **What it rests on.** MEASURED by `make budget` and DERIVED from the code ([source
 inventory](source-inventory.md), "CPU budget"; [external surface](external-surface.md),
@@ -717,9 +717,11 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      replaces, with the same guest clock and VCOUNT: the same `$66BA` calls, exit state and
      clock; the hooks and the wait entries; the clock's functions against their definitions;
      with plants;
-   - on the A500 (not yet run, item 22): passes a second per screen against `make budget`'s
-     passes an NTSC frame × 50, and the `$66BA` calls a frame against 0.83, where the load is under 100%. The
-     runtime's report prints both counts.
+   - on the `a1200-030` setup (`make test-input`, [runtime](runtime.md), "Input"): the alley's
+     passes and `$66BA` calls an NTSC frame on the keys tape, play to pause, against the
+     reference's on the same frames (its budget run), where the load is under 100%, from the
+     report's `rate` line: the passes within 5%, the calls within 15%. The rooms' rate needs a
+     run that reaches them, item 24's replay builds; the A500's is item 25's.
 
 8. **A DLI's writes** (built; the owner's timing model, O11 in [design](design.md)). The
    presenter places a DLI's writes by atari800's line timing ([runtime](runtime.md), "The

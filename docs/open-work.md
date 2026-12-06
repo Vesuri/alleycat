@@ -5,28 +5,18 @@ items keep their numbers. Each item serves the gate of the phase it is filed und
 ([phases](phases.md)). The design it builds toward is in [architecture](architecture.md),
 the translator's contracts in [translator design](translator-design.md).
 
-**First version:** the game boots from the user's ATR on the FS-UAE A500 model (1 MB) and
+**First version:** the game boots from the user's ATR on the FS-UAE `a1200-030` setup and
 plays from the title through its screens, with joystick and sound. All guest code is
 generated, the lockstep is clean at the reference milestones, and the speed is measured
-(item 24). Phases 7 and 8 follow it.
+(item 24). Phase 6 is verified on the `a1200-030` setup ([design](design.md), O2); the A500's
+own checks and speed are item 25's. Phases 7 and 8 follow it.
 
 ## Phase 6: whole game
 
-22. **Input and the remaining OS services.** Built: the joystick, the trigger and CONSOL
-    into PORTA, TRIG0 and CONSOL; the keyboard through POKEY's IRQ and the OS's handler to CH
-    (`make test-os`); the OS VBI's attract colours; the pacing rates in the report (`make
-    test-pace`); `tools/a500_tape.py` for input scripts on the A500 ([runtime](runtime.md),
-    "Input"). MEASURED on the A500: the input reaches the registers (TRIG0 0 and PORTA `$F7`
-    with the fire button and the stick right), but the alley's DLIs leave main code about 1% of
-    the A500 (item 25), and the title's main code misses a trigger held 4 frames.
-    - Accept: the keys tape (play, pause, attract-colours, resume) and the joystick tape (play,
-      cat-right within 300 frames of play, missed without the stick) reach the same milestones
-      as on the reference, as `make test-input`.
-    - Accept, pacing on the target (T16 point 7): the passes a second per paced screen against
-      `make budget`'s passes an NTSC frame × 50 (O6), and the `$66BA` calls an alley frame against 0.83, where the
-      load is under 100%, from the report's `rate` line.
 24. **First version.**
-    - Replay builds reach every reference milestone with equal RAM on the A500 model.
+    - Replay builds reach every reference milestone with equal RAM on the `a1200-030` setup.
+    - The rooms' pacing (T16 point 7) on the replay builds: the passes a frame against the
+      reference's, as `make test-input` measures the alley's ([runtime](runtime.md), "Input").
     - The user's route (boot from the ATR, title, play, game over) works at real time.
     - The speed per tape is measured.
     - Accept: phase 6's exit, and the README describes how to run it.
@@ -37,7 +27,12 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     (to 18 cycles in 2.84 million), are the bench for runtime steps (judged by cycles a call),
     and `RUNTIME=... make feasibility` weighs a screen with a profile's measured runtime
     ([Amiga build](amiga-build.md), "Profiles").
-    Change only the runtime, the translator or HLE rows.
+    Change only the runtime, the translator or HLE rows. The A500's work is here too (phase 6 is
+    verified on the `a1200-030` setup, [design](design.md) O2):
+    - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
+      and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
+      (below), and the title's main code misses a trigger held 4 frames. Accept: `make
+      test-input`'s tapes and pacing on the A500 setup, and item 24's replay builds there.
     - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
       vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
       about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after

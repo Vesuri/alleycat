@@ -13,15 +13,15 @@ runs the fewest checks that cover it, and each check once.
 | `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run`, the colour entries and `rt_pm_store`), `make test-pace` (its rows and the clock's entries), `make test-sound` (the AUDC entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
 | `src/runtime/keep.cpp` | `make test-present` (`tests/keep_diff.py`), `make test-amiga` |
 | `src/runtime/dlieval.cpp`, `dlicode.cpp`, `dlicode.h` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts and build `dlicode.cpp`), `make test-amiga` |
-| `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga` |
-| `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga` |
+| `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga`, `make test-input` (the keyboard and the attract colours) |
+| `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga`, `make test-input` (the pacing) |
 | `src/runtime/sound.cpp` | `make test-sound`, `make test-amiga` |
-| `src/runtime/chips.cpp`, `os.cpp`, `atr.cpp`, `labels.cpp`, `src/platform/amiga/` | `make test-amiga` |
+| `src/runtime/chips.cpp`, `os.cpp`, `atr.cpp`, `labels.cpp`, `src/platform/amiga/` | `make test-amiga`; `make test-input` for the input (`Input.cpp`, the chip reads of PORTA, TRIG0, CONSOL and the keyboard) |
 | `src/platform/amiga/main.cpp`'s Workbench start or arguments | also `make test-release-installer` (its `icon` modes) |
 | `whdload/`, `tools/whdload_patches.py` | `make test-whdload`, `make release-check` |
 | `release/`, `tools/package_release.py`, `tools/check_release.py` | `make release-check` on a fresh archive; `make test-release-installer` for `release/Install` |
 | `translator/`, `annotations/`, when every file `make gen` writes to `build/gen/` comes out the same | `make gen-check`; `make test-m68k` for a lowering change (its corpora do not go through the program) |
-| `translator/`, `annotations/`, when the program changes | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-stress`, `make test-amiga` |
+| `translator/`, `annotations/`, when the program changes | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-stress`, `make test-amiga`, `make test-input` |
 | `tests/m68k_host.py`'s delivery, monitor or stress run | `make test-host`, `make test-stress` |
 | a test or a check script alone | that check |
 | docs alone | none: read the diff against the code and the reports it cites |
@@ -43,7 +43,8 @@ measure; they verify nothing, and run only for a performance figure (below).
   while its inputs are unchanged: a reworded message, a docs edit, or a change to another
   file's checks does not rerun it. After a fix, rerun only the checks of what the fix changed.
 - Independent checks run at the same time: each writes its own `tmp/` directory and
-  `build/` library. `make test-amiga` and `make profile` share the A500 setup and the
+  `build/` library. `make test-input`'s four runs take gdb ports 400 above the FS-UAE helpers'
+  default (`INPUT_PORT`), clear of the other checks' port. `make test-amiga` and `make profile` share the A500 setup and the
   executable: run them one after the other.
 - A new plant runs alone first, to show that it fails; then with its suite.
 
@@ -68,6 +69,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-pace` | 2.4 min | |
 | `make test-os` | 36 s | |
 | `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup, and the alley's frame against atari800's there |
+| `make test-input` | 2.2 min | four tapes on the a1200-030 setup at once, in warp (the keys tape's 1,624 vertical blanks the longest, about 110 s), and the reference's keys tape with the budget |
 | `make test-whdload` | 35 s | three WHDLoad runs on the a1200-030 setup and one on the a1200-060 setup, in warp |
 | `make test-release-installer` | 1.5 min | eight Installer runs and two Workbench starts (70 s), then four plants (19 s), one at a time, in warp |
 | `make release-check` | 5 s | |

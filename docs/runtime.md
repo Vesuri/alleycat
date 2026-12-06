@@ -37,6 +37,7 @@ show as atari800 shows them.
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/amiga_play.sh` | the play check: the joystick tape on the `a1200-030` setup |
+| `tools/amiga_input.sh`, `tools/amiga_input_check.py` | `make test-input`: the keys and joystick tapes on the `a1200-030` setup with their controls, and the alley's pacing against the reference's |
 | `tools/amiga_alley.sh`, `tools/amiga_alley_check.py` | the alley check: its bands from the keeps on the `a1200-030` setup against atari800's |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
@@ -1188,11 +1189,36 @@ keyboard IRQ use (`src/platform/amiga/Input.cpp`, from Rescue on Fractalus's
 - **The report's `input` line** gives the keyboard IRQs delivered and the input state at the
   stop.
 
-`tools/a500_tape.py` drives an input script (`reference/input/`) on the A500 setup through
+`tools/a500_tape.py` drives an input script (`reference/input/`) on an FS-UAE setup through
 `amiga/diag_run.sh`'s `DRIVER` mode: the states of `reference/states.txt` by breakpoint (a `pc`
 state) or polled guest RAM (a `ram` state), and each event at its state plus N vertical blanks,
 sent to the emulated hardware (`monitor key`, `monitor input`; `JOY1_DEVICE=keyboard` puts a
 joystick in port 1). It records the states reached and the program's report.
+
+`make test-input` (`tools/amiga_input.sh`) runs four tapes at once on the `a1200-030` setup, each
+on its own gdb port, and then `tools/amiga_input_check.py`:
+
+1. The keys tape (the space bar at play+200 and play+1500) reaches `play`, `pause`,
+   `attract-colours` and `resume`, and the program quits with return code 0. MEASURED: at the
+   123rd, 326th, 1,303rd and 1,624th vertical blanks, play+203, +1,180 and +1,501, where the
+   reference has play+204, +1,177 and +1,503.
+2. Its control, without the space bar: no `pause` within play+400.
+3. The joystick tape reaches `play` and `cat-right` within play+300 (MEASURED: play+60; the
+   reference play+58), and quits.
+4. Its control, without the stick: no `cat-right` within play+300.
+5. The pacing (T16 point 7): the reference's keys tape run with the budget (refrun `--budget`)
+   gives the alley's passes and `$66BA` calls a frame over its alley frames, play to pause; the
+   keys run's `rate` line gives the target's over the real time's NTSC frames. The alley must
+   drop no cycles (the load under 100%), the passes come within 5% and the `$66BA` calls within
+   15%. MEASURED over 204 frames on both: 21.34 passes a frame against 20.84 (+2.4%), 0.98
+   `$66BA` calls against 1.08 (−9.9%). The calls follow where in a frame the delay loop reads
+   VCOUNT `$41`, and the target's VCOUNT phase is not the Atari's (T16 point 4; INFERRED as the
+   cause). The plant scales the passes by 1.1 and fails.
+
+The rooms' pacing is not in it: the random tapes' input is open loop, and on the target, whose
+RANDOM follows its own timing, the game takes another course and reaches no room (MEASURED:
+random-106, -275 and -347 miss their rooms on the `a1200-030` setup; the different course is
+INFERRED). The rooms' rate is item 24's, with the replay builds.
 
 ## Takeover
 

@@ -184,7 +184,9 @@ title, decoded from the bitplanes and sprites, match atari800's frames and the t
 real video; and on the a1200-030 setup the joystick tape plays from the title's fire button into
 the alley and quits, and the alley's bands, from the keeps, match atari800's frame and the
 real video ([Amiga build](docs/amiga-build.md),
-[runtime](docs/runtime.md)).
+[runtime](docs/runtime.md)). `make test-input` runs the keys and joystick tapes on the
+a1200-030 setup with their controls, and checks the alley's pacing against the reference's
+(`tools/amiga_input.sh`, `tools/amiga_input_check.py`).
 `make whdload` assembles the WHDLoad slaves into `build/whdload/`, after `make amiga` (their
 patch list's offset comes from the executable, `tools/whdload_patches.py`), `make release` builds
 `dist/AlleyCat-$(cat VERSION).lha` from a clean tree (`tools/package_release.py`) and audits it

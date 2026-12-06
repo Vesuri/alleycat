@@ -9,7 +9,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
         contracts gen gen-check test-m68k test-blocks test-host test-stress test-os test-pace test-present test-collide amiga \
-        test-amiga test-sound profile whdload release release-check test-whdload test-release-installer
+        test-amiga test-input test-sound profile whdload release release-check test-whdload test-release-installer
 
 all: inspect
 
@@ -191,6 +191,14 @@ test-amiga: $(REFRUN) $(ATR)
 	bash tools/amiga_boot.sh
 	bash tools/amiga_play.sh
 	bash tools/amiga_alley.sh
+
+# The input tapes on the a1200-030 setup with their controls, and the alley's pacing against the
+# reference's on the keys tape, with its plant (tools/amiga_input.sh, docs/runtime.md "Input").
+test-input: $(REFRUN) $(ATR)
+	bash tools/translate.sh gen
+	cd amiga && . ./env.sh && $(MAKE)
+	bash tools/amiga_input.sh
+	! python3 tools/amiga_input_check.py tmp/amiga-input/ref/keys/budget.txt tmp/amiga-input/keys/tape.txt --plant > /dev/null
 
 # The release (docs/release.md): the slaves into build/whdload/, the archive and its audit, the
 # game under WHDLoad, and the installer under Installer 43 with the installed icon's start.
