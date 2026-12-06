@@ -118,7 +118,7 @@ def main():
     assert payloads["@drawer"] == release.template_icon(ROOT / "release/icons", "drawer.info.b64")
     release.audit_executable(
         ELF, EXE, convert,
-        diagnostic_patterns=[r"g_dliCheck(ed|Bad)"], runtime_symbols=["_Z7atrLoadPKcR3AtrRS0_", "_Z6sha256PKhmPh"])
+        diagnostic_patterns=[r"g_dliCheck(ed|Bad)"], runtime_symbols=["rt_stop", "rt_run", "_Z7atrLoadPKcR3AtrRS0_"])
     blocks = original_blocks()
     for name, data in payloads.items():
         assert hashlib.sha256(data).hexdigest() not in ORIGINAL_HASHES, "original file: " + name

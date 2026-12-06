@@ -41,7 +41,7 @@ member that is the ATR, and refuses to replace an archive that exists.
 
 `check_release.py` decodes every member independently with Lhasa (`lha pq`) and checks its CRC
 and that it equals its build output. The executable must be the conversion of the audited ELF
-(`amigaxdev.release.audit_executable`): no DLI cache check symbols, and the ATR check present.
+(`amigaxdev.release.audit_executable`): no DLI cache check symbols; `rt_stop`, `rt_run` and the ATR check present.
 Then it checks:
 
 - that no member holds a 64-byte block of the ATR, forward or byte-reversed. O9's character
