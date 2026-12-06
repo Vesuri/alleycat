@@ -11,6 +11,7 @@ title            pc    $748B         after=game-entry # the title's console-key 
 play             pc    $6B73         after=title      # the alley's per-frame collision read: the first playable frame
 present-loading  frame 120     after=loading-screen # the loading screen, 60 frames up (the presenter's checks)
 present-title    frame 1320    after=title      # the title, 8 frames in (the presenter's checks)
+present-alley    frame 1560    after=play       # joystick tape: the alley, the cat still after the stick (the presenter's checks on the a1200-030)
 pm-attract       frame 1688                     # attract tape: the title's cat, main code's HPOS writes (the sprite checks)
 pm-keys          frame 1517                     # keys tape: players and missiles in a room
 pm-106           frame 1929                     # random-106: all eight objects, player 2 double width

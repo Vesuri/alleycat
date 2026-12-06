@@ -3,6 +3,7 @@
 translated program's labels and the guest memory (make test-input, docs/runtime.md "Input").
 
 usage: a500_tape.py TAPE STOPS OUT [--run N] [--without CONTROL] [--limit STATE+N]
+                   [--present NAME:DIR]
 
 Run by amiga/diag_run.sh as its DRIVER, which gives DEBUG_PORT, ALLEYCAT_RUN, ALLEYCAT_ELF and
 GDB. TAPE is an input script of reference/input/ (docs/reference-loop.md), STOPS the states of
@@ -11,6 +12,8 @@ reference/states.txt to reach, comma-separated. Writes OUT, one line per record:
   reached NAME vblank=V          a state reached, at the V-th vertical blank of the program
   missed NAME                    a state not reached (the run ended first)
   report LINE                    the program's report (out.txt), after the quit
+  ALLEYCAT_PRESENT NAME ...      the frame dumped (--present), amiga/boot.gdb's record
+  present-missed NAME            no VBI fit the dump (--present)
   end vblank=V rc=RC             the run's end and the program's return code
 
 - **Time** is the program's vertical blanks (g_vbiCount). An event at STATE+N applies N vertical
@@ -34,6 +37,19 @@ reference/states.txt to reach, comma-separated. Writes OUT, one line per record:
   quit), and the report from out.txt. --limit STATE+N: the last stop must come within N VBIs of
   STATE, else it is missed. --without CONTROL drops the script's events of that control (the
   controls of make test-input).
+- --present NAME:DIR, after the run and before the quit: amiga/boot.gdb's dump of the title for
+  another screen (tools/amiga_alley.sh). At each VBI the guest memory goes to
+  DIR/present-NAME-ram.bin; at the first VBI, from the second on and within 120, whose presenter
+  converted nothing and was not late, with the list on show requesting n > 0 DLIs, n delivered
+  in each of the last two frames (by copper interrupt or evaluated, T17) and n latched in the
+  input it was built from, the copper list on show, its planes, sprite blocks and DLI lines go
+  to DIR/present-NAME-*.bin: every slot on show then comes from the memory dumped at that VBI's
+  start; the keeps' read-set bytes kept and put back for a DLI in the frame shown (the one
+  that ran before that VBI's predecessor) go to the record as ALLEYCAT_KEEPS NAME kept=K
+  back=B. Then the real video: at the next vertical sync (`monitor fields 1`, a parked stop),
+  where the hardware takes COP1LC for the field that starts, the list on show goes to
+  DIR/present-NAME-video-*.bin, and that field's FS-UAE profile to present-NAME-field.bin (its
+  screenshot). DIR is relative to amiga/ (gdb's directory) and has no space in it.
 """
 from __future__ import annotations
 
@@ -286,6 +302,77 @@ class Tape:
             elif not hit:
                 raise SystemExit(f"a500_tape: stopped at {pc:#x} for no armed reason: {out}")
 
+    def present(self, name: str, d: str) -> bool:
+        g = self.g
+        stop_exit = g.value("(long)&stop_exit") & 0xFFFFFFFF
+        g.cmd("delete")
+        g.cmd("break rt_vbi_service")
+        g.cmd("break *stop_exit")
+        stats = "((char *)&g_presentStats)"
+        delivered = "(g_dliCount + g_dliEvaluated)"
+        prev = None
+        keeps = []      # the keeps' (kept, back) at each VBI: the frame shown ran between the last two
+        for k in range(120):
+            keeps.append((g.value("g_keepStats.kept"), g.value("g_keepStats.back")))
+            gm = g.value("*(unsigned int *)&rt_guest") & 0xFFFFFFFF
+            g.cmd(f"dump binary memory {d}/present-{name}-ram.bin {gm} {gm + 0x10000}")
+            c0 = g.value(f"*(unsigned int *)({stats} + 4)")
+            l0 = g.value("g_vbiLate")
+            d0 = g.value(delivered)
+            g.cmd("continue", timeout=600)
+            if g.pc() == stop_exit:
+                v = g.value("g_vbiCount")
+                kind = g.value("*(unsigned short *)&rt_stop")
+                why = g.cmd("print *(char **)((char *)&rt_stop + 8)")
+                self.log(f"stopped kind={kind} vblank={v} {why}")
+                return False
+            n = g.value(f"*(unsigned short *)({stats} + 10)")
+            got = g.value(delivered) - d0
+            latched = g.value("(rt_present_cur == &g_presentIn[0] ? g_presentIn[1] : "
+                              "g_presentIn[0]).dlis")
+            if (k >= 1 and n > 0 and g.value(f"*(unsigned int *)({stats} + 4)") == c0 and
+                    g.value("g_vbiLate") == l0 and got == n and prev == n and latched == n):
+                break
+            prev = got
+        else:
+            self.log(f"present-missed {name}")
+            return False
+        shown = self.dump_list(name, d)
+        if len(keeps) >= 2:
+            self.log(f"ALLEYCAT_KEEPS {name} kept={keeps[-1][0] - keeps[-2][0]} "
+                     f"back={keeps[-1][1] - keeps[-2][1]}")
+        dl = g.value(f"(long)((char *)&'(anonymous namespace)::s_listDli' + 32 * {shown})")
+        dn = g.value(f"(long)((char *)&'(anonymous namespace)::s_listDlis' + {shown})")
+        g.cmd(f"dump binary memory {d}/present-{name}-dlicount.bin {dn} {dn + 1}")
+        g.cmd(f"dump binary memory {d}/present-{name}-dlilines.bin {dl} {dl + 32}")
+        # the real video: parked at the next vertical sync (`monitor fields 1`), where the
+        # hardware takes COP1LC, which displayShow alone writes, for the field that starts, the
+        # list on show is that field's; a profile from the parked stop traces exactly that field
+        g.cmd("delete")
+        g.cmd("monitor fields 1", timeout=600)
+        self.dump_list(f"{name}-video", d)
+        g.cmd(f'monitor profile 1 "" "{d}/present-{name}-field.bin"', timeout=600)
+        return True
+
+    def dump_list(self, name: str, d: str) -> int:
+        """The copper list on show, its planes and sprite blocks to DIR/present-NAME-*.bin, and
+        the record; returns the list's index."""
+        g = self.g
+        stats = "((char *)&g_presentStats)"
+        shown = g.value(f"*(unsigned short *)({stats} + 18)")
+        cop = g.value(f"*(unsigned int *)((char *)&g_present + 40 + 4 * {shown})") & 0xFFFFFFFF
+        planes = g.value(f"*(unsigned int *)((char *)&g_present + 16 + 4 * {shown})") & 0xFFFFFFFF
+        spr = g.value(f"*(unsigned int *)((char *)&g_present + 64 + 4 * {shown})") & 0xFFFFFFFF
+        rec = {k: g.value(e) & 0xFFFFFFFF for k, e in (
+            ("frames", f"*(unsigned int *){stats}"), ("converted", f"*(unsigned int *)({stats} + 4)"),
+            ("requests", f"*(unsigned short *)({stats} + 10)"),
+            ("dlis", "(g_dliCount + g_dliEvaluated)"), ("vblanks", "g_vbiCount"))}
+        self.log(f"ALLEYCAT_PRESENT {name} copper={cop} planes={planes} sprites={spr} "
+                 + " ".join(f"{k}={v}" for k, v in rec.items()))
+        for part, a, n in (("copper", cop, 8192), ("planes", planes, 30240), ("sprites", spr, 7744)):
+            g.cmd(f"dump binary memory {d}/present-{name}-{part}.bin {a} {a + n}")
+        return shown
+
     def quit(self, run: Path) -> None:
         g = self.g
         for h in list(reversed(self.held)):
@@ -317,6 +404,7 @@ def main(argv=None) -> int:
     ap.add_argument("--limit")
     ap.add_argument("--without", action="append", default=[])
     ap.add_argument("--max-vbi", type=int, default=12000)
+    ap.add_argument("--present")
     a = ap.parse_args(argv)
     st = states()
     events = [] if a.tape == "-" else script(REPO / "reference/input" / a.tape, set(a.without))
@@ -339,6 +427,10 @@ def main(argv=None) -> int:
             if n not in t.reached:
                 t.log(f"missed {n}")
         t.log(f"ran vblank={v} seconds={time.time() - t0:.0f}")
+        if v >= 0 and a.present:
+            name, d = a.present.split(":", 1)
+            if not t.present(name, d):
+                v = -1
         if v >= 0:
             t.quit(run)
     return 0

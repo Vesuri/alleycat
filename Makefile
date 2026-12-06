@@ -190,3 +190,4 @@ test-amiga: $(REFRUN) $(ATR)
 	bash tools/amiga_quit.sh
 	bash tools/amiga_boot.sh
 	bash tools/amiga_play.sh
+	bash tools/amiga_alley.sh

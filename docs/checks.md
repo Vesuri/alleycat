@@ -64,7 +64,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-stress` | 3 min | random-121's stress runs, seeds 1 and 2 (192,742 NMIs moved each) |
 | `make test-pace` | 2.4 min | |
 | `make test-os` | 36 s | |
-| `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup |
+| `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup, and the alley's frame against atari800's there |
 | `make profile` | 14 s | the title and alley scenes in warp |
 
 A plant stops at the first check that finds it, and a random-case test at its first failing

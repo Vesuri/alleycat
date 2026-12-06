@@ -37,9 +37,10 @@ show as atari800 shows them.
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/amiga_play.sh` | the play check: the joystick tape on the `a1200-030` setup |
+| `tools/amiga_alley.sh`, `tools/amiga_alley_check.py` | the alley check: its bands from the keeps on the `a1200-030` setup against atari800's |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
-| `tools/a500_tape.py` | an input script on the A500 setup, with the states it reaches |
+| `tools/a500_tape.py` | an input script on an FS-UAE setup, with the states it reaches, and a screen's frame dumped (`--present`) |
 | `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
 | `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
 | `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp`, `tests/pm_store_diff.py` | `make test-collide`: the collision model against atari800's collision reads, and `rt_pm_store` on the host 68000 core |
@@ -396,6 +397,21 @@ sound's chip memory then did not fit), the list and the page bitmaps. MEASURED o
 vertical blank, against the 517th before the keeps; with every screen store's clock read and
 the replay loop stopped at any later keep, the 740th. The report's `keeps` line counts the calls
 into C, the read-set bytes kept, the bytes put back and the mode lines kept.
+
+The alley on the `a1200-030` setup (`tools/amiga_alley.sh`, in `make test-amiga`): the joystick
+tape to play and cat-right and 30 vertical blanks more, then `tools/a500_tape.py --present`
+dumps the guest memory and the frame on show at the first VBI whose presenter converted
+nothing, with its 25 DLIs evaluated, and the keeps' work in the frame shown; at the next
+vertical sync, a parked stop where the hardware takes COP1LC, the list on show and one field's
+profile (its screenshot). `tools/amiga_alley_check.py` compares the frame with atari800's
+`present-alley` (frame 1560 of the tape) over frame x 24–359, on the pixels its frames
+1550–1580 agree on, less players and missiles and the byte columns whose screen bytes or glyph
+rows differ in the two memories (an HSCROL line's fetched bytes may show at any of the columns
+HSCROL can move them to); it requires the DLIs on atari800's lines, at least one read-set byte
+kept in the frame, and the profiled field's list equal to the real video. Controls: the frame
+a pixel left, each band a line late, a DLI line dropped, the sprites a pixel right. MEASURED:
+58,566 pixels compared (72.6% of the window), none different; 9 read-set bytes kept in the
+frame, 8 put back for a DLI; the real video equal in all 322,560 screenshot pixels.
 
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
 (6 bytes: the host address, the byte, read or store). A store to a POKEY sound register logs

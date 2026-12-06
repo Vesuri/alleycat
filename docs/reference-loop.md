@@ -203,7 +203,8 @@ Also MEASURED on this tape (NTSC, to `play`):
 `make test-image` uses ([runtime image](runtime-image.md)), and the frame states
 `present-loading` (frame 120, the loading screen 60 frames up) and `present-title` (frame 1320,
 the title 8 frames in), which `make test-present` and `make test-amiga` use ([runtime](runtime.md),
-"The presenter"), and the `pm-` frame states on the tapes, where players and missiles are on
+"The presenter"), and `present-alley` (frame 1560 of the joystick tape, the alley after the
+stick), which `make test-amiga`'s alley check uses ([runtime](runtime.md), "The keeps"), and the `pm-` frame states on the tapes, where players and missiles are on
 show, which `make test-present` reaches with each tape's input.
 
 `reference/input/joystick.txt` starts the game with the trigger (title + 90 frames) and holds

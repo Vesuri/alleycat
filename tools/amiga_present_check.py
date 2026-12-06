@@ -160,12 +160,20 @@ def input_mask(ram_a, ram_r, top, chbase):
         if lms is not None:
             ms = lms
         h, nbytes, w = MODE[mode]
+        # HSCROL (modes 2 and 4, present.cpp): ANTIC fetches 48 bytes, byte b shows as character
+        # b + 3 - HSCROL / 4, 2 x (HSCROL % 4) pixels later; HSCROL is the DLIs' (any value), so
+        # a byte leaves out each column it can reach: characters b - 3 ... b + 3, its pixels and
+        # the next 6
+        hs = bool(ins & 0x10)
+        if hs and mode not in (2, 4):
+            raise ValueError(f"HSCROL on mode {mode}")
+        fetch = 48 if hs else nbytes
         for j in range(h):
             y = s + j - 8
             if not 0 <= y < H:
                 continue
             cb = (chbase[y] & (0xFC if mode <= 4 else 0xFE)) << 8
-            for k in range(nbytes):
+            for k in range(fetch):
                 a = (ms & 0xF000) | ((ms + k) & 0x0FFF)
                 same = ram_a[a] == ram_r[a]
                 if same and mode != 8:
@@ -173,9 +181,12 @@ def input_mask(ram_a, ram_r, top, chbase):
                     g = cb + code * 8 + (j // 2 if mode == 7 else j)
                     same = ram_a[g] == ram_r[g]
                 if not same:
-                    for x in range(PF_X + k * w, PF_X + (k + 1) * w):
-                        mask[y][x] = False
-        ms = (ms & 0xF000) | ((ms + nbytes) & 0x0FFF)
+                    cols = range(k - 3, k + 4) if hs else (k,)
+                    for c in cols:
+                        for x in range(PF_X + c * w, PF_X + (c + 1) * w + (6 if hs else 0)):
+                            if 0 <= x < W:
+                                mask[y][x] = False
+        ms = (ms & 0xF000) | ((ms + fetch) & 0x0FFF)
         s += h
     return mask
 
@@ -223,9 +234,9 @@ def png_rgb(data):
     return w, h, rows
 
 
-def video(path, rgb, cover):
-    """The decoded frame against the screenshot: (pixels compared, differing, sprite pixels,
-    offset)."""
+def video(path, rgb, cover, xs=(0, W)):
+    """The decoded frame against the screenshot, over frame columns xs: (pixels compared,
+    differing, sprite pixels, offset)."""
     sys.path.insert(0, PYLIB)
     from amigaxdev import barto
     fields = barto.load(path).fields
@@ -237,7 +248,7 @@ def video(path, rgb, cover):
         for ox in range(-80, 60):
             n = bad = 0
             for y in range(40, 200, 7):
-                for x in range(40, 340, 11):
+                for x in range(max(40, xs[0]), min(340, xs[1]), 11):
                     sx, sy = 2 * x + ox, 2 * y + oy
                     if 0 <= sx < w and 0 <= sy < h:
                         n += 1
@@ -247,7 +258,7 @@ def video(path, rgb, cover):
     _, ox, oy = best
     n = bad = spr = 0
     for y in range(H):
-        for x in range(W):
+        for x in range(*xs):
             for d in range(4):
                 sx, sy = 2 * x + ox + (d & 1), 2 * y + oy + (d >> 1)
                 if 0 <= sx < w and 0 <= sy < h:
