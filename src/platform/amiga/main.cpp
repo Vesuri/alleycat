@@ -3,33 +3,50 @@
 // boot record's run address. Guest code leaves only through a named stop, the user's quit
 // included (the left mouse button); the program then gives the machine back and reports it.
 //
-// The argument QUITAFTER=n quits at the n-th vertical blank, for the checks.
+// The argument QUITAFTER=n quits at the n-th vertical blank, for the checks, and REPORT=file
+// writes the output to that file. VERIFY=file checks that file against the pinned disk and
+// returns, without the game (the installer's check). Started from Workbench (docs/release.md),
+// the program takes Workbench's message first, makes the tool's drawer current, so that
+// AlleyCat.atr is found beside it, takes its arguments from the icon's tool types, shows a
+// refusal or a stop in a requester, and replies the message last.
 //
-// Return codes: 0 after a quit; 20 when the ATR is missing or not the pinned disk, or the
-// machine cannot be taken; 10 after any other stop.
+// Return codes: 0 after a quit or a VERIFY of the pinned disk; 20 when the ATR is missing or
+// not the pinned disk, or the machine cannot be taken; 10 after any other stop.
 
 #include <proto/dos.h>
 #include <proto/exec.h>
+#include <proto/icon.h>
+#include <proto/intuition.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
 #include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <workbench/startup.h>
+#include <workbench/workbench.h>
 
 #include "runtime.h"
 #include "Takeover.h"
 
 struct DosLibrary* DOSBase = 0;
+struct Library* IconBase = 0;
 
 static const char* const kAtrName = "AlleyCat.atr";
 
 extern "C" int _start();
 
 // ---- output ------------------------------------------------------------------------------
-// Each line goes to Output(). When that is not the shell's window (the launchers send it to
-// out.txt) a refusal's or a stop's lines go to the shell's console as well ("*"), so that a
-// windowed run shows why it ended; a quit's report does not.
+// Each line goes to Output(), or to REPORT's file. When that is not the shell's window (the
+// launchers send it to out.txt) a refusal's or a stop's lines go to the shell's console as well
+// ("*"), so that a windowed run shows why it ended; a quit's report does not.
 static char s_line[256];
 static uint16_t s_len = 0;
 static bool s_show = true;
 static BPTR s_console = 0;
+static BPTR s_report = 0;
+// A Workbench start has no Output() and no console: the first line shown is kept for the
+// requester.
+static bool s_wb = false;
+static char s_first[128];
 
 static void out(const char* s)
 {
@@ -46,10 +63,20 @@ static void outHex(uint32_t v, int digits)
 }
 static void flush()
 {
+    if (s_wb && s_show && !s_first[0]) {
+        uint16_t n = s_len < sizeof s_first - 1 ? s_len : sizeof s_first - 1;
+        for (uint16_t i = 0; i < n; i++)
+            s_first[i] = s_line[i];
+        s_first[n] = 0;
+    }
+    BPTR o = s_report ? s_report : Output();
+    if (!o) {
+        s_len = 0;
+        return;
+    }
     s_line[s_len++] = '\n';
-    BPTR o = Output();
     Write(o, s_line, s_len);
-    if (s_show && !(o && IsInteractive(o))) {
+    if (!s_wb && s_show && !IsInteractive(o)) {
         if (!s_console)
             s_console = Open((CONST_STRPTR) "*", MODE_OLDFILE);
         if (s_console)
@@ -258,23 +285,54 @@ static void report(uint16_t kind)
     flush();
 }
 
-// QUITAFTER=n in the command line, else 0.
-static uint32_t quitAfter()
+// The text after key in the icon's tool types on a Workbench start, else in the command line;
+// 0 without it.
+static char** s_toolTypes = 0;
+static const char* argument(const char* key)
 {
+    if (s_wb) {
+        for (char** t = s_toolTypes; t && *t; t++) {
+            int i = 0;
+            while (key[i] && (*t)[i] == key[i])
+                i++;
+            if (!key[i])
+                return *t + i;
+        }
+        return 0;
+    }
     const char* a = (const char*)GetArgStr();
-    const char* key = "QUITAFTER=";
     for (; a && *a; a++) {
         int i = 0;
         while (key[i] && a[i] == key[i])
             i++;
-        if (key[i])
-            continue;
-        uint32_t n = 0;
-        for (a += i; *a >= '0' && *a <= '9'; a++)
-            n = n * 10 + (uint32_t)(*a - '0');
-        return n;
+        if (!key[i])
+            return a + i;
     }
     return 0;
+}
+
+// QUITAFTER=n in the command line, else 0.
+static uint32_t quitAfter()
+{
+    const char* a = argument("QUITAFTER=");
+    uint32_t n = 0;
+    for (; a && *a >= '0' && *a <= '9'; a++)
+        n = n * 10 + (uint32_t)(*a - '0');
+    return n;
+}
+
+// KEY=file or KEY="file" (a tool type's value whole) into to; false without one.
+static bool pathArgument(const char* key, char* to, uint16_t size)
+{
+    const char* a = argument(key);
+    if (!a)
+        return false;
+    char end = *a == '"' ? *a++ : s_wb ? 0 : ' ';
+    uint16_t n = 0;
+    while (*a && *a != end && *a != '\n' && n < size - 1)
+        to[n++] = *a++;
+    to[n] = 0;
+    return true;
 }
 
 static int fail(const char* a, const char* b = 0)
@@ -289,14 +347,127 @@ static int fail(const char* a, const char* b = 0)
     return 20;
 }
 
+// ---- the Workbench start --------------------------------------------------------------------
+// From Rescue on Fractalus's src/main.cpp (docs/donor-changes.md): the message comes off the
+// process's port before any DOS call, and its reply is the last thing the program does, under a
+// Forbid that holds off Workbench's UnLoadSeg until the task is gone. pr_CLI is set for a Shell
+// start and for the WHDLoad slave's CLI process, which have no message.
+static struct WBStartup* wbGetStartupMessage()
+{
+    struct Process* me = (struct Process*)FindTask(0);
+    if (me->pr_CLI != 0)
+        return 0;
+    WaitPort(&me->pr_MsgPort);
+    return (struct WBStartup*)GetMsg(&me->pr_MsgPort);
+}
+
+static void wbReplyStartupMessage(struct WBStartup* msg)
+{
+    if (!msg)
+        return;
+    Forbid();
+    ReplyMsg(&msg->sm_Message);
+}
+
+// A refusal's or a stop's first line in a requester, for a Workbench start (AutoRequest: V33).
+static void wbRequest(int rc)
+{
+    struct Library* IntuitionBase = OpenLibrary((CONST_STRPTR) "intuition.library", 33);
+    if (!IntuitionBase)
+        return;
+    const char* text = s_first;
+    if (text[0] == 'A' && text[1] == 'l' && text[2] == 'l' && text[8] == ':')
+        text += 10;                     // "AlleyCat: "
+    static struct IntuiText line3 = {0, 1, JAM1, 8, 26, 0, 0, 0};
+    static struct IntuiText line2 = {0, 1, JAM1, 8, 16, 0, 0, &line3};
+    static struct IntuiText line1 = {0, 1, JAM1, 8, 6, 0, 0, &line2};
+    static struct IntuiText ok = {0, 1, JAM1, 6, 3, 0, (UBYTE*)"OK", 0};
+    line1.IText = (UBYTE*)(rc == 20 ? "Alley Cat cannot start:" : "Alley Cat stopped:");
+    line2.IText = (UBYTE*)text;
+    line3.IText = (UBYTE*)(rc == 20 ? "See the ReadMe." : "Please report this with the ReadMe's contact.");
+    int16_t n = 0;
+    while (text[n])
+        n++;
+    int16_t width = n < 46 ? 420 : n > 76 ? 640 : (int16_t)(n * 8 + 52);
+    AutoRequest(0, &line1, 0, &ok, 0, 0, width, 80);
+    CloseLibrary(IntuitionBase);
+}
+
+// The icon's tool types: the project's (the last argument) for a project icon, else the tool's.
+static struct DiskObject* wbIcon(struct WBStartup* msg)
+{
+    if (!msg || msg->sm_NumArgs < 1)
+        return 0;
+    IconBase = OpenLibrary((CONST_STRPTR) "icon.library", 33);
+    if (!IconBase)
+        return 0;
+    struct WBArg* arg = &msg->sm_ArgList[msg->sm_NumArgs - 1];
+    BPTR old = CurrentDir(arg->wa_Lock);
+    struct DiskObject* icon = GetDiskObject((STRPTR)arg->wa_Name);
+    CurrentDir(old);
+    if (icon)
+        s_toolTypes = (char**)icon->do_ToolTypes;
+    return icon;
+}
+
+static int run();
+
 int main()
 {
+    struct WBStartup* wbMsg = wbGetStartupMessage();
+    s_wb = wbMsg != 0;
     DOSBase = (struct DosLibrary*)OpenLibrary((CONST_STRPTR) "dos.library", 0);
-    if (!DOSBase)
-        return 20;
+    int rc = 20;
+    if (DOSBase) {
+        struct DiskObject* icon = wbIcon(wbMsg);
+        BPTR oldDir = 0;
+        bool changeDir = wbMsg && wbMsg->sm_NumArgs > 0 && wbMsg->sm_ArgList[0].wa_Lock;
+        if (changeDir)
+            oldDir = CurrentDir(wbMsg->sm_ArgList[0].wa_Lock);    // the tool's drawer
+        static char report[128];
+        if (pathArgument("REPORT=", report, sizeof report))
+            s_report = Open((CONST_STRPTR)report, MODE_NEWFILE);
+        rc = run();
+        if (s_report)
+            Close(s_report);
+        if (changeDir)
+            CurrentDir(oldDir);
+        if (icon)
+            FreeDiskObject(icon);
+        if (IconBase)
+            CloseLibrary(IconBase);
+        if (wbMsg && rc && s_first[0])
+            wbRequest(rc);
+        CloseLibrary((struct Library*)DOSBase);
+        DOSBase = 0;
+    }
+    wbReplyStartupMessage(wbMsg);       // strictly last
+    return rc;
+}
+
+static char s_verify[256];
+
+static int run()
+{
     int rc;
     const char* why = 0;
+    if (pathArgument("VERIFY=", s_verify, sizeof s_verify)) {
+        if (!atrLoad(s_verify, g_atr, why))
+            return fail(s_verify, why);
+        atrFree(g_atr);
+        out("AlleyCat: ");
+        out(s_verify);
+        out(" is the Alley Cat disk");
+        flush();
+        return 0;
+    }
     g_quitAfter = quitAfter();
+    // A missing volume in a path fails rather than asking for it.
+    struct Process* me = (struct Process*)FindTask(0);
+    APTR oldWindow = me->pr_WindowPtr;
+    me->pr_WindowPtr = (APTR)-1;
+    bool atr = atrLoad(kAtrName, g_atr, why);
+    me->pr_WindowPtr = oldWindow;
     rt_guest = (uint8_t*)AllocMem(0x10000, MEMF_ANY | MEMF_CLEAR);
     if (!rt_guest)
         rc = fail("the guest memory does not fit");
@@ -304,7 +475,7 @@ int main()
         rc = fail("the display's chip memory does not fit");
     else if (!audioAlloc())
         rc = fail("the sound's chip memory does not fit");
-    else if (!atrLoad(kAtrName, g_atr, why))
+    else if (!atr)
         rc = fail(kAtrName, why);
     else {
         polyInit();                     // RANDOM's table, before the guest runs (clock.cpp)
@@ -345,6 +516,5 @@ int main()
         FreeMem(rt_guest, 0x10000);
     if (s_console)
         Close(s_console);
-    CloseLibrary((struct Library*)DOSBase);
     return rc;
 }

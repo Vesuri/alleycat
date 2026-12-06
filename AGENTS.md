@@ -114,6 +114,7 @@ Copied from Secret Weapons of the Luftwaffe, as above.
 | `docs/m68k-core.md` | the host 68000 core: Unicorn's M68000 model, the 68000 checks it lacks, and their proof |
 | `docs/amiga-build.md` | the Amiga build: the framework copy, the entry, flags and link audit, the A500 setup, `run.sh`, `debug.sh`, `diag_run.sh` |
 | `docs/runtime.md` | the runtime: the ATR check, the guest memory, the OS cold start, SIOV, the entries and stops, the takeover, the boot check |
+| `docs/release.md` | the release: the archive, the WHDLoad slave, the installer, the Workbench start, their checks |
 
 ## Shared environment and knowledge
 
@@ -184,3 +185,9 @@ real video; and on the a1200-030 setup the joystick tape plays from the title's 
 the alley and quits, and the alley's bands, from the keeps, match atari800's frame and the
 real video ([Amiga build](docs/amiga-build.md),
 [runtime](docs/runtime.md)).
+`make whdload` assembles the WHDLoad slaves into `build/whdload/`, `make release` builds
+`dist/AlleyCat-$(cat VERSION).lha` from a clean tree (`tools/package_release.py`) and audits it
+(`make release-check`, `tools/check_release.py`), `make test-whdload` runs the game under WHDLoad
+(`tools/test_whdload.py`), and `make test-release-installer` the installer under Installer 43 and
+the installed icon's Workbench start, with plants (`tools/test_release_installer.py`)
+([release](docs/release.md)).

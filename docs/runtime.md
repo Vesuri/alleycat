@@ -50,8 +50,9 @@ show as atari800 shows them.
 
 ## The program
 
-1. **The ATR.** `main` opens `dos.library` and reads `AlleyCat.atr` from the current directory,
-   before it takes the machine (O8). Its SHA-256 must be the pinned one: the Makefile compiles
+1. **The ATR.** `main` opens `dos.library` and reads `AlleyCat.atr` from the current directory
+   (from Workbench, the tool's drawer: [release](release.md), "The Workbench start"), before
+   it takes the machine (O8). Its SHA-256 must be the pinned one: the Makefile compiles
    the digest in from `manifest/originals.sha256`, and only the digest is in the executable.
    A missing file or another disk is refused with a message and return code 20.
 2. **The guest memory.** 64 KB from `AllocMem` (`rt_guest`), addressed by generated code as
@@ -65,7 +66,9 @@ show as atari800 shows them.
 
 **Quitting.** The left mouse button quits: the VBI sees it and stops guest code (below). The
 argument `QUITAFTER=n` quits at the n-th vertical blank instead, for the checks; `amiga/run.sh`
-passes `ALLEYCAT_ARGS` as the arguments.
+passes `ALLEYCAT_ARGS` as the arguments. `REPORT=file` writes the output to that file, and
+`VERIFY=file` only checks that file against the pinned disk (0 or 20). From Workbench the
+arguments are the icon's tool types, and a refusal or a stop shows in a requester ([release](release.md)).
 
 ## Running guest code
 

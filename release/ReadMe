@@ -1,0 +1,142 @@
+ THIS PACKAGE COMES WITH ABSOLUTELY NO WARRANTY OF ANY KIND, EITHER EXPRESS OR
+ IMPLIED, STATUTORY OR OTHERWISE. THE ENTIRE RISK AS TO USE, RESULTS AND
+ PERFORMANCE OF THE PACKAGE IS ASSUMED BY YOU AND IF THE PACKAGE SHOULD PROVE
+ TO BE DEFECTIVE, YOU ASSUME THE ENTIRE COST OF ALL NECESSARY SERVICING,
+ REPAIR OR OTHER REMEDIATION.
+ UNDER NO CIRCUMSTANCES, CAN THE AUTHOR BE HELD RESPONSIBLE FOR ANY DAMAGE
+ CAUSED IN ANY USUAL, SPECIAL, OR ACCIDENTAL WAY, ALSO IF THE OWNER OR A THIRD
+ PARTY HAS BEEN POINTED AT SUCH POSSIBILITIES OF DAMAGE.
+
+ This install applies to "Alley Cat", an unofficial Amiga port of Bill
+ Williams' 1983 Atari 8-bit game, published by Synapse Software.
+
+ You are an alley cat. Climb the fences, the trash cans and the clotheslines
+ below the apartment building, and leap in through an open window. Each room
+ is a challenge of its own: the mice in the giant cheese, the sleeping dogs
+ and their bowls, the birdcage, the fishbowl with its electric eels, the
+ bookshelf. Win a room and you go on to the hearts screen, where Felicia
+ waits at the top.
+
+ The port runs the original game's own code, translated from the Atari's
+ 6502 to the Amiga's 68000, with the Atari's display, sound and input
+ recreated on the Amiga's custom chips. It is not an emulator, and no Atari
+ code or data comes with it: you need your own copy of the game's disk image.
+
+ THIS IS A PRE-ALPHA. It needs a fast Amiga, and it is not finished. Please
+ read "What to expect" before installing.
+
+
+ What to expect:
+ ---------------
+ What has been checked: the game's code, translated, was run step by step
+ against the original running in the atari800 emulator, and the port's
+ screens were compared with atari800's pixel by pixel: the loading screen,
+ the title, the alley, the rooms, the hearts screen and the messages
+ between them. In an emulated A1200 with a 50 MHz 68030, started from a
+ Shell, the game boots from the disk image and plays from the title into
+ the alley with a joystick, its title and alley matching atari800's
+ screens. Started from its icon and under WHDLoad, it boots and runs for
+ 30 seconds and quits.
+
+ What to expect when playing:
+ - Speed: the port needs a fast Amiga. It has been developed on an A1200
+   with a 50 MHz 68030. It does not reach full speed on an A500 yet.
+ - Unsupported paths: the port stops rather than guessing when the game
+   does something it does not support yet. Started with the Alley Cat
+   icon, a stop shows a requester with the reason; under WHDLoad the
+   requester says "Alley Cat stopped"; started from a Shell (cd to the
+   drawer's data, then AlleyCat), the Shell shows the reason. Please report
+   it with that line and what you were doing (see Contact).
+ - PAL and NTSC: the original is an NTSC game. On an NTSC Amiga the game and
+   its music run at the original's speed; on a PAL Amiga at 5/6 of it, as
+   on a PAL Atari.
+ - Machines: tested in an emulated A1200 with a 50 MHz 68030, not yet on a
+   real Amiga.
+
+
+ Requirements:
+ -------------
+ - A fast Amiga: developed and tested on an emulated A1200 with a 50 MHz
+   68030, Kickstart 3.1, 2 MB of Chip RAM and 8 MB of Fast RAM.
+ - The Alley Cat disk image (see Installation).
+ - For the Alley Cat (WHDLoad) icon: WHDLoad 17 or newer and a Kickstart 3.1
+   image with its .RTB file, "kick40068.A1200", "kick40068.A4000" or
+   "kick40063.A600", in "Devs:Kickstarts" or WHDCOMMON:. WHDLoad then
+   reserves 512 KB of Chip RAM and 1.5 MB of other memory (the Kickstart
+   image included), plus its own. The Alley Cat icon needs neither WHDLoad
+   nor a Kickstart image.
+
+
+ Installation:
+ -------------
+ The install does not include the original game. You need the Atari 8-bit
+ disk image of Alley Cat (Synapse Software, 1983, US release) as an ATR file:
+
+   Alley_Cat_1983_Synapse_Software_US_k_file.atr, 33040 bytes, SHA-256
+   36d0b662bb2b068a18c26d4f903438d549a4635c3251fcbe04d3c1ae427b24a6
+
+ Obtaining it is your responsibility and subject to the copyright of the
+ original work. Only this exact image works: the game checks it every time
+ it starts.
+
+ Run the Install icon and, when asked for the disk image, select the ATR
+ file. Its file name does not matter: the installer has the game check it,
+ then copies it to the game's drawer as "data/AlleyCat.atr". When updating
+ an existing installation, the installer offers to keep the disk image that
+ is already installed, and then does not ask for it again.
+
+ Installed, the "Alley Cat" drawer holds:
+   Alley Cat            starts the game directly
+   Alley Cat (WHDLoad)  starts it through WHDLoad
+   ReadMe               this file
+   AlleyCat.slave       the WHDLoad slave
+   data/AlleyCat        the game
+   data/AlleyCat.atr    your disk image
+
+
+ Starting:
+ ---------
+ Double-click Alley Cat, or Alley Cat (WHDLoad). From a Shell, cd to the
+ drawer's data drawer and run AlleyCat. If the disk image is missing or not
+ the supported one, the game says so and returns to Workbench or the Shell.
+
+
+ Controls:
+ ---------
+ - Joystick in port 2: move and jump, as on the Atari.
+ - Fire: starts the game from the title.
+ - F1, F2, F3: the Atari's START, SELECT and OPTION.
+ - Space: pause and resume.
+ - The rest of the keyboard is the Atari's, key for key.
+
+
+ Quitting:
+ ---------
+ The left mouse button quits the game, immediately and without
+ confirmation, at any point. Under WHDLoad, F10 (the QuitKey) quits too.
+
+
+ History:
+ --------
+ version 0.1 (06.12.2026):
+ - first pre-alpha release
+
+
+ Credits:
+ --------
+ Alley Cat was designed and programmed by Bill Williams and published by
+ Synapse Software in 1983.
+
+ Amiga port by Vesuri. This port is an unofficial, non-commercial fan
+ project, not affiliated with or endorsed by the original authors or
+ publishers.
+
+
+ Contact:
+ --------
+ Please report problems at the project's page:
+	https://github.com/Vesuri/alleycat
+
+ For the full WHDLoad package, other installs and updates refer to:
+	http://www.whdload.de/
+ or	aminet:dev/misc/whdload#?

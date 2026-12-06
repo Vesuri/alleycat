@@ -9,7 +9,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
         contracts gen gen-check test-m68k test-blocks test-host test-stress test-os test-pace test-present test-collide amiga \
-        test-amiga test-sound profile
+        test-amiga test-sound profile whdload release release-check test-whdload test-release-installer
 
 all: inspect
 
@@ -191,3 +191,29 @@ test-amiga: $(REFRUN) $(ATR)
 	bash tools/amiga_boot.sh
 	bash tools/amiga_play.sh
 	bash tools/amiga_alley.sh
+
+# The release (docs/release.md): the slaves into build/whdload/, the archive and its audit, the
+# game under WHDLoad, and the installer under Installer 43 with the installed icon's start.
+whdload:
+	$(MAKE) -C whdload all test memfree
+
+release-check:
+	. amiga/env.sh && python3 tools/check_release.py
+	. amiga/env.sh && python3 tools/check_release.py --plant
+
+test-whdload: amiga whdload
+	python3 tools/test_whdload.py quit noatr badatr
+
+test-release-installer: amiga whdload
+	python3 tools/test_release_installer.py
+	python3 tools/test_release_installer.py --sabotage
+
+# From a clean tree only: a clean build, the slave, dist/AlleyCat-$(VERSION).lha and its audit.
+release: $(REFRUN) $(ATR)
+	@git diff --quiet HEAD && test -z "$$(git status --porcelain --untracked-files=no)" || \
+		{ echo "release needs a clean tree: commit first"; exit 1; }
+	bash tools/translate.sh gen
+	cd amiga && . ./env.sh && $(MAKE) clean && $(MAKE)
+	$(MAKE) whdload
+	. amiga/env.sh && python3 tools/package_release.py
+	$(MAKE) release-check

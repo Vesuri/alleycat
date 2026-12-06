@@ -17,6 +17,9 @@ runs the fewest checks that cover it, and each check once.
 | `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga` |
 | `src/runtime/sound.cpp` | `make test-sound`, `make test-amiga` |
 | `src/runtime/chips.cpp`, `os.cpp`, `atr.cpp`, `labels.cpp`, `src/platform/amiga/` | `make test-amiga` |
+| `src/platform/amiga/main.cpp`'s Workbench start or arguments | also `make test-release-installer` (its `icon` modes) |
+| `whdload/` | `make test-whdload`, `make release-check` |
+| `release/`, `tools/package_release.py`, `tools/check_release.py` | `make release-check` on a fresh archive; `make test-release-installer` for `release/Install` |
 | `translator/`, `annotations/`, when every file `make gen` writes to `build/gen/` comes out the same | `make gen-check`; `make test-m68k` for a lowering change (its corpora do not go through the program) |
 | `translator/`, `annotations/`, when the program changes | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-stress`, `make test-amiga` |
 | `tests/m68k_host.py`'s delivery, monitor or stress run | `make test-host`, `make test-stress` |
@@ -65,6 +68,9 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-pace` | 2.4 min | |
 | `make test-os` | 36 s | |
 | `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup, and the alley's frame against atari800's there |
+| `make test-whdload` | 30 s | three WHDLoad runs on the a1200-030 setup, in warp |
+| `make test-release-installer` | 1.5 min | eight Installer runs and two Workbench starts (70 s), then four plants (19 s), one at a time, in warp |
+| `make release-check` | 5 s | |
 | `make profile` | 14 s | the title and alley scenes in warp |
 
 A plant stops at the first check that finds it, and a random-case test at its first failing

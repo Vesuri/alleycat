@@ -271,7 +271,3 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
       rebuilt at each wait's marks).
     - Accept: `make feasibility` with the measured runtime puts the title at the pass rate, or
       the owner accepts what remains.
-26. **Package.**
-    - A WHDLoad slave and an installer that copies the user's ATR.
-    - A release audit: no 64-byte block of the ATR, forwards or reversed, in any member, with
-      the Atari character set as the stated exception (O8, O9).

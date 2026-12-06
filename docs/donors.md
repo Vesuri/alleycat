@@ -1,6 +1,7 @@
 # Donors
 
-Alley Cat is built from two donors (owner decisions O3 and O4), pinned by commit in
+Alley Cat is built from two donors (owner decisions O3 and O4), and its release (O17) from the
+sibling ports' releases, pinned by commit in
 `manifest/donors.tsv`. Copy from the pinned commit, record each copied file and every local
 change in `docs/donor-changes.md` (created with the first copy), and check the donor's newer
 commits before copying. A generic fix goes back to AmigaXDev, not into a donor repo.
@@ -48,6 +49,17 @@ RoF's measured lessons for a generic model on the A500:
 - A `volatile` memory array costs 34 instead of 12 cycles per access.
 - Audio volume below 64 produces artefacts.
 - `__chip` initialisers are silently dropped.
+
+## The release: Secret Weapons of the Luftwaffe, Rescue on Fractalus and Revs
+
+The release ([release](release.md)) follows the sibling ports' releases at the pinned commits:
+
+| What | Where |
+|---|---|
+| The Kickstart 3.1 kickemu slave and its makefile | Secret Weapons of the Luftwaffe: `whdload/SwotlSlave.s`, `whdload/Makefile` |
+| The Installer script, the packager, the audit, the installer and WHDLoad tests | Secret Weapons of the Luftwaffe: `release/Install`, `tools/package_release.py`, `tools/check_release.py`, `tools/test_release_installer.py`, `tools/test_whdload.py` |
+| The Workbench start protocol and the install icons | Rescue on Fractalus: `src/main.cpp`; `whdload/RoF Install.info`, `whdload/RoF Install/` |
+| The retained version string, the refusal requester, the WHDLoad test's cache contract | Revs: `src/platform/amiga/version.s`, `PlatformAmiga.cpp` (`reportStartupFailure`), `tools/test_whdload.py` (`cache_policy`) |
 
 ## Static translator: Secret Weapons of the Luftwaffe
 

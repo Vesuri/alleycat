@@ -3,3 +3,4 @@ Rescue on Fractalus	406c39d824f77a541b7d7d0f39a606e054237f35	Atari 8-bit chip mo
 Secret Weapons of Luftwaffe	e664ec24861ac9e9358e4d7f1339622b54f11d78	static translator architecture, guardrails, phase gates, translator rules, runtime contracts
 X-Wing	0eec632f0abb8d7b11e8e27202151b476916c83b	the same translator copied and adapted for a second game: what generalised
 Wing Commander 2	f664b4e2e48a70c1da6c074ab1fb93a5b7c09202	the same translator copied and adapted for a third game: what generalised
+Revs	420cae76858b3804eb41f43c2ed6278027f82a1e	the release: the version string, the Workbench refusal requester, the WHDLoad test's cache check

@@ -1,0 +1,96 @@
+; Alley Cat installation. Commodore Installer V43 or newer (docs/release.md).
+; After Secret Weapons of the Luftwaffe's release/Install at e664ec2 (docs/donor-changes.md):
+; WHDLoad Install Template conventions. The executable is in this archive; the disk image is the
+; user's own, checked by the game itself (AlleyCat VERIFY=file) before it is copied. Two game
+; icons: Alley Cat starts the program directly, Alley Cat (WHDLoad) through the slave.
+; $VER: Install 0.1 (06.12.2026)
+(set @app-name "Alley Cat")
+(set #prefix "Alley Cat")
+(if (< @installer-version (* 43 65536))
+  (abort "This installation requires Amiga Installer 43 or newer."))
+(welcome)
+(set #source (pathonly @icon))
+(set @execute-dir #source)
+; Show the instructions before asking for the destination or the disk image.
+; WHDLoad's template falls back to More on systems without MultiView.
+(set #readme (tackon #source "ReadMe"))
+(if (exists #readme)
+  (if (<> 0 (run ("SYS:Utilities/MultiView \"%s\"" #readme)))
+    (run ("SYS:Utilities/More \"%s\"" #readme))))
+; WHDLoad and a Kickstart 3.1 image are needed only by the Alley Cat (WHDLoad) icon: told, not
+; refused, since the Alley Cat icon starts the game without them.
+(set #whdload 1)
+(if (<> 0 (run "cd SYS:\nWhich WHDLoad >NIL:"))
+  ((set #whdload 0)
+   (message "WHDLoad was not found in the command path. The Alley Cat icon starts the game without it; to use the Alley Cat (WHDLoad) icon, install WHDLoad 17 or newer (https://www.whdload.de/)." (all))))
+(set #kick-ready 0)
+(if (and (exists "Devs:Kickstarts/kick40068.A1200") (exists "Devs:Kickstarts/kick40068.A1200.RTB")) (set #kick-ready 1))
+(if (and (exists "Devs:Kickstarts/kick40068.A4000") (exists "Devs:Kickstarts/kick40068.A4000.RTB")) (set #kick-ready 1))
+(if (and (exists "Devs:Kickstarts/kick40063.A600") (exists "Devs:Kickstarts/kick40063.A600.RTB")) (set #kick-ready 1))
+(if (<> (getassign "WHDCOMMON") "")
+  ((if (and (exists "WHDCOMMON:kick40068.A1200") (exists "WHDCOMMON:kick40068.A1200.RTB")) (set #kick-ready 1))
+   (if (and (exists "WHDCOMMON:kick40068.A4000") (exists "WHDCOMMON:kick40068.A4000.RTB")) (set #kick-ready 1))
+   (if (and (exists "WHDCOMMON:kick40063.A600") (exists "WHDCOMMON:kick40063.A600.RTB")) (set #kick-ready 1))))
+(if (and #whdload (= #kick-ready 0))
+  (message "Alley Cat (WHDLoad) needs a Kickstart 3.1 image and its matching .RTB file in Devs:Kickstarts or WHDCOMMON:. See the ReadMe for the supported image names. The Alley Cat icon starts the game without them." (all)))
+(if (getenv "WHDLInstPath")
+  (set @default-dest (getenv "WHDLInstPath")))
+(set #parent
+  (askdir (prompt "Where should Alley Cat be installed? An \"Alley Cat\" drawer will be created here.")
+    (help "Choose a writable hard disk drawer with at least 500 KB free.")
+    (default @default-dest)))
+(run ("setenv WHDLInstPath \"%s\"\ncopy ENV:WHDLInstPath ENVARC:" #parent))
+(set #dest (tackon #parent #prefix))
+(set #data (tackon #dest "data"))
+(set #exe (tackon #source "AlleyCat"))
+(set #atr (tackon #data "AlleyCat.atr"))
+(if (exists #dest)
+  ((set #remove-existing
+     (askbool
+       (prompt ("The drawer \"%s\" already exists. Remove it before installing?" #dest))
+       (help "Remove deletes the whole Alley Cat drawer. Keep updates the program and keeps the installed disk image; you can then keep or replace it.")
+       (choices "Remove" "Keep") (default 0)))
+   (if #remove-existing
+     (delete #dest (all) (infos) (optional "force") (help @delete-help)))))
+(set #install-atr 1)
+(if (= (exists #atr) 1)
+  (set #install-atr
+    (askchoice
+      (prompt "The Alley Cat disk image is already installed. Use it or replace it?")
+      (help "Use existing keeps the installed disk image and does not ask for it. Replace asks for the disk image again.")
+      (choices "Use existing" "Replace") (default 0))))
+; The disk image: asked for until the game accepts it. The game compares its SHA-256 with the
+; one release it supports (the ReadMe's), and nothing is copied before it does.
+(if #install-atr
+  ((set #atr-prompt "Select your Alley Cat disk image: the Atari 8-bit ATR file named in the ReadMe.")
+   (set #atr-valid 0)
+   (while (= #atr-valid 0)
+     (set #atr-source
+       (askfile (prompt #atr-prompt)
+         (help "The disk image is not included. Its file name does not matter: it is installed as data/AlleyCat.atr. The game supports only the release whose SHA-256 the ReadMe gives.")
+         (default #source)))
+     (working "Checking the disk image...")
+     (if (= 0 (run ("\"%s\" VERIFY=\"%s\"" #exe #atr-source)))
+       (set #atr-valid 1)
+       (set #atr-prompt ("\"%s\" is not the Alley Cat disk image this version supports. Select the ATR file named in the ReadMe." #atr-source))))))
+(if (= (exists #dest) 0) (makedir #dest (infos) (help @makedir-help)))
+(if (= (exists #data) 0) (makedir #data (help @makedir-help)))
+(if #install-atr
+  (copyfiles (source #atr-source) (dest #data) (newname "AlleyCat.atr") (help @copyfiles-help)))
+(copyfiles (source #exe) (dest #data) (help @copyfiles-help))
+(copyfiles (source (tackon #source "AlleyCat.slave")) (dest #dest) (help @copyfiles-help))
+; Alley Cat starts the program directly: Workbench finds the default tool from the drawer, and
+; the program makes the tool's drawer, data/, current.
+(copyfiles (source (tackon #source "AlleyCat.inf")) (dest #dest) (newname "Alley Cat.info") (help @copyfiles-help))
+(tooltype (dest (tackon #dest "Alley Cat")) (setdefaulttool "data/AlleyCat") (setstack 16384) (noposition))
+(copyfiles (source (tackon #source "AlleyCat.inf")) (dest #dest) (newname "Alley Cat (WHDLoad).info") (help @copyfiles-help))
+(tooltype (dest (tackon #dest "Alley Cat (WHDLoad)")) (setdefaulttool "WHDLoad")
+  (settooltype "Slave" "AlleyCat.slave") (settooltype "PreLoad" "")
+  (setstack 16384) (noposition))
+(copyfiles (source (tackon #source "ReadMe")) (dest #dest) (infos) (help @copyfiles-help))
+; openwbobject was added after Installer 43; the template's version gate.
+(if (>= @installer-version (+ (* 44 65536) 10))
+  (openwbobject #dest))
+(set @default-dest #dest)
+(complete 100)
+(exit)

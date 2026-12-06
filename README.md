@@ -13,28 +13,38 @@ The port runs the original game's own code: its 6502 program is translated to 68
 and the Atari's display, sound and input are recreated on the Amiga's custom chips. It is
 not an emulator, and no Atari code or data ships with it.
 
-> **Work in progress.** The game boots from your disk image, plays from the title through the
-> alley and the rooms, with joystick and sound. It is not a finished release yet, and it is
-> still far too slow for an A500.
+> **Pre-alpha, version 0.1.** The game boots from your disk image, plays from the title
+> through the alley and the rooms, with joystick and sound. It is not finished, and it is still
+> far too slow for an A500.
 
 ## Requirements
 
-- A fast Amiga: developed and tested on an **A1200 with a 50 MHz 68030** (Kickstart 3.1,
-  2 MB Chip RAM, 8 MB Fast RAM)
+- A fast Amiga: developed and tested on an emulated **A1200 with a 50 MHz 68030**
+  (Kickstart 3.1, 2 MB Chip RAM, 8 MB Fast RAM)
 - The target is an **A500 with 1 MB**, which the port does not reach yet
 - PAL or NTSC: on an NTSC display the game and its music run at the original's speed; on PAL
   they run at 5/6 of it, as on a PAL Atari
 - Your own copy of the original disk image (below)
+- For the WHDLoad start: WHDLoad 17 or newer, and a Kickstart 3.1 image with its `.RTB` file
+  (`kick40068.A1200`, `kick40068.A4000` or `kick40063.A600`) in `Devs:Kickstarts`
 
-## How to run
+## Installing
 
-Put your disk image beside the `AlleyCat` executable as **`AlleyCat.atr`**, then start
-`AlleyCat` from Workbench, or from a Shell in that directory. The program checks the image
-before it takes over the display; a missing or different image ends it with AmigaDOS return
-code 20.
+Download `AlleyCat-0.1.lha` from the [releases](https://github.com/Vesuri/alleycat/releases),
+unpack it, and run the **Install** icon in the `Alley Cat Install` drawer. It shows the
+ReadMe, asks where to install, and asks for your disk image: the game itself checks the file,
+and the installer copies it into the game's drawer. The installed `Alley Cat` drawer has two
+icons:
 
-There is no release archive yet: build the executable yourself (below). On an emulator, point a
-hard drive at the folder containing `AlleyCat` and run it from there.
+| Icon | Starts |
+|---|---|
+| **Alley Cat** | the game directly, from Workbench |
+| **Alley Cat (WHDLoad)** | the game under WHDLoad |
+
+From a Shell, `cd` to the drawer's `data` drawer and run `AlleyCat`. Without the installer, put
+your disk image beside the `AlleyCat` executable as **`AlleyCat.atr`**. The program checks the
+image before it takes over the display. A missing or different image ends it with a message (a
+requester from Workbench) and AmigaDOS return code 20.
 
 ### The disk image
 
@@ -62,6 +72,7 @@ Obtaining the image is your responsibility and subject to the copyright of the o
 | **F1** / **F2** / **F3** | The Atari's START / SELECT / OPTION |
 | **Space** | Pause / resume |
 | **Left mouse button** | Quit — ⚠ immediately, with no confirmation, at any point |
+| **F10** | Quit, under WHDLoad |
 
 The rest of the keyboard is the Atari's, key for key.
 
@@ -77,7 +88,8 @@ make amiga     # amiga/out/AlleyCat
 ```
 
 `AMIGA_SETUP=a1200-030 amiga/run.sh` runs the build under FS-UAE, with the disk image from
-`ref/`.
+`ref/` (`NTSC=1` for an NTSC Amiga). `make release` builds the release archive,
+`dist/AlleyCat-0.1.lha`, from a clean tree.
 
 ## How it was done
 
