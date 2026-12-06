@@ -108,6 +108,12 @@ static void report(uint16_t kind)
     out(" vblanks=");
     outHex(g_vbiCount, 8);
     flush();
+    // the display's standard (Takeover.cpp): the presenter's top line and the frame's lines
+    out(g_ntsc ? "AlleyCat: display: ntsc top=" : "AlleyCat: display: pal top=");
+    outHex(g_presentTop, 4);
+    out(" lines=");
+    outHex(g_frameLines, 4);
+    flush();
     // the pacing (T16): waits, spins and dropped lag per row (alley, rooms, title)
     out("AlleyCat: pace: guest=");
     outHex(g_guest.cyc, 8);

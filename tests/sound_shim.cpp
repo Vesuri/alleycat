@@ -79,6 +79,8 @@ uint32_t sound_divider(const uint8_t* regs, int c)
 }
 
 uint16_t sound_period(uint32_t ticks) { return soundPeriod(ticks); }
+uint16_t sound_beat_period(uint32_t ticks, uint16_t windows) { return beatPeriod(ticks, windows); }
+void sound_set_ntsc(int ntsc) { g_soundNtsc = (uint8_t)ntsc; }
 
 void sound_stats(uint32_t* out)
 {

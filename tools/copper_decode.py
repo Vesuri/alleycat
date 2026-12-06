@@ -13,7 +13,8 @@ delays the odd planes' data by its bits 0-3 and the even planes' by bits 4-7, fr
 MOVE takes effect; the delayed pixels before a line's data are 0 (INFERRED: the shifter has
 emptied since the last line's last word, which the presenter keeps 0).
 The result is the 384 x 240 frame atari800 writes, as 12-bit OCS colours and as colour indexes:
-Atari scanline s (8-247) is Amiga line 44 + s - 8, and the 336-pixel display window is frame x
+Atari scanline s (8-247) is Amiga line top + s - 8 (top DIWSTRT's line: 44 on PAL, 22 on NTSC),
+and the 336-pixel display window is frame x
 24-359, 42 bytes a plane a line; outside it, the border shows COLOR00.
 
 Used by tests/present_diff.py on the host model and by tools/amiga_present_check.py on the A500's
@@ -21,7 +22,10 @@ chip memory, through a `read(address, length)` of chip memory.
 """
 
 W, H = 384, 240
-TOP = 44                    # the Amiga line of frame row 0
+# the Amiga line of frame row 0 by the display's standard (DIWSTRT's line, runtime.h's
+# kPresentTopPal and kPresentTopNtsc), and the line by which sprite DMA has read the first control
+# words there (the vertical blank's end)
+TOPS = {44: 25, 22: 20}
 X0 = 24                     # the frame x of the display window's first pixel
 WIDTH = 336                 # the window's pixels
 ROW = WIDTH // 8            # a plane's bytes a line
@@ -38,7 +42,6 @@ KNOWN = {DIWSTRT, DIWSTOP, DDFSTRT, DDFSTOP, BPLCON0, BPLCON1, BPLCON2, BPLCON3,
          INTREQ}
 KNOWN |= {BPLPT + i for i in range(24)} | {COLOR00 + 2 * i for i in range(32)}
 KNOWN |= {SPRPT + 2 * i for i in range(16)} | {SPRPOS + 8 * n for n in range(8)}
-SPRITE_FETCH = 25           # the Amiga line by which sprite DMA has read the first control words
 
 
 class DecodeError(Exception):
@@ -84,7 +87,7 @@ def copper(read, start, limit=8192):
     raise DecodeError("no end of the copper list")
 
 
-def sprite_lines(read, ptr, moves_pos, n):
+def sprite_lines(read, ptr, moves_pos, n, SPRITE_FETCH):
     """Sprite n's DMA from its pointer: {Amiga line: (HSTART, DATA, DATB)}, with the SPRxPOS
     moves (line, value) applied from their line."""
     out = {}
@@ -125,6 +128,11 @@ def frame(read, start):
     by_line = {}
     for line, reg, v in moves:
         by_line.setdefault(line, []).append((reg, v))
+    diw = [v for line, reg, v in moves if reg == DIWSTRT]
+    TOP = diw[0] >> 8 if diw else None
+    if TOP not in TOPS:
+        raise DecodeError(f"DIWSTRT {diw[:1]}: the display's top is neither PAL's nor NTSC's")
+    SPRITE_FETCH = TOPS[TOP]
     for line in sorted(k for k in by_line if k < TOP):
         for reg, v in by_line[line]:
             regs[reg] = v
@@ -145,7 +153,7 @@ def frame(read, start):
         if hi not in regs or lo not in regs:
             raise DecodeError(f"sprite {n}: no pointer")
         mp = [(line, v) for line, reg, v in moves if reg == SPRPOS + 8 * n]
-        sprites.append(sprite_lines(read, regs[hi] << 16 | regs[lo], mp, n))
+        sprites.append(sprite_lines(read, regs[hi] << 16 | regs[lo], mp, n, SPRITE_FETCH))
     if regs.get(BPLCON2) != 0x0024:
         raise DecodeError(f"BPLCON2 {regs.get(BPLCON2)}: the sprites' priority is not $0024")
     rgb, index, cover, playfield = [], [], [], []

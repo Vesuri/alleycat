@@ -231,8 +231,14 @@ const char* soundUpdate(const uint8_t* pokey, SoundVoice v[kSoundChannels], uint
 // A channel's divider in machine ticks, as POKEY counts it (the pair's AUDF for a joined high
 // half), and whether it runs at 1.79 MHz.
 uint32_t soundDivider(const uint8_t* pokey, int ch, bool& fast);
-// The Paula period of `ticks` machine ticks: round(ticks x 3546895 / 1789772.5); 0 past 33,069.
+// The Paula period of `ticks` machine ticks: round(ticks x 3546895 / 1789772.5), 0 past 33,069;
+// on an NTSC display (g_soundNtsc, the platform's, set before the sound starts) 2 x ticks, 0 past
+// 32,767.
 uint16_t soundPeriod(uint32_t ticks);
+// The Paula period of `windows` windows over `ticks` machine ticks: round(ticks x 3546895 /
+// 1789772.5 / windows), on NTSC round(2 x ticks / windows).
+uint16_t beatPeriod(uint32_t ticks, uint16_t windows);
+extern uint8_t g_soundNtsc;
 
 // ---- guest time (clock.cpp, docs/translator-design.md T16) --------------------------------
 // NTSC machine cycles: an integer and a 16-bit fraction.
@@ -292,11 +298,16 @@ extern "C" uint8_t g_inVbi;
 extern "C" uint8_t g_inDli;
 
 // ---- the presenter (present.cpp, docs/runtime.md "The presenter") --------------------------
-// Atari scanlines 8-247 as Amiga lines 44-283, one slot of three 42-byte bitplanes each: Atari
-// pixels 24-359 (frame x), the normal playfield's 32-351 in bytes 1-40.
+// Atari scanlines 8-247 as Amiga lines g_presentTop to g_presentTop + 239, one slot of three
+// 42-byte bitplanes each: Atari pixels 24-359 (frame x), the normal playfield's 32-351 in bytes
+// 1-40. The top is the display's (the platform sets it before the first frame): on PAL line 44,
+// lines 44-283; on NTSC line 22, lines 22-261 (line 262, its last, does not show; the screens show nothing on Atari
+// scanlines 8-30, MEASURED on every reference frame state, and sprite DMA has fetched its control
+// words by line 20).
 const int kPresentFirst = 8;
 const int kPresentLines = 240;
-const int kPresentTop = 44;
+const uint16_t kPresentTopPal = 44, kPresentTopNtsc = 22;
+extern uint16_t g_presentTop;
 const int kPresentBytes = 42;
 const int kPresentPlane = kPresentLines * kPresentBytes;
 // The colours the copper sets: 0 COLBK, 1-4 COLPF0-3, 5 mode 2's foreground (the playfield's

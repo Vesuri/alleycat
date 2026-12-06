@@ -5,8 +5,13 @@
 
 #include "runtime.h"
 
-// Real vertical blanks since the takeover (50 Hz PAL).
+// Real vertical blanks since the takeover (50 Hz PAL, 60 Hz NTSC).
 extern volatile uint32_t g_vbiCount;
+// The display's standard, from graphics.library at the takeover: NTSC (else PAL), and its frame's
+// lines without interlace, 263 or 313. takeover() sets the presenter's top and the sound's
+// periods by it.
+extern bool g_ntsc;
+extern uint16_t g_frameLines;
 // Quit at this many vertical blanks (main's QUITAFTER argument); 0 for never.
 extern uint32_t g_quitAfter;
 // DLIs delivered (VbiDelivery.cpp).

@@ -28,6 +28,7 @@
 
 SoundTarget g_sound;
 SoundStats g_soundStats;
+uint8_t g_soundNtsc = 0;
 
 namespace {
 
@@ -50,9 +51,11 @@ const uint16_t kInvSqrt[64] = {
     40, 39,  39,  38,  38,  37,  37,  37, 36, 36, 36, 35, 35, 35, 34, 34, 34, 33, 33, 33, 33,
     32};
 
-// The fewest machine ticks a Paula sample covers: soundPeriod(63) = 125, Paula's fastest is 124.
+// The fewest machine ticks a Paula sample covers: soundPeriod(63) = 125 (126 on NTSC), Paula's
+// fastest is 124.
 const uint32_t kMinWindow = 63;
-const uint32_t kMaxWindow = 33069;      // soundPeriod's 65535
+// The most a Paula period holds, 65535: 33,069 ticks on PAL, 32,767 on NTSC
+inline uint32_t maxWindow() { return g_soundNtsc ? 32767 : 33069; }
 // The events a loop settles over before its samples: a whole round of poly5's gate and more
 const uint16_t kSettle = 31;
 // The most windows a rendered loop holds (O13): past them, a beat loop. The A500's render time
@@ -419,10 +422,14 @@ void beatOf(uint32_t d, uint32_t dc, uint32_t w, uint16_t round, Beat& b)
     }
 }
 
+}  // namespace
+
 // The Paula period of `windows` windows over `ticks` machine ticks: round(ticks x 3546895 /
-// 1789772.5 / windows), in 16.16 as soundPeriod's ratio.
+// 1789772.5 / windows), in 16.16 as soundPeriod's ratio; on NTSC round(2 x ticks / windows).
 uint16_t beatPeriod(uint32_t ticks, uint16_t windows)
 {
+    if (g_soundNtsc)
+        return (uint16_t)div32(2 * ticks + windows / 2, windows);
     uint32_t r;
     uint32_t q = div32(ticks, windows, r);
     uint32_t f = mul16((uint16_t)q, 64340) + (mul16((uint16_t)q, 29935) >> 16) +
@@ -430,6 +437,9 @@ uint16_t beatPeriod(uint32_t ticks, uint16_t windows)
                        windows);
     return (uint16_t)(q + ((f + 32768) >> 16));
 }
+
+namespace {
+
 
 // One event a sample (no filter, at Paula's rate or below): `n` samples of the output after
 // events `first` on, into `out`.
@@ -500,11 +510,14 @@ void soundWrite(uint32_t t, uint8_t ch, uint8_t audc)
 
 // The Paula period of `ticks` machine ticks, round(ticks x 3546895 / 1789772.5): the ratio is
 // 1 + (64340 + 29935 / 65536) / 65536, within 2e-10, so every window's period is the nearest.
+// On NTSC Paula's clock, 3,579,545 Hz, is POKEY's 1,789,772.5 Hz twice: 2 x ticks, exact.
 uint16_t soundPeriod(uint32_t ticks)
 {
-    if (!ticks || ticks > kMaxWindow)
+    if (!ticks || ticks > maxWindow())
         return 0;
     uint16_t t = (uint16_t)ticks;
+    if (g_soundNtsc)
+        return (uint16_t)(t + t);
     return (uint16_t)(t + ((mul16(t, 64340) + (mul16(t, 29935) >> 16) + 32768) >> 16));
 }
 
@@ -645,8 +658,8 @@ const char* render(int c, const Key& k, SoundVoice& v)
         w += g;
         m++;
     }
-    if (w > kMaxWindow)
-        return "sound: a period beyond Paula's (a divider of more than 33,069 ticks)";
+    if (w > maxWindow())
+        return "sound: a period beyond Paula's (a divider longer than its longest period)";
     v.m = m;
     v.window = w;
     v.start = 0;
@@ -724,8 +737,8 @@ const char* render(int c, const Key& k, SoundVoice& v)
         beatOf(k.d, k.dc, w, 0, bt);
         uint32_t r;
         uint32_t q = div32(bt.t, bt.n, r);
-        if (q > kMaxWindow)
-            return "sound: a period beyond Paula's (a beat loop's window of more than 33,069 ticks)";
+        if (q > maxWindow())
+            return "sound: a period beyond Paula's (a beat loop's window longer than its longest period)";
         hpPureRun((uint16_t)k.d, (uint16_t)k.dc, bt.t0, (uint16_t)q, (uint16_t)r, bt.n, b, bt.n);
         g_soundStats.rendered += bt.n;
         return beatVoice(v, bt);
@@ -759,8 +772,8 @@ const char* render(int c, const Key& k, SoundVoice& v)
     beatOf(k.d, k.dc, w, isNoise(kind) ? 1 : (uint16_t)mul16(q4, q5), bt);
     uint32_t r;
     uint32_t q = div32(bt.t, bt.n, r);
-    if (q > kMaxWindow)
-        return "sound: a period beyond Paula's (a beat loop's window of more than 33,069 ticks)";
+    if (q > maxWindow())
+        return "sound: a period beyond Paula's (a beat loop's window longer than its longest period)";
     // run to t0 as one window, then the loop's windows
     gen.q = q;
     gen.r = r;

@@ -20,6 +20,8 @@
 #include "Takeover.h"
 
 struct GfxBase* GfxBase = 0;
+bool g_ntsc = false;
+uint16_t g_frameLines = 313;
 
 volatile uint32_t g_vbiCount = 0;
 
@@ -86,6 +88,10 @@ bool takeover()
     GfxBase = (struct GfxBase*)OpenLibrary((CONST_STRPTR) "graphics.library", 0);
     if (!GfxBase)
         return false;
+    g_ntsc = !(GfxBase->DisplayFlags & PAL);
+    g_frameLines = g_ntsc ? 263 : 313;
+    g_presentTop = g_ntsc ? kPresentTopNtsc : kPresentTopPal;
+    g_soundNtsc = g_ntsc;
     s_savedView = GfxBase->ActiView;
     s_osCopperList = (uint32_t*)GfxBase->copinit;
     s_savedDmacon = AmigaHardware::enabledDMAChannels();

@@ -22,7 +22,8 @@ not an emulator, and no Atari code or data ships with it.
 - A fast Amiga: developed and tested on an **A1200 with a 50 MHz 68030** (Kickstart 3.1,
   2 MB Chip RAM, 8 MB Fast RAM)
 - The target is an **A500 with 1 MB**, which the port does not reach yet
-- PAL
+- PAL or NTSC: on an NTSC display the game and its music run at the original's speed; on PAL
+  they run at 5/6 of it, as on a PAL Atari
 - Your own copy of the original disk image (below)
 
 ## How to run

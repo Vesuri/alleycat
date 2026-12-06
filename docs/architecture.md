@@ -38,8 +38,10 @@ pixels per colour clock:
 
 The original is NTSC. It is paced by main-loop passes in CPU time, and only its sound, RTCLOK
 and one collision read follow the VBI ([source inventory](source-inventory.md), "CPU budget").
-O6: the runtime paces the passes by a guest cycle clock, an NTSC frame's passes each 50 Hz frame,
-waiting at the delay loops, and the VBI-paced part runs at 50 Hz as on a PAL Atari.
+O6: the runtime paces the passes by a guest cycle clock, an NTSC frame's passes each displayed
+frame, waiting at the delay loops, and the VBI-paced part follows the display: 50 Hz on PAL, as
+on a PAL Atari, and 60 Hz on NTSC, the original's speed. On NTSC the display starts at line 22
+and Paula's clock is POKEY's twice.
 
 ## Runtime surfaces
 

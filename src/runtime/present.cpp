@@ -84,6 +84,7 @@
 extern "C" uint8_t rt_chip_latch[0x50] __attribute__((aligned(2)));
 
 PresentTarget g_present = {};
+uint16_t g_presentTop = kPresentTopPal;
 // amiga/boot.gdb reads the lists' planes, copper and sprites at these offsets (32-bit pointers)
 static_assert(sizeof(void*) != 4 || (offsetof(PresentTarget, listPlanesChip) == 16 &&
                                      offsetof(PresentTarget, copperChip) == 40 &&
@@ -2036,14 +2037,14 @@ const char* buildSprites(int list)
         for (int c = 0; c < 3; c++)
             if (colours[sp] & (1 << c))
                 s_care = (uint16_t)(s_care | kSpriteCare[sp][c]);
-    // each block's control words: from Amiga line kPresentTop to the display's end, at the
+    // each block's control words: from Amiga line g_presentTop to the display's end, at the
     // HSTART of its first line with data
-    const uint16_t vstop = kPresentTop + kPresentLines;
+    const uint16_t vstop = g_presentTop + kPresentLines;
     for (int sp = 0; sp < kPresentSprites; sp++) {
         uint16_t h = first[sp] == 0xFFFF ? 0 : first[sp];
         uint16_t* blk = blocks + sp * kPresentSpriteWords;
-        blk[0] = (uint16_t)((kPresentTop << 8) | ((h >> 1) & 0xFF));
-        blk[1] = (uint16_t)(((vstop & 0xFF) << 8) | ((kPresentTop >> 8) << 2) | ((vstop >> 8) << 1) |
+        blk[0] = (uint16_t)((g_presentTop << 8) | ((h >> 1) & 0xFF));
+        blk[1] = (uint16_t)(((vstop & 0xFF) << 8) | ((g_presentTop >> 8) << 2) | ((vstop >> 8) << 1) |
                             (h & 1));
         blk[kPresentSpriteWords - 2] = 0;
         blk[kPresentSpriteWords - 1] = 0;
@@ -2145,14 +2146,14 @@ int s_moves;            // the MOVEs since that WAIT
 
 void countMoves()
 {
-    if (s_copLine >= kPresentTop && s_moves > g_presentStats.lineMoves)
+    if (s_copLine >= g_presentTop && s_moves > g_presentStats.lineMoves)
         g_presentStats.lineMoves = (uint16_t)s_moves;
 }
 
-// WAIT for the start of Atari scanline s (Amiga line kPresentTop + s - 8)
+// WAIT for the start of Atari scanline s (Amiga line g_presentTop + s - 8)
 void waitLine(int s)
 {
-    int v = kPresentTop + s - kPresentFirst;
+    int v = g_presentTop + s - kPresentFirst;
     if (v == s_copLine)
         return;
     countMoves();
@@ -2287,8 +2288,8 @@ const char* emitCopper(int list, bool on)
     s_moves = 0;
     g_presentStats.changes = 0;
     g_presentStats.lineMoves = 0;
-    MOVE(kDiwstrt, (kPresentTop << 8) | 0x81);
-    MOVE(kDiwstop, ((kPresentTop + kPresentLines) & 0xFF) << 8 | (kWindowStop & 0xFF));
+    MOVE(kDiwstrt, (g_presentTop << 8) | 0x81);
+    MOVE(kDiwstop, ((g_presentTop + kPresentLines) & 0xFF) << 8 | (kWindowStop & 0xFF));
     MOVE(kDdfstrt, 0x0038);
     MOVE(kDdfstop, 0x00D8);
     // ECSENA, and BPLCON3's BRDRBLNK (PF2OF at its reset value): on ECS and AGA the border is
@@ -2343,7 +2344,7 @@ const char* emitCopper(int list, bool on)
         if (np == s) {
             for (; j < s_npos && s_pos[j].line == s; j++) {
                 waitLine(s);
-                MOVE(kSpr0pos + 8 * s_pos[j].sprite, (kPresentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
+                MOVE(kSpr0pos + 8 * s_pos[j].sprite, (g_presentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
             }
             np = j < s_npos ? s_pos[j].line : kLast;
         }

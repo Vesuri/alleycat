@@ -97,6 +97,9 @@ Kickstart 3.1, which boots directory drives.
 | `./debug.sh [script.gdb]` | the gdb stub and `m68k-amiga-elf-gdb` on the ELF; with a script, gdb runs it after connecting and the script's `quit` status is the exit status. The emulator is stopped on exit |
 | `./diag_run.sh [SECONDS]` | headless, gdb running `$GDBSCRIPT` (default `boot.gdb`) in the background into `.run/gdb-out.log`; the deadline (default 30 s) is a ceiling, not a success. `DRIVER` names a command to run instead of gdb, with `DEBUG_PORT`, `ALLEYCAT_RUN`, `ALLEYCAT_ELF` and `GDB` in its environment (`tools/a500_tape.py`); `JOY1_DEVICE` is the FS-UAE device in joystick port 1 (default none; `keyboard` lets the harness's `JOY2_` input drive it) |
 
+`NTSC=1` runs any of them on an NTSC Amiga (the shared FS-UAE launcher's NTSC timing); the
+runtime takes the standard from graphics.library at the takeover.
+
 They follow Rescue on Fractalus's, whose `diag_run.sh` is the A500 template, on the shared
 launcher. Each starts only its own emulator, records it, and stops only that one. A run's
 work directory is `FSUAE_RUN` (default `.run`), relative to `amiga/`.

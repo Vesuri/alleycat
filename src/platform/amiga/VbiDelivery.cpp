@@ -43,7 +43,7 @@ static const uint16_t kPokey = 0x20;    // AUDF1's latch: AUDF1, AUDC1 ... AUDC4
 // The voices Paula plays (Audio.cpp).
 static SoundVoice s_voices[kSoundChannels];
 
-// VPOSR and VHPOSR: the beam's line, 0-312.
+// VPOSR and VHPOSR: the beam's line, 0-312 (0-262 on NTSC).
 static inline uint16_t beamLine()
 {
     uint32_t vp = *(volatile uint32_t*)0xDFF004;
@@ -80,7 +80,7 @@ extern "C" int rt_vbi_service()
     uint16_t c0 = beamLine();
     const char* why = collideFrame();
     uint16_t c1 = beamLine();
-    g_collideStats.frameLines = (uint16_t)(c1 >= c0 ? c1 - c0 : c1 + 313 - c0);
+    g_collideStats.frameLines = (uint16_t)(c1 >= c0 ? c1 - c0 : c1 + g_frameLines - c0);
     if (g_collideStats.frameLines > g_collideStats.maxFrameLines)
         g_collideStats.maxFrameLines = g_collideStats.frameLines;
     if (why)
@@ -145,7 +145,7 @@ extern "C" int rt_vbi_present()
         if (changed)
             audioFlush(s_voices, changed);
         uint16_t s1 = beamLine();
-        g_soundStats.lines = (uint16_t)(s1 >= s0 ? s1 - s0 : s1 + 313 - s0);
+        g_soundStats.lines = (uint16_t)(s1 >= s0 ? s1 - s0 : s1 + g_frameLines - s0);
         if (g_soundStats.lines > g_soundStats.maxLines)
             g_soundStats.maxLines = g_soundStats.lines;
     }
@@ -173,7 +173,7 @@ extern "C" int rt_vbi_present()
     uint8_t t1 = todFrames();
     // the frames from CIA-A's TOD, which counts every vertical sync, the VBI masked or not
     int frames = (uint8_t)(t1 - t0) - (v1 < v0 ? 1 : 0);
-    g_presentStats.lines = (uint16_t)(frames * 313 + (v1 >= v0 ? v1 - v0 : v1 + 313 - v0));
+    g_presentStats.lines = (uint16_t)(frames * g_frameLines + (v1 >= v0 ? v1 - v0 : v1 + g_frameLines - v0));
     if (g_presentStats.lines > g_presentStats.maxLines)
         g_presentStats.maxLines = g_presentStats.lines;
     if (g_presentStats.built) {

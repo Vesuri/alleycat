@@ -205,8 +205,8 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM 
 ## Pacing
 
 T16 and O10 ([translator design](translator-design.md), [design](design.md)): main code runs at
-the original's NTSC cycle time, an NTSC frame each 50 Hz frame, and the runtime waits at the
-delay loops. `clock.cpp` holds the
+the original's NTSC cycle time, an NTSC frame each displayed frame (50 Hz on PAL, 60 Hz on NTSC:
+O6), and the runtime waits at the delay loops. `clock.cpp` holds the
 policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 
 - **Guest time** is NTSC machine cycles, a 32-bit count and a 16-bit fraction: `g_guest + (a5 −
@@ -220,9 +220,13 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   current one). The clock's entries mask the VBI while they read `a5` and `g_guest` in main code;
   in a handler they leave INTENA as it is (`make test-pace`, below).
 - **Real time** is the vertical blanks counted since the takeover × one NTSC frame (29,868
-  machine cycles: O6 runs an NTSC frame each PAL frame), plus the beam's position, a colour
-  clock 29,868 / 71,051 of a cycle (rounded down, so the frame's last stays short of the next). A VERTB pending but not yet
-  counted counts once the beam is in the new frame's first half.
+  machine cycles: O6 runs an NTSC frame each displayed frame), plus the beam's position, a
+  colour clock 29,868 / 71,051 of a cycle on PAL (313 lines of 227) and 29,868 / 59,833 on NTSC
+  (263 lines of 227 and every other line's one more), rounded down, so the frame's last stays
+  short of the next. A VERTB pending but not yet counted counts once the beam is in the new
+  frame's first half. The standard is graphics.library's (`DisplayFlags`) at the takeover,
+  which sets real time's frame, the presenter's top line and the sound's periods by it; the
+  report's `display` line gives it.
 - **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
 - **WSYNC**: guest time moves to the next line's start.
 - **RANDOM**: POKEY's 17-bit polynomial at the guest time, atari800's table and read
@@ -562,7 +566,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   planes of their own in any memory, and a list built takes the slots converted since its last
   build, `copyPlanes`, before it shows, so the planes on show are never written: the scrolled
   bytes and BPLCON1's delay change together, at the vertical blank), one 42-byte slot per Atari scanline 8–247 at Amiga
-  line 44 + s − 8 covering frame x 24–359 (atari800's frame holds 0 outside it, MEASURED), a
+  line top + s − 8 (the top 44 on PAL; 22 on NTSC, whose frame's last line, 262, does not show:
+  every reference frame state shows nothing on scanlines 8–30, and sprite DMA has its control
+  words by line 20) covering frame x 24–359 (atari800's frame holds 0 outside it, MEASURED), a
   modulo of 0, BPLCON0 `$3201`, the window from DIWSTRT `$81` to DIWSTOP `$..D1`. The colour
   indexes: 0 COLBK (the border too on the A500's OCS; ECSENA and BPLCON3's BRDRBLNK, `$0C20`,
   blank it on ECS and AGA, O15), 1–4 COLPF0–3, 5 mode 2's foreground (COLPF2's hue, COLPF1's luminance), through
@@ -607,7 +613,7 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   4–7 is always free. HPOS h is HSTART 2h + 32 (AmigaXDev's
   "HSTART is $80 + x" with DIWSTRT `$81`, frame x 2(h − 32)); an object past the window's right
   edge is not shown. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
-  from Amiga line 44 to 284; the lines last written are cleared at the next build into that
+  from Amiga line top to top + 240; the lines last written are cleared at the next build into that
   list. A sprite's new HSTART takes effect by a copper MOVE to SPRxPOS at the first line it
   shows there. A list's sprites are kept, not built (the report's `sprites-kept`), while what
   they come from is the last build's into that list: the top's and the bands' DMACTL, GRACTL,
@@ -1028,7 +1034,8 @@ changes](donor-changes.md)). It is shared with the host model.
   round(127 × (2 × ticks high − W) / W). W is the smallest multiple of the channel's divider
   (with a filter, the greatest common divisor of the two dividers) of 63 ticks or more; its
   Paula period is round(W × 3546895 / 1789772.5), the nearest every time (`soundPeriod`), 125
-  at the fewest against Paula's 124.
+  at the fewest against Paula's 124; on an NTSC display 2 × W, exact (Paula's clock, 3,579,545
+  Hz, is POKEY's twice), 126 at the fewest.
 - **The shapes:**
   - a pure tone (AUDC `$A0`/`$E0`) at Paula's rate or below: two samples, its volume baked in
     at AUDxVOL 64, as the donor's (Paula's lower volumes put a PWM raster on every edge);
@@ -1046,7 +1053,9 @@ changes](donor-changes.md)). It is shared with the host model.
   twice the window up to 4 × 128 windows, the one whose distance to a multiple of the other (its
   slip) is least, then whose windows are narrowest; at most 128 windows of floor((i + 1) T / N)
   − floor(i T / N) ticks; from the slower's event whose phase against the other is nearest half
-  its divider; played at round(T × 3546895 / 1789772.5 / N). A pure tone through the filter
+  its divider; played at round(T × 3546895 / 1789772.5 / N) (on NTSC round(2T / N)), the
+  nearest but within 10⁻⁴ of a half, where the 16.16 ratio's truncation may give the other
+  neighbour. A pure tone through the filter
   has its own path: its level is the parity of the channel's events since the clock's last.
   A filtered noise or poly distortion is at most 128 windows from the 32nd event over its poly
   round (15, 31 or 465 events) where that fits in four times their width, looped: its sequence,
@@ -1083,8 +1092,9 @@ changes](donor-changes.md)). It is shared with the host model.
   channels, sized from the slowest long outgoing loop; one with the same waveform takes its
   period and volume live. A stream after a stream is queued live: Paula takes the new AUDxLC
   and AUDxLEN at its loop's end, so each frame's stream plays whole, at least once. A stream
-  lasts one NTSC frame at most, less than the PAL frame, so the buffer the next is built into
-  has given way to its successor by then.
+  lasts one NTSC frame at most, less than the Amiga's frame (the PAL frame, and the NTSC frame,
+  16.715 ms against the Atari's 16.688), so the buffer the next is built into has given way to
+  its successor by then.
 
 `make test-sound` (`tools/sound_check.sh`):
 
@@ -1092,7 +1102,9 @@ changes](donor-changes.md)). It is shared with the host model.
    `config.h` and stepped tick by tick (`tests/pokey_oracle.c`); `sound.cpp` built for the host
    with `tests/sound_shim.cpp`.
 2. `tests/sound_divider.c`: `soundDivider` against the engine's divider for every AUDCTL, AUDF
-   pair and channel, 67,108,864 cases, and every window's period the nearest.
+   pair and channel, 67,108,864 cases, every window's period the nearest, and on NTSC exactly
+   twice the window, none past 32,767; every beat loop's period of 1–128 windows on both
+   standards.
 3. `tests/sound_diff.py sweep`: every AUDF of each distortion on each channel at 64 kHz, 15 kHz
    and 1.79 MHz, and the filtered channels against a set of clock dividers, 40,128 states; the
    model's stops counted.
@@ -1115,7 +1127,7 @@ changes](donor-changes.md)). It is shared with the host model.
    frames, 400 random frames (sparse and dense writes, past 512 a frame, at windows' edges,
    short frames, past an NTSC frame), and the stop. Each stream's voice and every sample
    exact against the engine's level summed over the window, a kept constant unchanged.
-7. Thirty-three plants in `sound.cpp`, each of which must fail the divider test, the
+7. Thirty-seven plants in `sound.cpp`, each of which must fail the divider test, the
    volume-only streams, the tapes' streams or the sweep: two dividers, the period's ratio, the
    poly4 sense, the poly5 and poly17 taps, the gate an event early, the filter's latch before
    the event, the pure tone's phase, the volume table, the noise's 1/√m, the noise table, the
@@ -1123,7 +1135,8 @@ changes](donor-changes.md)). It is shared with the host model.
    parity, the beat's slip, start, period and bound; a stream's scale, a write a tick late, the
    NTSC frame's bound, the fewest windows, the start state, the dropped writes' start and the
    ring's head, the latch as the next start, the next frame's start, the kept constant, the
-   flag from a write, the flag from the next start state, and the interrupt handler's stop.
+   flag from a write, the flag from the next start state, the interrupt handler's stop; and the
+   NTSC period, its longest window, its beat rounding and the PAL beat's ratio.
 8. `tests/audc_entry_diff.py`: the AUDC entries cut from `entries.s` on the host 68000 core:
    the latch, `rt_sound_audc` called in main code exactly for a write into or out of
    volume-only, with a5 and the register's index and value, the VBI masked from before the
