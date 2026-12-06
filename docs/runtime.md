@@ -406,12 +406,12 @@ vertical sync, a parked stop where the hardware takes COP1LC, the list on show a
 profile (its screenshot). `tools/amiga_alley_check.py` compares the frame with atari800's
 `present-alley` (frame 1560 of the tape) over frame x 24–359, on the pixels its frames
 1550–1580 agree on, less players and missiles and the byte columns whose screen bytes or glyph
-rows differ in the two memories (an HSCROL line's fetched bytes may show at any of the columns
-HSCROL can move them to); it requires the DLIs on atari800's lines, at least one read-set byte
+rows differ in the two memories (an HSCROL line's fetched byte k at any of the columns HSCROL
+can move it to: characters k − 4 to k − 1 and 6 pixels more); it requires the DLIs on atari800's lines, at least one read-set byte
 kept in the frame, and the profiled field's list equal to the real video. Controls: the frame
 a pixel left, each band a line late, a DLI line dropped, the sprites a pixel right. MEASURED:
-58,566 pixels compared (72.6% of the window), none different; 9 read-set bytes kept in the
-frame, 8 put back for a DLI; the real video equal in all 322,560 screenshot pixels.
+59,386 pixels compared (73.6% of the window), none different; 12 read-set bytes kept in the
+frame, 11 put back for a DLI; the real video equal in all 322,560 screenshot pixels.
 
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
 (6 bytes: the host address, the byte, read or store). A store to a POKEY sound register logs

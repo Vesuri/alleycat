@@ -160,10 +160,11 @@ def input_mask(ram_a, ram_r, top, chbase):
         if lms is not None:
             ms = lms
         h, nbytes, w = MODE[mode]
-        # HSCROL (modes 2 and 4, present.cpp): ANTIC fetches 48 bytes, byte b shows as character
-        # b + 3 - HSCROL / 4, 2 x (HSCROL % 4) pixels later; HSCROL is the DLIs' (any value), so
-        # a byte leaves out each column it can reach: characters b - 3 ... b + 3, its pixels and
-        # the next 6
+        # HSCROL (modes 2 and 4, present.cpp): ANTIC fetches 48 bytes, and the plane's byte p (from
+        # x 24, a character before the playfield's PF_X) shows fetched byte p + 3 - HSCROL / 4,
+        # 2 x (HSCROL % 4) pixels later: fetched byte k at character k - 4 + HSCROL / 4. HSCROL is
+        # the DLIs' (any value), so a byte leaves out each column it can reach: characters k - 4
+        # ... k - 1, their pixels and the next 6
         hs = bool(ins & 0x10)
         if hs and mode not in (2, 4):
             raise ValueError(f"HSCROL on mode {mode}")
@@ -181,7 +182,7 @@ def input_mask(ram_a, ram_r, top, chbase):
                     g = cb + code * 8 + (j // 2 if mode == 7 else j)
                     same = ram_a[g] == ram_r[g]
                 if not same:
-                    cols = range(k - 3, k + 4) if hs else (k,)
+                    cols = range(k - 4, k) if hs else (k,)
                     for c in cols:
                         for x in range(PF_X + c * w, PF_X + (c + 1) * w + (6 if hs else 0)):
                             if 0 <= x < W:
