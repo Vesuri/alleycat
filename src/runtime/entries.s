@@ -164,7 +164,7 @@
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin,rt_in_consol,rt_passes
-	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
+	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm,rt_present_col
 	xref	rt_sound_audc,g_soundVo
 	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx,rt_present_cur
 	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
@@ -889,6 +889,34 @@ PMLATCH	macro
 	movem.l	(a7)+,d0-d1
 	rts
 	endm
+; A colour latch, and in main code rt_present_col records a change of it for the frame being
+; collected, at the guest time's line (present.cpp, presentColWrite): the VBI is masked from
+; before the compare to after the call (the VBI swaps the frames, and its own writes change the
+; latch), so that the latch and the record are one step for it. A write of the value latched
+; records nothing; the interrupts' writes only latch.
+COLLATCH	macro
+\1:	tst.b	g_inVbi
+	bne.s	.int\@
+	tst.b	g_inDli
+	bne.s	.int\@
+	move.w	#$4000,rt_intena
+	cmp.b	rt_chip_latch+\2,d7
+	beq.s	.same\@
+	move.b	d7,rt_chip_latch+\2
+	movem.l	d0-d1,-(a7)
+	moveq	#0,d0
+	move.b	d7,d0
+	ori.w	#\2<<8,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	jsr	rt_present_col
+	addq.l	#8,a7
+	movem.l	(a7)+,d0-d1
+.same\@:	move.w	#$c000,rt_intena
+	rts
+.int\@:	move.b	d7,rt_chip_latch+\2
+	rts
+	endm
 	PMLATCH	gtia_w_hposp0,$00
 	PMLATCH	gtia_w_hposp1,$01
 	PMLATCH	gtia_w_hposp2,$02
@@ -902,15 +930,15 @@ PMLATCH	macro
 	PMLATCH	gtia_w_sizep2,$0a
 	PMLATCH	gtia_w_sizep3,$0b
 	PMLATCH	gtia_w_sizem,$0c
-	LATCH	gtia_w_colpm0,$12
-	LATCH	gtia_w_colpm1,$13
-	LATCH	gtia_w_colpm2,$14
-	LATCH	gtia_w_colpm3,$15
-	LATCH	gtia_w_colpf0,$16
-	LATCH	gtia_w_colpf1,$17
-	LATCH	gtia_w_colpf2,$18
-	LATCH	gtia_w_colpf3,$19
-	LATCH	gtia_w_colbk,$1a
+	COLLATCH	gtia_w_colpm0,$12
+	COLLATCH	gtia_w_colpm1,$13
+	COLLATCH	gtia_w_colpm2,$14
+	COLLATCH	gtia_w_colpm3,$15
+	COLLATCH	gtia_w_colpf0,$16
+	COLLATCH	gtia_w_colpf1,$17
+	COLLATCH	gtia_w_colpf2,$18
+	COLLATCH	gtia_w_colpf3,$19
+	COLLATCH	gtia_w_colbk,$1a
 	LATCH	gtia_w_prior,$1b
 	LATCH	gtia_w_gractl,$1d
 	LATCH	gtia_w_consol,$1f

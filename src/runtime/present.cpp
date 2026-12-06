@@ -717,7 +717,7 @@ struct Cursor {
 static_assert(kColpm0 + 4 == kColpf0 && kColpf0 + 3 == kColpf3 && kColpf3 + 1 == kColbk &&
               kColbk + 1 == kPrior, "colourBytes' registers are COLPM0 to PRIOR");
 const int kColourRegs = kPrior - kColpm0 + 1;
-Band s_colBand[kMaxBands];
+Band s_colBand[kMaxBands + kPresentColWrites];     // with main code's colour writes
 uint16_t s_ncolBand;
 const char* checkRegs(const uint8_t* regs)
 {
@@ -861,6 +861,9 @@ bool s_rangesOver;
 uint8_t s_sigPmTop[kPmRegs];
 PresentPmWrite s_sigPm[kPresentPmWrites];
 uint8_t s_sigNpm;
+// main code's colour writes in the frame built
+PresentColWrite s_sigCol[kPresentColWrites];
+uint16_t s_sigNcol;
 // PM memory at PMBASE $A0 (T9 marks $A300-$A7FF), as longwords of granule marks
 const uint16_t kPmGranules = (0xA000 + 0x300) >> 3, kPmLongs = (0x800 - 0x300) >> 5;
 
@@ -885,9 +888,25 @@ bool pmDiffers(const PresentInput& in)
             return true;
     return false;
 }
+// Whether main code's colour writes differ from the frame built's.
+bool colDiffers(const PresentInput& in)
+{
+    if (in.ncol != s_sigNcol)
+        return true;
+    for (uint16_t i = 0; i < in.ncol; i++) {
+        const PresentColWrite& a = in.col[i];
+        const PresentColWrite& b = s_sigCol[i];
+        if (a.line != b.line || a.reg != b.reg || a.value != b.value)
+            return true;
+    }
+    return false;
+}
 // The frame built: its main-code writes, PM memory's marks cleared, and its bands.
 void keepBuilt(const PresentInput& in)
 {
+    s_sigNcol = in.ncol;
+    for (uint16_t i = 0; i < in.ncol; i++)
+        s_sigCol[i] = in.col[i];
     for (int r = 0; r < kPmRegs; r++)
         s_sigPmTop[r] = in.top[r];
     s_sigNpm = in.npm;
@@ -994,7 +1013,7 @@ int compareLast()
             if (*p++)
                 return kRebuild;
     }
-    if (pmDiffers(in))
+    if (pmDiffers(in) || colDiffers(in))
         d |= kColours;
     return d ? kRecolour : kSame;
 }
@@ -1484,16 +1503,22 @@ uint16_t s_nhpBand;
 // The frame's bands split into the lists that read them: s_hpBand, s_pmBand and s_colBand,
 // each in line order (a band of a register no list reads in none; a colour band of the value
 // its register's band before it gave, which changes nothing, in none), again only when
-// placeDlis filled the bands since (s_bandGen) or the frame is walked. Counts, not pointer
-// differences (a division by 3).
+// placeDlis filled the bands since (s_bandGen), the frame is walked, or main code wrote colours
+// in this frame or the last split's. s_colBand has main code's colour writes among the bands, a
+// band before main code's writes of its line. Counts, not pointer differences (a division by 3).
 uint32_t s_splitGen = 0;
 uint16_t s_splitN;
+uint16_t s_splitCol;
 void splitBands()
 {
-    if (s_splitGen == s_bandGen && s_splitN == s_nband)
+    const PresentInput& in = *s_in;
+    if (s_splitGen == s_bandGen && s_splitN == s_nband && !in.ncol && !s_splitCol)
         return;
     s_splitGen = s_bandGen;
     s_splitN = s_nband;
+    s_splitCol = in.ncol;
+    const PresentColWrite* w = in.col;
+    const PresentColWrite* we = in.col + in.ncol;
     Band* hp = s_hpBand;
     Band* pm = s_pmBand;
     Band* col = s_colBand;
@@ -1501,7 +1526,20 @@ void splitBands()
     uint16_t last[kColourRegs];     // each colour register's last band's value, 0x100 for none
     for (int k = 0; k < kColourRegs; k++)
         last[k] = 0x100;
-    for (const Band* b = s_band, *e = s_band + s_nband; b < e; b++) {
+    for (const Band* b = s_band, *e = s_band + s_nband;; b++) {
+        for (; w < we && (b == e || w->line < b->line); w++) {
+            uint8_t k = (uint8_t)(w->reg - kColpm0);
+            if (last[k] != w->value) {
+                last[k] = w->value;
+                col->line = w->line;
+                col->reg = w->reg;
+                col->value = w->value;
+                col++;
+                ncol++;
+            }
+        }
+        if (b == e)
+            break;
         uint8_t r = b->reg, k = (uint8_t)(r - kColpm0);
         if (k < kColourRegs) {      // the colours first: most bands
             if (last[k] != b->value) {
@@ -2502,6 +2540,51 @@ void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value)
     w.value = value;
 }
 
+// A main-code colour write at the guest time's line and cycle, as presentPmWrite takes its line:
+// before the display has begun, into its first line; after its end, none (the next VBI's shadows
+// make the next frame's top). Entries.s records only a change of the latch (which the DLIs'
+// writes change too); a write on the line of its register's last replaces that one's value. Once
+// main code's guest time has passed the display's end, none (it runs ahead of the display; its
+// next frame's writes are the next frame's).
+void presentColWrite(int line, int cycle, uint8_t reg, uint8_t value)
+{
+    PresentInput& c = presentCollecting();
+    if (c.colPast)
+        return;
+    if (line >= kLast) {
+        if (c.shown) {
+            c.colPast = 1;
+            return;
+        }
+        line = kPresentFirst;
+    } else {
+        if (cycle >= kDrawCycle)
+            line++;
+        c.shown = 1;
+        if (line >= kLast) {
+            c.colPast = 1;
+            return;
+        }
+    }
+    if (c.ncol && line < c.col[c.ncol - 1].line)
+        line = c.col[c.ncol - 1].line;
+    int k = reg - kColpm0;
+    int16_t at = c.colAt[k];
+    if (at >= 0 && at < c.ncol && c.col[at].line == line) {   // (an input never restarted has 0s)
+        c.col[at].value = value;
+        return;
+    }
+    if (c.ncol == kPresentColWrites) {
+        c.colOver = 1;
+        return;
+    }
+    c.colAt[k] = (int16_t)c.ncol;
+    PresentColWrite& w = c.col[c.ncol++];
+    w.line = (uint8_t)line;
+    w.reg = reg;
+    w.value = value;
+}
+
 void presentPmVbi(uint8_t reg, uint8_t value)
 {
     PresentInput& c = presentCollecting();
@@ -2518,6 +2601,11 @@ void presentRestart()
     c.at = 0;
     c.npm = 0;
     c.pmOver = 0;
+    c.ncol = 0;
+    c.colOver = 0;
+    c.colPast = 0;
+    for (int k = 0; k < kPresentColRegs; k++)
+        c.colAt[k] = -1;
     c.stepOver = 0;
     c.shown = 0;
     c.frame++;
@@ -2713,6 +2801,8 @@ const char* walkKeys()
 const char* build(int list)
 {
     g_presentStats.built = 0;
+    if (s_in->colOver)
+        return "the presenter: more colour changes by main code in a frame than it holds";
     int same = compareLast();
     if (same == kSame) {
         g_presentStats.unchanged++;

@@ -548,7 +548,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   VBI's delivery leaves it, or as the first DLI finds it when a DLI preempts the deferred VBI
   (the top); each DLI's steps, up to 32 DLIs and 1,536 steps a frame: its jumps (the registers
   changed outside DLIs since the last), then its handler's writes and WSYNCs at their cycles
-  with runs between them; main code's HPOS and SIZE writes, up to 255; and the guest memory at
+  with runs between them; main code's HPOS and SIZE writes, up to 255; main code's colour
+  writes (below), up to 512; and the guest memory at
   the build, except the screen bytes of the mode lines whose DLIs were evaluated before the VBI
   (as that evaluation found them: "The DLIs", below), and PM memory when a pacing wait came since the last build: then PM memory as
   the last wait found it (`presentPmWait`, from `rt_clock_wait`, its changes marked), so that a
@@ -671,7 +672,21 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   does, they show after the display's end. The writes apply in their order, each register's
   line kept from falling behind its last (the A500's guest clock may wrap within a frame). On
   the A500, main code's cycle is its block's end ("The chip registers", above).
-- **Three tiers:** a frame whose registers, display list, HPOS and SIZE writes and marks
+- **Main code's colour writes** (COLPM0–3, COLPF0–3, COLBK: the message screen's loops, which
+  write COLPF2 on every line, at `$38CB` VCOUNT plus `$99C4`, the rainbow that moves down the
+  cat faces, and at `$38A4` RANDOM, the Alas! message): entries.s's COLLATCH records one that
+  changes the latch, with the VBI masked from the compare to the record, at its line, as an HPOS
+  write's (`rt_present_col`, `presentColWrite`); the latch compare sees the DLIs' writes too. A
+  register's write on the line of its last replaces that one's value, so a frame holds at most
+  one a line each; before the display has begun, a write goes to its first line, and after its
+  end, none (the next VBI's shadows make the next frame's top). Once main code's guest time has
+  passed the display's end, nothing more is recorded: on the A500 it may run ahead of the
+  display within a frame, and its next frame's writes are that frame's. `splitBands` merges them
+  into the colour bands in line order, a band before main code's writes of its line, and a frame
+  whose colour writes differ from the last built's is recoloured. The interrupts' colour writes
+  only latch. More than 512 a frame is a stop.
+- **Three tiers:** a frame whose registers, display list, HPOS and SIZE writes, colour writes
+  and marks
   (the granules `$1460–$14FF`, players' and missiles' memory `$A300–$A7FF`, included) are the same as the
   last built builds nothing; one whose colours alone, or players and missiles, differ builds the
   copper list and the sprites alone; any other is walked. The DLIs' bands are compared with the
@@ -692,8 +707,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   the colours those registers give (`kRegColours`, derived from `colourBytes` itself). The
   bands are split once into the lists that read them, HPOS and SIZE's, DMACTL, GRACTL, PMBASE
   and PRIOR's, and the colours' without a band that repeats its register's value
-  (`splitBands`), and split again only when `placeDlis` fills them anew or the frame is
-  walked. A MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
+  (`splitBands`), and split again only when `placeDlis` fills them anew, the frame is
+  walked, or main code wrote colours in the frame or the last split's. A MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
   window's first pixel (INFERRED; the checks print the most, 8). Three lists, each with its
   planes and sprite blocks: a frame is built into the one the copper neither runs nor ran before
   the last change, and shows from the next vertical blank (COP1LC).
@@ -711,7 +726,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    `pm-121-miss`, `pm-121-all`, `pm-275`, `pm-347`, the fishbowl's `pm-347-overlap` and
    `pm-347-weeds`, room 0's `pm-438-dish` and `pm-438-mouse`, and room 1's `pm-204-front`), and
    the love screen's (`pm-121-all` at VSCROL 5, `love-121-v0`, `love-121-v1`, `love-121-v3`
-   and `love-121-v7` at VSCROL 0, 1, 3 and 7: [reference states](../reference/states.txt)),
+   and `love-121-v7` at VSCROL 0, 1, 3 and 7), and the message screens' (`oops-121`, the
+   rainbow, and `alas-121`, RANDOM several times a line with NMIEN's DLIs off: [reference
+   states](../reference/states.txt)),
    with the io, irq and dli traces (`--trace io,irq,dli`, [reference loop](reference-loop.md)).
 3. `tests/dli_timing.py`, on the reference and every tape: each DLI's instructions from its NMI
    to its RTI, at atari800's cycles (`tests/dli_trace.py`), through `presentTimeDli` from the
@@ -722,17 +739,22 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    writes that show on atari800's line.
 4. `tests/present_diff.py` rebuilds each frame's input from the traces: the top, each DLI's
    exact steps from its NMI's end, and main code's HPOS and SIZE writes with each one's starting cycle (the traced
-   cycle less the store's). It presents the frame, decodes the copper list, the planes with
+   cycle less the store's), and its colour writes that change the latch (tracked through
+   every write of the frame), the top's colours the latch at the frame's line 0. It presents the frame, decodes the copper list, the planes with
    BPLCON1's delay, and the sprite blocks (`tools/copper_decode.py`, which follows sprite DMA,
    the SPRxPOS moves and BPLCON2), and compares frame x 24–359 with atari800's colour bytes
-   (`frame.bin`): each pixel's colour byte and its 12-bit colour, and the copper's DLI lines.
+   (`frame.bin`): each pixel's colour byte and its 12-bit colour, and the copper's DLI lines
+   (not with NMIEN's DLIs off and no NMI in the frame: the display list's DLI bits still
+   request the copper's, whose handler does nothing).
    Then the marks: a frame with none builds nothing, and a marked screen byte or glyph converts
    its slots again and equals a fresh build. Then the colours: every colour register changed
    builds the copper list alone and equals a fresh build; so do every DLI's colours changed with
    the top's as they were, and the last DLI's writes alone, which change the last bands' values
-   and not their number (at least one frame a run). Then PM memory: the players' bytes
+   and not their number (at least one frame a run); so do main code's colour writes alone,
+   and differ from the frame before. Main code's colour writes past the display's end, and the
+   next frame's after them, leave the copper list the same word for word. Then PM memory: the players' bytes
    changed and marked rebuild the sprites, which equal a fresh build and, with the players'
-   DMA on, differ from the frame's before. Under PRIOR `$18` a pixel's objects are compared as
+   DMA on and a player in the window, differ from the frame's before. Under PRIOR `$18` a pixel's objects are compared as
    none where the decoded planes show PF0 or PF1 and a player is among them. Under the fifth
    player the missiles are compared as one class (all COLPF3, one may be on another's sprite),
    and where a double-width player's half shows, player 3 under player 2's half and the missiles
@@ -767,7 +789,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    cycles, the stores, the later code's entry, a RANDOM store's kind, op, kept registers and
    address) and nine in entries.s (REPLAY's
    miss, `rt_dli_code`'s compare, its hit, the registers around `rt_dli_encode`, the noted
-   steps' limit, base, part and count, d2 kept).
+   steps' limit, base, part and count, d2 kept). `tests/col_entry_diff.py`: entries.s's
+   colour entries (COLLATCH) on the host 68000 core against their contract: the latch, a call
+   of `rt_present_col` with a5 and the index and value for a change in main code, inside the
+   VBI's mask from the compare to after the call, none for the value latched or in a handler,
+   the registers kept; nine plants.
    `tests/keep_diff.py`: the keeps (`keep.cpp` built for the host with `tests/keep_shim.cpp`,
    on the generated program's tables) on every run's trace: main code's stores into the read
    set, before they land, and each DLI evaluated at the VBI, or at random earlier at a tenth of
@@ -840,7 +866,9 @@ pm-204-front (rooms 0 and 1, missiles beside and over a double-width player's ha
 difference, with the A500's steps too; the love screen's pm-121-all, love-121-v0, love-121-v1,
 love-121-v3 and love-121-v7 (VSCROL 5, 0, 1, 3 and 7, HSCROL 4, 9, 8, 6 and 0, 22 DLIs, 910 to
 990 players' and missiles' pixels): no difference, with the A500's steps too, and each walked
-again with VSCROL changed. The fishbowl's two frames show the playfield over a player, and
+again with VSCROL changed. The message screens: oops-121 (4 DLIs, main code's COLPF2 changes
+on 128 lines) and alas-121 (no DLIs, 247 changes, from about 1,100 writes): no difference, with
+the A500's steps too. The fishbowl's two frames show the playfield over a player, and
 both show the player with that playfield changed. The timing model: all 9,245,574 instructions
 of 369,617 DLIs on the reference and the eight tapes on atari800's line and cycle, among them
 random-121's 28,556 in frames with a VSCROL region. The A500's steps put 96.4–100% of the writes on atari800's

@@ -104,6 +104,7 @@ class Lib:
         self.l.pace_delivery.argtypes = [ctypes.c_uint32, ctypes.c_uint16]
         self.l.pace_pm.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint8,
                                    ctypes.c_uint8, ctypes.POINTER(ctypes.c_int)]
+        self.l.pace_col.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_int)]
         self.l.pace_sound.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint8,
                                       ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint32)]
         self.l.pace_coll.restype = ctypes.c_char_p
@@ -547,6 +548,19 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
             if list(out) != ([0] * 6 if dli else [2, 0, 0, 0, reg, v]):
                 ck.fail(f"an HPOS or SIZE write in a handler (VBI {vbi}, DLI {dli}): {list(out)}")
         ck.count("pm write cases")
+    # a colour write that changes the latch (main code's: entries.s passes the handlers' by): at
+    # a5's guest time, its scanline and cycle in the NTSC frame, as an HPOS write's
+    for _ in range(cases):
+        g = (rng.getrandbits(32), rng.getrandbits(16))
+        k16, a5 = rng.randrange(0x10000, 0x30000), rng.getrandbits(16)
+        reg, v = rng.randrange(0x12, 0x1B), rng.getrandbits(8)
+        lib.set(g, k16)
+        c = ((g[0] << 16 | g[1]) + a5 * k16) >> 16 & 0xFFFFFFFF
+        lib.l.pace_col(a5, reg << 8 | v, out)
+        want = [3, 0, c % FRAME // LINE, c % FRAME % LINE, reg, v]
+        if list(out) != want:
+            ck.fail(f"a colour write at {c}: {list(out)}, want {want}")
+        ck.count("colour write cases")
     # an AUDC write into or out of volume-only: main code's to the sound at a5's guest time (the
     # block's end) with its channel and value; a handler's to nothing (it only latches)
     snd = (ctypes.c_uint32 * 4)()

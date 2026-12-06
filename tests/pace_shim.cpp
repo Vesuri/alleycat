@@ -36,6 +36,11 @@ void presentPmVbi(uint8_t reg, uint8_t value)
     int w[6] = {2, 0, 0, 0, reg, value};
     memcpy(s_pm, w, sizeof w);
 }
+void presentColWrite(int line, int cycle, uint8_t reg, uint8_t value)
+{
+    int w[6] = {3, 0, line, cycle, reg, value};
+    memcpy(s_pm, w, sizeof w);
+}
 
 // the sound's side of rt_sound_audc: the last write it was given (1, its time, channel, AUDC)
 static uint32_t s_snd[4];
@@ -127,6 +132,14 @@ void pace_pm(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, int* 
     rt_present_pm(a5, regval);
     memcpy(out, s_pm, sizeof s_pm);
     g_inVbi = g_inDli = 0;
+}
+// rt_present_col (a colour write that changes the latch, in main code: entries.s passes the
+// handlers' by): what it gave the presenter, 3 presentColWrite then its arguments
+void pace_col(uint32_t a5, uint32_t regval, int* out)
+{
+    memset(s_pm, 0, sizeof s_pm);
+    rt_present_col(a5, regval);
+    memcpy(out, s_pm, sizeof s_pm);
 }
 // rt_collide_store (which 0: a5, the address), rt_collide_read (1: a5, d6, the register) and
 // rt_collide_clear (2: a5, d6), in a handler or not: the stop's text or 0; out: the call the

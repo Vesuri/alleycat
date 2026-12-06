@@ -13,7 +13,9 @@
 #     steps, on the host 68000 core against the library's rt_present_dli_w, and its plants;
 #     tests/dli_replay_diff.py: entries.s's rt_dli_replay, the DLIs' cache, against its contract
 #     (T17 point 5), and its plants; tests/dli_run_diff.py: entries.s's rt_dli_run, the DLIs that
-#     replay in a run, against dliEvalTo's path, and its plants; tests/place_cache_diff.py:
+#     replay in a run, against dliEvalTo's path, and its plants; tests/col_entry_diff.py: entries.s's
+#     colour entries (COLLATCH), main code's colour writes, against their contract, and its
+#     plants; tests/place_cache_diff.py:
 #     placeDlis' cache of the DLIs' bands against present.cpp built without it (PLACE_CACHE_OFF),
 #     and its plants.
 #  5. The plants: present.cpp with one deliberate error each; each must fail somewhere. A plant's
@@ -37,10 +39,11 @@ build() { # build OUT SOURCE
 build build/present/libpresent.dylib src/runtime/present.cpp ||
 	{ echo "present: FAIL building the host library"; exit 1; }
 
-# the players' and missiles' states and the love screen's: tape, input script, states
+# the players' and missiles' states, the love screen's and the Oops! and Alas! messages' (main code's
+# colour writes): tape, input script, states
 # (reference/states.txt)
 TAPES="attract:attract.txt:pm-attract keys:keys.txt:pm-keys random-106:random-106.txt:pm-106
-random-121:random-121.txt:pm-121-wide,pm-121-miss,pm-121-all,love-121-v0,love-121-v1,love-121-v3,love-121-v7
+random-121:random-121.txt:pm-121-wide,pm-121-miss,oops-121,pm-121-all,love-121-v0,love-121-v1,love-121-v3,love-121-v7,alas-121
 random-275:random-275.txt:pm-275 random-347:random-347.txt:pm-347,pm-347-overlap,pm-347-weeds
 random-438:random-438.txt:pm-438-dish,pm-438-mouse random-204:random-204.txt:pm-204-front"
 # the presenter's own tapes, not in reference/tapes.txt (the every-tape suites do not run them),
@@ -130,8 +133,8 @@ diff_run() {
 	return $failed
 }
 if diff_run diff build/present/libpresent.dylib; then
-	grep '^present: present-\|^present: pm-\|^dli: [a-z0-9-]*: ' "$out/diff.log"
-	ok "the loading screen, the title, the alley's, the rooms' and the love screen's frames, and every DLI ($(grep -c '^present: ok\|^dli: ok' "$out/diff.log") runs)"
+	grep '^present: present-\|^present: pm-\|^present: oops-\|^present: alas-\|^dli: [a-z0-9-]*: ' "$out/diff.log"
+	ok "the loading screen, the title, the alley's, the rooms', the love screen's and the Oops! and Alas! frames, and every DLI ($(grep -c '^present: ok\|^dli: ok' "$out/diff.log") runs)"
 else
 	grep 'FAIL\|^present: [a-z-]*: ' "$out/diff.log" | head -12
 	bad "the host model against atari800 (see $out/diff.log)"
@@ -188,6 +191,10 @@ L=build/present/libpresent.dylib
 job dli-record case_run dli-record "dli_record against rt_present_dli_w" tests/dli_record_diff.py $L
 for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-index note-full slow-count; do
 	job dli-record-$p case_plant dli-record-$p "dli_record plant $p" tests/dli_record_diff.py $L --plant $p
+done
+job col-entry case_run col-entry "the colour entries (COLLATCH) against their contract" tests/col_entry_diff.py --tmp "$out"
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import col_entry_diff as K; print(" ".join(K.PLANTS))'); do
+	job "col-entry-$p" case_plant "col-entry-$p" "COLLATCH plant $p" tests/col_entry_diff.py --tmp "$out" --plant "$p"
 done
 job dli-replay case_run dli-replay "rt_dli_replay against the cache's contract" tests/dli_replay_diff.py
 for p in miss reads far-miss short-reach room nsteps copy latch regs at stores later-reads \
@@ -259,7 +266,7 @@ plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
 plant band-colours 'int nb = cb < ce ? cb->line : kLast;' 'int nb = kLast;'
 plant band-same 'if (regs[cb->reg] != cb->value) {' 'if (regs[cb->reg] == cb->value) {'
-plant split-gen 'if (s_splitGen == s_bandGen && s_splitN == s_nband)' 'if (s_splitGen != 0 && s_splitN == s_nband)'
+plant split-gen 'if (s_splitGen == s_bandGen && s_splitN == s_nband' 'if (s_splitGen != 0 && s_splitN == s_nband'
 plant split-repeat 'if (last[k] != b->value) {' 'if (last[k] == b->value) {'
 plant colour-care 'for (uint16_t care = (uint16_t)(s_care & changed); care;' 'for (uint16_t care = (uint16_t)(s_care & changed & 0xFFFE); care;'
 plant reg-colours 'changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);' 'changed = (uint16_t)(changed | (kRegColours.m[cb->reg - kColpm0] & 0x003F));'
@@ -287,7 +294,36 @@ plant pm-half-p3 'if ((halves & 0x10) && (used & 0x08)) {' 'if (false) {'
 plant pm-half-missiles 'if (halves & 0x40) {' 'if (false) {'
 plant pm-kept-moves 's_npos = keep.npos;' 's_npos = 0;'
 plant pm-kept-dirty 'if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig &&' 'if (keep.valid && nsig == keep.nsig &&'
-plant pm-main-cycle 'if (cycle >= kDrawCycle)' 'if (cycle >= kDrawCycle + 100)'
+plant pm-main-cycle 'if (cycle >= kDrawCycle)
+            line++;
+        c.shown = 1;
+    }' 'if (cycle >= kDrawCycle + 100)
+            line++;
+        c.shown = 1;
+    }'
+# main code's colour writes (presentColWrite, splitBands)
+plant col-drop 'if (c.colPast)
+        return;' 'if (true)
+        return;'
+plant col-cycle 'if (cycle >= kDrawCycle)
+            line++;
+        c.shown = 1;
+        if (line >= kLast) {' 'if (cycle >= kDrawCycle + 100)
+            line++;
+        c.shown = 1;
+        if (line >= kLast) {'
+plant col-replace 'if (at >= 0 && at < c.ncol && c.col[at].line == line) {' 'if (false) {'
+plant col-past '            c.colPast = 1;
+            return;
+        }
+        line = kPresentFirst;' '            return;
+        }
+        line = kPresentFirst;'
+plant col-split 's_splitN == s_nband && !in.ncol && !s_splitCol)' 's_splitN == s_nband)'
+plant col-sig 'bool colDiffers(const PresentInput& in)
+{' 'bool colDiffers(const PresentInput& in)
+{
+    return false;'
 # PRIOR $18: the players under PF0 and PF1 (maskSprites); prior18 draws it as $11
 plant prior18 'if (c.prior == kPrior18) {' 'if (false) {'
 plant mask-x 'uint16_t f = pf01(line, k->h - 0x80 - delay);' 'uint16_t f = pf01(line, k->h - 0x81 - delay);'

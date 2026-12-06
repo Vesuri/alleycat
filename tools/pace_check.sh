@@ -96,6 +96,7 @@ plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
 plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
 plant random-reset 'return 0xFF;' 'return 0x00;'
 plant pm-line 'presentPmWrite(line, f - line * kLine' 'presentPmWrite(line + 1, f - line * kLine'
+plant col-line 'presentColWrite(line, f - line * kLine' 'presentColWrite(line + 1, f - line * kLine'
 plant pm-vbi 'presentPmVbi(reg, value);
         return;' 'presentPmWrite(0, 0, reg, value);
         return;'

@@ -269,6 +269,7 @@ frames are INFERRED):
   | `love-screen` | 2 | `$1C55` | hearts, with Felicia at the top; the window after a won room |
   | `room-won` | | `$36DF` | the bonus screen after a room is won (after room 1 on this tape) |
   | `oops` | | `$389C` | the Oops!/Ouch! message when the cat fails (on this tape, on the love screen) |
+  | `rainbow` | | `$38C6` | the message screen's colour loop set up: COLPF2 at VCOUNT plus `$99C4` on every line, the cat faces' moving rainbow (on this tape, frames 4510–4604) |
 
 - **Lives:** `$02A5` (3 at play). On `random-121` the first life is lost in the alley, before any
   room. After the last, the alley shows "0 CAT" and the title returns 137 frames later with the

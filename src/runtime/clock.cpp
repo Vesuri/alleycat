@@ -211,6 +211,15 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
     presentPmWrite(line, f - line * kLine, reg, value);
 }
 
+// A colour write by main code that changes the latch (entries.s, COLLATCH), at the guest time of
+// a5 as rt_present_pm's, with the VBI masked; the interrupts' only latch.
+extern "C" void rt_present_col(uint32_t a5, uint32_t regval)
+{
+    uint16_t f = mod16(guestTime(a5, 0).cyc, kFrame);
+    uint16_t line = div16(f, kLine);
+    presentColWrite(line, f - line * kLine, (uint8_t)(regval >> 8), (uint8_t)regval);
+}
+
 // An AUDC write into or out of volume-only (entries.s, AUDCLATCH: the new value or the latch's
 // has bit 4): main code's at the guest time of a5 (its block's end, as rt_present_pm's), with
 // the VBI masked, into the sound's record (O16); a handler's only latches.

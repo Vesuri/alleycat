@@ -98,6 +98,11 @@ void present_pm_write(int line, int cycle, int reg, int value)
 {
     presentPmWrite(line, cycle, (uint8_t)reg, (uint8_t)value);
 }
+// a main-code colour write into the frame being collected (presentColWrite)
+void present_col_write(int line, int cycle, int reg, int value)
+{
+    presentColWrite(line, cycle, (uint8_t)reg, (uint8_t)value);
+}
 // the walk's lines (presentWalkLines): 262 instructions and fetches, the DLIs' lines
 void present_walk_lines(const uint8_t* ir, const uint8_t* fetched, const uint8_t* dli, int n)
 {

@@ -334,6 +334,11 @@ extern PresentTarget g_present;
 struct PresentPmWrite {
     uint8_t line, reg, value;           // reg: the latch's index, $00-$0C
 };
+// Main code's colour writes (COLPM0-3, COLPF0-3, COLBK) a frame holds: a register's changes, at
+// most one a line (MEASURED: the Oops! loops change COLPF2 on up to every line, 240).
+const int kPresentColWrites = 512;
+const int kPresentColRegs = 9;          // the latch's $12-$1A
+typedef PresentPmWrite PresentColWrite; // reg: the latch's index, $12-$1A
 // A DLI handler as the timing model runs it (present.cpp, docs/runtime.md "The DLIs"), in
 // steps: a run of cycles that may span a line's drawing point and its end (the A500's cycles
 // between two writes), an instruction, a write to the latch's register `reg`, a WSYNC write,
@@ -379,6 +384,14 @@ struct PresentInput {
     uint8_t nnoted;
     uint8_t notedOver;
     uint16_t noted[kPresentNoted];
+    // main code's colour writes in the display, in line order (presentColWrite): each a change of
+    // its register, at most one a line; colAt each register's last (-1 none); colPast once main
+    // code's guest time has passed the display's end
+    uint16_t ncol;
+    uint8_t colOver;            // more than kPresentColWrites: the presenter stops
+    uint8_t colPast;
+    int16_t colAt[kPresentColRegs];
+    PresentColWrite col[kPresentColWrites];
 };
 extern PresentInput g_presentIn[2];
 // The frame being collected's input: entries.s's dli_record appends its steps there, at the
@@ -458,6 +471,7 @@ int presentListDlis(int list, const uint8_t*& lines);
 // A main-code HPOS or SIZE write (reg $00-$0C) into the frame being collected, by an
 // instruction that starts at machine cycle `cycle` of scanline `line`.
 void presentPmWrite(int line, int cycle, uint8_t reg, uint8_t value);
+void presentColWrite(int line, int cycle, uint8_t reg, uint8_t value);
 // An HPOS or SIZE write by the deferred VBI: the frame's top, if a DLI has taken it already
 // (else the latch is taken at the delivery's end).
 void presentPmVbi(uint8_t reg, uint8_t value);
@@ -478,6 +492,7 @@ void presentScreenStore(uint16_t addr, uint16_t pos);
 bool presentScreenShown(uint16_t addr);
 // An HPOS or SIZE write (entries.s, PMLATCH): `regval` is the register's index << 8 | the value.
 extern "C" void rt_present_pm(uint32_t a5, uint32_t regval);
+extern "C" void rt_present_col(uint32_t a5, uint32_t regval);
 // The timing model: DLI steps s[0..n) from scanline `line` at cycle x0, with DMACTL and HSCROL
 // as given (the steps' writes change them): each step's scanline and first cycle (a run's
 // first part's) into lines[] and cycles[]. Returns a loud stop's text, or 0.
