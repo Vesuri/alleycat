@@ -202,7 +202,8 @@ release-check:
 	. amiga/env.sh && python3 tools/check_release.py --plant
 
 test-whdload: amiga whdload
-	python3 tools/test_whdload.py quit noatr badatr
+	python3 tools/test_whdload.py quit mmu noatr badatr
+	! python3 tools/test_whdload.py mmu --plant > /dev/null
 
 test-release-installer: amiga whdload
 	python3 tools/test_release_installer.py

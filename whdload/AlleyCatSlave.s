@@ -6,12 +6,21 @@
 ; does not do: the runtime flushes the code it writes with CacheClearE (exec V37) on a 68020 or
 ; better.
 ;
+; The one patch: the game reads the VBR (the framework's getVBR, a movec vbr,d0 in Supervisor) to
+; replace the level-1 to level-3 autovectors. Under WHDLoad the VBR is WHDLoad's own, its table
+; write-protected when WHDLoad runs the MMU, and WHDLoad forwards those interrupts to the base
+; memory's vectors, where Kickstart's are. So the patch list turns the movec into moveq #0,d0
+; (as kick31.s's commented SAD patch). Its offset comes from the build (patches.i, written by
+; tools/whdload_patches.py from amiga/out/AlleyCat), so a slave patches only the executable it
+; was built with.
+;
 ; Variants (whdload/Makefile): QUITAFTER passes QUITAFTER=1500 to the game, which quits at its
 ; 1500th vertical blank, and sends the game's output to data/report (tools/test_whdload.py); MEMFREE also saves kick31.s's free-memory low-water
 ; marks to data/memfree after the game returns, for sizing CHIPMEMSIZE and FASTMEMSIZE.
 
         INCLUDE whdload.i
         INCLUDE whdmacros.i
+        INCLUDE patches.i
 
 ; The game's own memory is about 200 KB of code, 64 KB of guest memory, the 33 KB disk image
 ; and the Chip RAM of the display and the sound; the margins: docs/release.md, Memory.
@@ -84,7 +93,9 @@ _bootdos
         jsr (_LVOLoadSeg,a6)
         move.l d0,d7
         beq .readerror
-        jsr (resload_FlushCache,a2)
+        lea (_patches,pc),a0
+        move.l d7,a1
+        jsr (resload_PatchSeg,a2) ; flushes the caches
         ; PROGDIR as a Shell sets it: a LoadSeg entry alone leaves pr_HomeDir 0.
         lea (_current,pc),a0
         move.l a0,d1
@@ -176,6 +187,9 @@ _bootdos
 _getcacr
         movec cacr,d0
         rte
+_patches PL_START
+        PL_L GETVBR_MOVEC,$70004e71 ; getVBR: movec vbr,d0 to moveq #0,d0; nop
+        PL_END
 _cannot dc.b "Alley Cat could not start. Check that data/AlleyCat.atr is the Alley Cat disk image named in the ReadMe. The Alley Cat icon shows the reason.",0
 _stopped dc.b "Alley Cat stopped: it reached something this version does not support yet. The Alley Cat icon shows the reason; see the ReadMe.",0
         IFD MEMFREE

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the game under WHDLoad in FS-UAE and judge WHDLoad's own report (docs/release.md).
 
-    python3 tools/test_whdload.py [mode ...] [--setup a1200-030] [--exe amiga/out/AlleyCat]
+    python3 tools/test_whdload.py [mode ...] [--setup a1200-030] [--exe amiga/out/AlleyCat] [--plant]
 
 After Secret Weapons of the Luftwaffe's tools/test_whdload.py at e664ec2, with Revs's cache
 check (docs/donor-changes.md). The machine is a shared AMIGA_SETUP
@@ -15,6 +15,12 @@ manifest/originals.sha256 before use. Each emulator is stopped by its own PID.
            data/report: PASS = the game's report says it quit by QUITAFTER at vertical blank 1500
            (main.cpp), the slave returned normally ("Return OK" in WHDLoad's report), and the
            caches hold the slave's contract (Revs's cache_policy).
+  mmu      as quit, on the a1200-060 setup whatever --setup says, where WHDLoad runs its MMU and
+           write-protects its own vector table: PASS = as quit, and WHDLoad's report shows the MMU
+           on (TC). The game must take the base memory's autovectors there (the slave's getVBR
+           patch, docs/release.md), not those at WHDLoad's VBR. With --plant the slave's
+           replacement is the movec itself, and the run must fail (an access fault at the
+           VBR's $6C).
   noatr    the release slave, no data/AlleyCat.atr: PASS = WHDLoad reports the slave's
            "could not start" message, not a crash and not a normal return.
   badatr   the release slave, the ATR with one byte changed: as noatr (the SHA-256 refuses it).
@@ -35,8 +41,9 @@ sys.path.insert(0, os.environ.get("AMIGA_PYLIB", os.path.expanduser("~/.local/sh
 from amigaxdev.env import path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-MODES = ("quit", "noatr", "badatr", "memfree")
-SLAVES = {"quit": "QuitTest.slave", "noatr": "AlleyCat.slave", "badatr": "AlleyCat.slave",
+MODES = ("quit", "mmu", "noatr", "badatr", "memfree")
+MMU_SETUP = "a1200-060"
+SLAVES = {"quit": "QuitTest.slave", "mmu": "QuitTest.slave", "noatr": "AlleyCat.slave", "badatr": "AlleyCat.slave",
           "memfree": "MemFree.slave"}
 
 
@@ -56,10 +63,20 @@ def setup_args(name):
     return out.stdout.splitlines()
 
 
+def registers(report):
+    return dict(kv.split("=", 1) for line in report.splitlines() for kv in line.split() if "=" in kv)
+
+
+def mmu_on(report):
+    regs = registers(report)
+    tc = int(regs.get("TC", "0"), 16)
+    return bool(tc & 0x8000 if "URP" in regs else tc & 0x80000000)
+
+
 def cache_policy(report):
     """The slave's cache contract on a 68020 or better (Revs's): the instruction cache always,
     the data cache too where WHDLoad runs the MMU. None when it holds, else the reason."""
-    regs = dict(kv.split("=", 1) for line in report.splitlines() for kv in line.split() if "=" in kv)
+    regs = registers(report)
     if "CACR" not in regs:
         return None
     cacr, tc = int(regs["CACR"], 16), int(regs.get("TC", "0"), 16)
@@ -80,7 +97,12 @@ def run(mode, args, image):
     for d in (boot / "s", boot / "devs/Kickstarts", game / "data", base / "state"):
         d.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path("WHDLOAD_BINARY"), game / "WHDLoad")
-    shutil.copyfile(ROOT / "build/whdload" / SLAVES[mode], game / "AlleyCat.slave")
+    slave = (ROOT / "build/whdload" / SLAVES[mode]).read_bytes()
+    if args.plant:
+        # The slave's getVBR patch writes the movec back: the game takes WHDLoad's VBR.
+        assert slave.count(b"\x70\x00\x4e\x71") == 1
+        slave = slave.replace(b"\x70\x00\x4e\x71", b"\x4e\x7a\x08\x01")
+    (game / "AlleyCat.slave").write_bytes(slave)
     kick = Path(path("KICKSTART_A1200"))
     shutil.copyfile(kick, boot / "devs/Kickstarts" / kick.name)
     shutil.copyfile(kick.with_name(kick.name + ".RTB"), boot / "devs/Kickstarts" / (kick.name + ".RTB"))
@@ -96,7 +118,7 @@ def run(mode, args, image):
         "Stack 16384\nFailAt 999\n"
         "CD DH1:\nWHDLoad AlleyCat.slave PRELOAD SPLASHDELAY=0 NOREQ COREDUMP >DH0:result\n"
         "Echo done >DH0:finished\n")
-    machine = setup_args(args.setup)
+    machine = setup_args(MMU_SETUP if mode == "mmu" else args.setup)
     fsuae = os.environ.get("FSUAE") or path("FSUAE_ARM")
     with (base / "emulator.log").open("w") as log:
         emu = subprocess.Popen([fsuae] + machine + [
@@ -126,7 +148,7 @@ def run(mode, args, image):
     report = reg.read_text(encoding="latin-1") if reg.exists() else ""
     first = next((line.strip() for line in report.splitlines() if line.strip()), "")
     print(f"{mode}: WHDLoad: {first or output.strip()[:200]}")
-    if mode in ("quit", "memfree"):
+    if mode in ("quit", "mmu", "memfree"):
         if "Return OK" not in report:
             raise SystemExit(f"FAIL {mode}: the slave did not return normally ({base})\n{report[:1500]}{output}")
         game_report = (game / "data/report").read_text(errors="replace")
@@ -140,6 +162,8 @@ def run(mode, args, image):
         for line in report.splitlines():
             if line.startswith("setcpu=") or " CACR=" in line or line.startswith("CACR"):
                 print(f"{mode}:   {line.strip()}")
+        if mode == "mmu" and not mmu_on(report):
+            raise SystemExit(f"FAIL {mode}: WHDLoad's report does not show its MMU on ({base})\n{report[:1500]}")
         if mode == "memfree":
             free = (game / "data/memfree").read_bytes()
             chip, fast = int.from_bytes(free[:4], "big"), int.from_bytes(free[4:8], "big")
@@ -156,12 +180,15 @@ def run(mode, args, image):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("modes", nargs="*", default=["quit", "noatr", "badatr"])
+    p.add_argument("modes", nargs="*", default=["quit", "mmu", "noatr", "badatr"])
     p.add_argument("--setup", default="a1200-030", help="a shared AMIGA_SETUP machine")
     p.add_argument("--exe", type=Path, default=ROOT / "amiga/out/AlleyCat")
+    p.add_argument("--plant", action="store_true",
+                   help="the mmu mode with the slave's getVBR patch undone: must fail")
     p.add_argument("--seconds", type=int, default=400, help="host ceiling per run")
     args = p.parse_args()
     assert set(args.modes) <= set(MODES), args.modes
+    assert not args.plant or args.modes == ["mmu"], "--plant is for the mmu mode"
     (ROOT / "tmp").mkdir(exist_ok=True)
     image = atr()
     for mode in args.modes:

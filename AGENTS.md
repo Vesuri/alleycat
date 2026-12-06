@@ -185,7 +185,8 @@ real video; and on the a1200-030 setup the joystick tape plays from the title's 
 the alley and quits, and the alley's bands, from the keeps, match atari800's frame and the
 real video ([Amiga build](docs/amiga-build.md),
 [runtime](docs/runtime.md)).
-`make whdload` assembles the WHDLoad slaves into `build/whdload/`, `make release` builds
+`make whdload` assembles the WHDLoad slaves into `build/whdload/`, after `make amiga` (their
+patch list's offset comes from the executable, `tools/whdload_patches.py`), `make release` builds
 `dist/AlleyCat-$(cat VERSION).lha` from a clean tree (`tools/package_release.py`) and audits it
 (`make release-check`, `tools/check_release.py`), `make test-whdload` runs the game under WHDLoad
 (`tools/test_whdload.py`), and `make test-release-installer` the installer under Installer 43 and

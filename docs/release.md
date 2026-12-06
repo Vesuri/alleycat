@@ -97,7 +97,23 @@ its Custom options, its own loader and its DontCache list:
   in WHDLoad's memory.
 - `_bootdos` sets the cache policy: `CACHE`, falling back to `CACHECHIP`'s instruction cache
   without WHDLoad's MMU.
-- It runs `data/AlleyCat` through `RunCommand` with a 16 KB stack, as a Shell would.
+- It loads `data/AlleyCat`, patches it (below), and runs it through `RunCommand` with a 16 KB
+  stack, as a Shell would.
+
+The takeover replaces the level-1 to level-3 autovectors at the VBR, which it reads with the
+framework's `getVBR` ([runtime](runtime.md), "Takeover"). Under WHDLoad the VBR is WHDLoad's
+own, and its vector table is write-protected when WHDLoad runs the MMU (a 68040 or 68060, or
+the `MMU` option): on a 68060 the takeover's first vector write was an access fault at the
+VBR's `$6C`. WHDLoad forwards those interrupts to the base memory's autovectors, `$64` to
+`$6C`, where Kickstart's are. So the slave patches `getVBR` to return 0: its patch list
+(`resload_PatchSeg`) turns `movec vbr,d0` into `moveq #0,d0` and a `nop`, as `kick31.s`'s
+commented SAD patch does. The executable itself knows nothing of WHDLoad. The patch's offset
+comes from the build: `whdload/Makefile` runs `tools/whdload_patches.py` on
+`amiga/out/AlleyCat`, which finds the executable's one `movec vbr,d0` (`$4E7A0801`) and writes
+its offset through the hunks, as WHDLoad counts them, to `build/whdload/include/patches.i`.
+It fails on none or several. So the slaves are built after the executable, and a slave
+matches only the executable it was built with; `make release-check` requires the archive's
+executable and slave to be the build's.
 
 Kickstart 1.3, as in Rescue on Fractalus and Revs, does not do: on a 68020 or better the
 runtime flushes the code it writes with `CacheClearE`, and `cpuAdapt` calls `CacheClearU`,
@@ -123,12 +139,13 @@ WHDLoad's own memory.
 ## The checks
 
 `make release-check` runs the archive's audit and its plant. `make test-whdload` runs
-`tools/test_whdload.py` on the a1200-030 setup, with Kickstart 3.1 from a directory drive and
-WHDLoad 20.1:
+`tools/test_whdload.py` on the a1200-030 setup, and its `mmu` mode on the a1200-060 setup, with
+Kickstart 3.1 from a directory drive and WHDLoad 20.1:
 
 | Mode | Pass |
 |---|---|
 | `quit` | `QuitTest.slave`: the game's report says it quit by `QUITAFTER` at vertical blank 1500, WHDLoad says "Return OK", and the caches hold the slave's contract (CACR `2011` without the MMU) |
+| `mmu` | as `quit`, on the a1200-060 setup, and WHDLoad's report shows its MMU on (`TC`). Its plant (`--plant`), the slave's replacement changed back to the `movec`, fails with the access fault at the VBR's `$6C` |
 | `noatr` | no `data/AlleyCat.atr`: the slave's "could not start" and no normal return |
 | `badatr` | the ATR with one byte changed: the same |
 | `memfree` | as `quit`, and prints the low-water marks (above) |
