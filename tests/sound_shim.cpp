@@ -11,6 +11,10 @@ alignas(4) static int8_t s_noise[kSoundNoise];
 alignas(4) static int8_t s_gated[31 * kSoundGated];
 static SoundVoice s_voices[kSoundChannels];
 
+// clock.cpp's, which the test sets
+GuestTime g_guest = {0, 0};
+uint32_t g_vbiFold = 0;
+
 extern "C" {
 const uint32_t sound_buffer_chip = 0x40000;     // channel c's buffer b at + (2c + b) x $1000
 const uint32_t sound_noise_chip = 0x50000;
@@ -34,6 +38,17 @@ void sound_init()
 const char* sound_update(const uint8_t* regs, uint8_t* changed)
 {
     return soundUpdate(regs, s_voices, *changed);
+}
+
+// main code's AUDC write at guest time t (soundWrite); a handler's into or out of volume-only
+// (the AUDC entries' g_soundVo); and the frame's span: the VBI's fold end (g_vbiFold), and the
+// guest time after it, where the next frame starts (g_guest, after an unpaced VBI's jump)
+void sound_write(uint32_t t, int ch, int audc) { soundWrite(t, (uint8_t)ch, (uint8_t)audc); }
+void sound_handler_vo() { g_soundVo = 0xFF; }
+void sound_frame(uint32_t end, uint32_t next)
+{
+    g_vbiFold = end;
+    g_guest.cyc = next;
 }
 
 // a voice: shape, m, window, start, words, period, volume, chip, ticks

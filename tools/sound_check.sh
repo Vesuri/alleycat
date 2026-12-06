@@ -9,8 +9,12 @@
 #  4. The POKEY streams of every tape (reference/tapes.txt; refrun --trace pokey, atari800's
 #     -pokeyrec, a record a frame) into OUTDIR/tapes, unless there already; tests/sound_diff.py
 #     streams over all of them: every state the game makes, a stop a failure.
-#  5. The plants: sound.cpp with one deliberate error each; each must fail the divider test, the
-#     sweep or the streams, and stops at the first that finds it.
+#  5. tests/sound_stream_diff.py: volume-only streams (O16), the eel shock's writes and random
+#     frames, against the engine.
+#  6. The plants: sound.cpp with one deliberate error each; each must fail the divider test, the
+#     volume-only streams, the tapes' streams or the sweep, and stops at the first that finds it.
+#  7. tests/audc_entry_diff.py: entries.s's AUDC entries (AUDCLATCH) on the host 68000 core, and
+#     its plants.
 # tests/sound_diff.py checks a run's states in parallel (--jobs, 12 by default).
 # usage: sound_check.sh [OUTDIR]   (default tmp/sound)
 set -u
@@ -61,6 +65,13 @@ run_all() {
 	shift 2
 	if "$dir/divider" > "$log" 2>&1; then :; else failed=1; found=0; fi
 	if [ $# -gt 0 ] && [ $found -eq 0 ]; then return 0; fi
+	if python3 tests/sound_stream_diff.py "$dir/libsound.dylib" build/sound/liboracle.dylib "$@" \
+		>> "$log" 2>&1; then
+		[ $# -gt 0 ] && found=0
+	else
+		failed=1
+	fi
+	if [ $# -gt 0 ] && [ $found -eq 0 ]; then return 0; fi
 	if python3 tests/sound_diff.py "$dir/libsound.dylib" build/sound/liboracle.dylib streams \
 		"${recs[@]}" "$@" >> "$log" 2>&1; then
 		[ $# -gt 0 ] && found=0
@@ -78,10 +89,10 @@ run_all() {
 	return $failed
 }
 if run_all check build/sound; then
-	grep '^divider: ok\|^sound: sweep:\|^sound: streams:' "$out/check.log"
-	ok "the dividers, the sweep and the streams of every tape"
+	grep '^divider: ok\|^sound-stream: ok\|^sound: sweep:\|^sound: streams:' "$out/check.log"
+	ok "the dividers, the volume-only streams, the sweep and the streams of every tape"
 else
-	grep 'FAIL\|^sound: state' "$out/check.log" | head -12
+	grep 'FAIL\|^sound: state\|^sound-stream: ' "$out/check.log" | head -12
 	bad "the model against atari800 (see $out/check.log)"
 fi
 
@@ -100,7 +111,8 @@ PY
 	then bad "plant $1: its text is not in sound.cpp once"; return; fi
 	build "$dir" "$dir/sound.cpp" || { bad "plant $1 does not build"; return; }
 	if run_all "plant-$1" "$dir" --expect-fail; then
-		ok "plant $1 fails ($(grep -h -m1 'FAIL\|^sound: state' "$out/plant-$1.log" | cut -c1-110))"
+		ok "plant $1 fails ($(grep -h 'FAIL\|^sound: state\|^sound-stream: [a-z]' "$out/plant-$1.log" |
+			grep -v 'nothing differs' | head -1 | cut -c1-110))"
 	else
 		bad "plant $1 (see $out/plant-$1.log)"
 	fi
@@ -161,4 +173,38 @@ plant beat-slip 'uint32_t s = e < up ? e : up;
 plant beat-start 'uint32_t half = fast >> 1, best' 'uint32_t half = fast >> 2, best'
 plant beat-period 'uint32_t f = mul16((uint16_t)q, 64340)' 'uint32_t f = mul16((uint16_t)q, 64000)'
 plant beat-bound 'const uint16_t kBeat = 128;' 'const uint16_t kBeat = 96;'
+# volume-only (O16): the streams' windows, their span, the record and the stop
+plant stream-scale 'b[i] = sampleOf(sum, 15 * kMinWindow);' 'b[i] = sampleOf(sum, 16 * kMinWindow);'
+plant stream-tick '            sum += mul16(streamLevel(audc), (uint16_t)(w.t - cur));
+            cur = w.t;' '            sum += mul16(streamLevel(audc), (uint16_t)(w.t + 1 - cur));
+            cur = w.t + 1;'
+plant stream-cap 'const uint32_t kStreamTicks = 29868;' 'const uint32_t kStreamTicks = 29869;'
+plant stream-short '        n = 2;' '        n = 4;'
+plant stream-start 'uint8_t audc = s_startAudc[c];' 'uint8_t audc = 0x10;'
+plant stream-drop '        s_from = old.t;
+' ''
+plant stream-ring 's_head = (uint16_t)((s_head + 1) & (kLog - 1));' 's_head = (uint16_t)(s_head & (kLog - 1));'
+plant stream-latch '        s_startAudc[c] = pokey[c * 2 + 1];
+' ''
+plant stream-next '    s_from = g_guest.cyc;' '    s_from = g_vbiFold;'
+plant stream-constant ' || s_constant[c] != streamLevel(last)' ''
+plant stream-write '    s_count++;
+    g_soundVo = 1;' '    s_count++;'
+plant stream-fast '    g_soundVo = vo;' '    g_soundVo = (uint8_t)(vo & 0);'
+plant stream-interrupt 'if ((audc & 0x10) && audc != last)' 'if ((audc & 0x10) && audc != last && false)'
+
+# the AUDC entries on the host 68000 core
+if python3 tests/audc_entry_diff.py --tmp "$out" > "$out/audc-entry.log" 2>&1; then
+	ok "the AUDC entries ($(tail -1 "$out/audc-entry.log" | sed 's/.*(//; s/)//'))"
+else
+	tail -12 "$out/audc-entry.log"
+	bad "the AUDC entries (see $out/audc-entry.log)"
+fi
+for p in new old handler order unmask index a5 d1 flag; do
+	if python3 tests/audc_entry_diff.py --tmp "$out" --plant "$p" --expect-fail > "$out/audc-entry-$p.log" 2>&1; then
+		ok "AUDC entry plant $p fails ($(tail -2 "$out/audc-entry-$p.log" | head -1 | cut -c1-90))"
+	else
+		bad "AUDC entry plant $p (see $out/audc-entry-$p.log)"
+	fi
+done
 exit $fail

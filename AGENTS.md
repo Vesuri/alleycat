@@ -171,7 +171,9 @@ control, plants, and `rt_pm_store` on the host 68000 core (`tests/pm_store_diff.
 `make test-sound` checks POKEY on Paula (`src/runtime/sound.cpp`) against atari800's own sound
 engine (`tests/pokey_oracle.c`): every divider, a sweep of the distortions, clocks and filters, and
 every tape's POKEY stream, exact and, for noise (O12) and beat loops (O13), statistical
-(`tools/sound_check.sh`, `tests/sound_diff.py`), with plants.
+(`tools/sound_check.sh`, `tests/sound_diff.py`), volume-only streams of timed writes, the eel
+shock's among them, sample by sample (O16, `tests/sound_stream_diff.py`), and the AUDC entries
+on the host 68000 core (`tests/audc_entry_diff.py`), with plants.
 `make amiga` builds the Amiga executable (`amiga/out/AlleyCat`) from `make gen`'s program and
 the runtime, with its link audit. `make test-amiga` checks the audit's and the chip tables'
 plants, and on the A500 setup the launch (a disk other than the pinned ATR is refused), the

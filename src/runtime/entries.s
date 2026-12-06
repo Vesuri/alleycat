@@ -165,6 +165,7 @@
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin,rt_in_consol,rt_passes
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm
+	xref	rt_sound_audc,g_soundVo
 	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx,rt_present_cur
 	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
 	xref	rt_dli_nmien
@@ -832,6 +833,39 @@ LATCH	macro
 \1:	move.b	d7,rt_chip_latch+\2
 	rts
 	endm
+; AUDC latches; main code's write into or out of volume-only (bit 4 of the new value or of the
+; latch) also goes to the sound's record (rt_sound_audc, O16) with a5, the block's end, as
+; PMLATCH's: the latch and the record with the VBI masked, which takes the latch for the frame.
+; A handler's write latches and sets g_soundVo, which sends the frame to the sound's check (a
+; handler's volume-only is a loud stop).
+AUDCLATCH	macro
+\1:	btst	#4,d7
+	bne.s	.rec\@
+	btst	#4,rt_chip_latch+\2
+	bne.s	.rec\@
+	move.b	d7,rt_chip_latch+\2
+	rts
+.rec\@:	tst.b	g_inVbi
+	bne.s	.int\@
+	tst.b	g_inDli
+	bne.s	.int\@
+	movem.l	d0-d1,-(a7)
+	moveq	#0,d0
+	move.b	d7,d0
+	ori.w	#\2<<8,d0
+	move.l	d0,-(a7)
+	move.l	a5,-(a7)
+	move.w	#$4000,rt_intena
+	move.b	d7,rt_chip_latch+\2
+	jsr	rt_sound_audc
+	move.w	#$c000,rt_intena
+	addq.l	#8,a7
+	movem.l	(a7)+,d0-d1
+	rts
+.int\@:	move.b	d7,rt_chip_latch+\2
+	st	g_soundVo
+	rts
+	endm
 ; HPOS and SIZE latch, and rt_present_pm records the write for the frame being collected, with
 ; the guest time's line in main code (a5: the block's end) or the DLI whose handler runs
 ; (present.cpp, presentPmWrite); the VBI is masked in main code, as the VBI swaps the frames.
@@ -881,13 +915,13 @@ PMLATCH	macro
 	LATCH	gtia_w_gractl,$1d
 	LATCH	gtia_w_consol,$1f
 	LATCH	pokey_w_audf1,$20
-	LATCH	pokey_w_audc1,$21
+	AUDCLATCH	pokey_w_audc1,$21
 	LATCH	pokey_w_audf2,$22
-	LATCH	pokey_w_audc2,$23
+	AUDCLATCH	pokey_w_audc2,$23
 	LATCH	pokey_w_audf3,$24
-	LATCH	pokey_w_audc3,$25
+	AUDCLATCH	pokey_w_audc3,$25
 	LATCH	pokey_w_audf4,$26
-	LATCH	pokey_w_audc4,$27
+	AUDCLATCH	pokey_w_audc4,$27
 	LATCH	pokey_w_audctl,$28
 	LATCH	pokey_w_potgo,$2b
 	LATCH	pokey_w_irqen,$2e

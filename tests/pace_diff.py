@@ -104,6 +104,8 @@ class Lib:
         self.l.pace_delivery.argtypes = [ctypes.c_uint32, ctypes.c_uint16]
         self.l.pace_pm.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint8,
                                    ctypes.c_uint8, ctypes.POINTER(ctypes.c_int)]
+        self.l.pace_sound.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint8,
+                                      ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint32)]
         self.l.pace_coll.restype = ctypes.c_char_p
         self.l.pace_coll.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32,
                                      ctypes.c_uint32, ctypes.c_uint8, ctypes.c_uint8,
@@ -545,6 +547,23 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
             if list(out) != ([0] * 6 if dli else [2, 0, 0, 0, reg, v]):
                 ck.fail(f"an HPOS or SIZE write in a handler (VBI {vbi}, DLI {dli}): {list(out)}")
         ck.count("pm write cases")
+    # an AUDC write into or out of volume-only: main code's to the sound at a5's guest time (the
+    # block's end) with its channel and value; a handler's to nothing (it only latches)
+    snd = (ctypes.c_uint32 * 4)()
+    for _ in range(cases):
+        g = (rng.getrandbits(32), rng.getrandbits(16))
+        k16, a5 = rng.randrange(0x10000, 0x30000), rng.getrandbits(16)
+        ch, v = rng.randrange(4), rng.getrandbits(8)
+        lib.set(g, k16)
+        c = ((g[0] << 16 | g[1]) + a5 * k16) >> 16 & 0xFFFFFFFF
+        lib.l.pace_sound(a5, (0x21 + 2 * ch) << 8 | v, 0, 0, snd)
+        if list(snd) != [1, c, ch, v]:
+            ck.fail(f"an AUDC write at {c}: {list(snd)}, want {[1, c, ch, v]}")
+        for vbi, dli in ((1, 0), (0, 1), (1, 1)):
+            lib.l.pace_sound(a5, (0x21 + 2 * ch) << 8 | v, vbi, dli, snd)
+            if list(snd) != [0] * 4:
+                ck.fail(f"an AUDC write in a handler (VBI {vbi}, DLI {dli}): {list(snd)}")
+        ck.count("audc write cases")
     # the collision model's entries (collide.cpp): a read's and HITCLR's scanline and cycle at
     # the instruction's start (a5 - d6, less its 4 cycles); a PM store's scanline at a5 (its
     # block's end) once a5 reaches rt_coll_next, which then moves to the a5 of the next scanline
@@ -667,9 +686,15 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
     if lib.get()[0] != 50_000:
         ck.fail("entering a paced screen: guest time not set to real time")
     lib.set((1000, 0), kal, (90_000, 0))
+    lib.l.pace_vbi_fold.restype = ctypes.c_uint32
     for k in range(5):
+        before = lib.get()
         lib.call(3, 10, 0)
         g = lib.get()[0]
+        fold = lib.l.pace_vbi_fold()
+        t = ((before[0] << 16 | before[1]) + 10 * kal) >> 16 & 0xFFFFFFFF
+        if fold != t:                                   # the frame's end, before real time
+            ck.fail(f"VBI {k + 1}: the fold's end {fold}, want {t}")
         if k < 4 and g == 90_000:
             ck.fail(f"VBI {k + 1} after a wait set guest time to real time")
         if k == 4 and g != 90_000:

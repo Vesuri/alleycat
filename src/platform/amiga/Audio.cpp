@@ -9,7 +9,8 @@
 // loop; a voice with the same waveform takes its period and volume live). Changed: the voices
 // come whole from sound.cpp, not from a want table filled by the donor's engines; the chip memory
 // is one AllocMem block before the takeover, not a chip BSS hunk; the window's raster lines are
-// counted into g_soundStats.
+// counted into g_soundStats; a stream that follows a stream (O16) is queued live: Paula takes
+// AUDxLC and AUDxLEN at its loop's end, so the frame's samples follow the last frame's whole.
 
 #include <proto/exec.h>
 #include <exec/memory.h>
@@ -37,6 +38,7 @@ uint8_t* s_chip = 0;
 uint32_t s_lc[kSoundChannels];
 uint16_t s_len[kSoundChannels];
 uint16_t s_per[kSoundChannels];
+uint8_t s_shape[kSoundChannels];        // the shape each channel was given last
 uint8_t s_savedPra = 0x02;
 bool s_started = false;
 
@@ -86,6 +88,7 @@ void audioStart()
         audLc(c) = s_lc[c] = g_sound.bufferChip[c][0];
         audLen(c) = s_len[c] = 1;
         audPer(c) = s_per[c] = 256;
+        s_shape[c] = kShapeSilent;
     }
     s_savedPra = (uint8_t)(*ciaapraPointer & 0x02);
     *ciaapraPointer |= 0x02;
@@ -94,14 +97,23 @@ void audioStart()
 }
 
 // The voices whose bits are in `changed`, from the VBI: a new waveform behind one DMA-off window,
-// a new period or volume live.
+// a new period or volume live, and a stream after a stream queued live. A stream's loop is one
+// NTSC frame at most, shorter than the PAL frame: the buffer the next stream is built into has
+// started playing its successor by then.
 void audioFlush(const SoundVoice v[kSoundChannels], uint8_t changed)
 {
     uint8_t restart = 0;
     for (int c = 0; c < kSoundChannels; c++) {
         if (!(changed & (1 << c)))
             continue;
-        if (v[c].chip != s_lc[c] || v[c].words != s_len[c]) {
+        bool stream = v[c].shape == kShapeStream && s_shape[c] == kShapeStream;
+        s_shape[c] = v[c].shape;
+        if (stream) {
+            audLc(c) = s_lc[c] = v[c].chip;
+            audLen(c) = s_len[c] = v[c].words;
+            audPer(c) = s_per[c] = v[c].period;
+            audVol(c) = v[c].volume;
+        } else if (v[c].chip != s_lc[c] || v[c].words != s_len[c]) {
             restart |= (uint8_t)(1 << c);
         } else {
             audPer(c) = s_per[c] = v[c].period;

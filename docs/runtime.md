@@ -43,7 +43,7 @@ show as atari800 shows them.
 | `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
 | `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
 | `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp`, `tests/pm_store_diff.py` | `make test-collide`: the collision model against atari800's collision reads, and `rt_pm_store` on the host 68000 core |
-| `tools/sound_check.sh`, `tests/sound_diff.py`, `tests/sound_shim.cpp`, `tests/sound_divider.c`, `tests/pokey_oracle.c` | `make test-sound`: the sound against atari800's sound engine |
+| `tools/sound_check.sh`, `tests/sound_diff.py`, `tests/sound_stream_diff.py`, `tests/sound_shim.cpp`, `tests/sound_divider.c`, `tests/pokey_oracle.c`, `tests/audc_entry_diff.py` | `make test-sound`: the sound against atari800's sound engine, and the AUDC entries |
 | `tools/copper_decode.py` | a frame from a copper list and its bitplanes, as the display shows it |
 | `tools/amiga_present_check.py` | the A500's presented frames against atari800's |
 
@@ -161,6 +161,11 @@ entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM 
   `rt_present_pm`): main code's write at its guest time's scanline and cycle in the NTSC frame,
   and the deferred VBI's into the frame's top if a DLI took it already (else the latch is taken
   at the delivery's end). A DLI handler's goes through its timed entry (below).
+- **AUDC** (`$21`, `$23`, `$25`, `$27`) latches; main code's write into or out of volume-only
+  (bit 4 of the value or of the latch) is also recorded for the sound (`AUDCLATCH`,
+  `rt_sound_audc`, O16) at a5's guest time, the latch and the record with the VBI masked. A
+  handler's write latches, and into or out of volume-only sets `g_soundVo`, which sends the
+  frame to the sound's check.
 - **A DLI's writes** of the registers the presenter reads go to their timed entries
   (`<entry>_t`, `TLATCH`, T16 point 8), which latch as the untimed one and record the write as
   a step of the DLI at the handler's count, `a5 − d6 − rt_dli_a5`, the end of its 4 cycles
@@ -273,12 +278,14 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
    - the clock's functions against Python: the time scale exactly (half its counts below 2^17,
      as most of the runtime's are), VCOUNT, RANDOM against the
      polynomial's bit recurrence (s[n+17] = s[n] ⊕ s[n+5], from all ones), WSYNC, the wait's
-     spin, drop and limit, the unpaced rule, the deferred VBI, and an HPOS or SIZE write
-     (`rt_present_pm`): main code's at the guest time's scanline and cycle, a handler's to the
-     presenter's handler path.
+     spin, drop and limit, the unpaced rule and the fold's end before it (`g_vbiFold`), the
+     deferred VBI, an HPOS or SIZE write (`rt_present_pm`): main code's at the guest time's
+     scanline and cycle, a handler's to the presenter's handler path, and an AUDC write
+     (`rt_sound_audc`): main code's to the sound at its guest time with its channel and value,
+     a handler's to nothing.
 4. The plants, each of which must fail: six in the runtime's text and the rows (the room's
    bound, the alley's X, the wait's X bit, the spin's A and X, the room's pass count, a turn's
-   cycles), and 23 in `clock.cpp`.
+   cycles), and 27 in `clock.cpp`.
 5. `tests/clock_entry_diff.py`: `entries.s`'s clock entries (the CLOCK macro: VCOUNT, RANDOM,
    WSYNC) on the host 68000 core, the C functions stubbed: the call gets `a5` and `d6.w`, d7's
    low byte its value, the other registers and the stack kept; in main code INTENA `$4000`
@@ -957,7 +964,8 @@ blank (item 25).
 
 `sound.cpp` turns POKEY's four audio channels into Paula's four, one for one, at every VBI:
 `rt_vbi_present` hands it POKEY's latch (AUDF1, AUDC1 … AUDC4, AUDCTL) as the frame's code and
-its VBI left it, and `Audio.cpp` loads the channels whose voice changed. It is Rescue on
+its VBI left it, with the frame's guest time and main code's volume-only writes in it, and
+`Audio.cpp` loads the channels whose voice changed. It is Rescue on
 Fractalus's POKEY on Paula, changed to follow atari800's sound engine exactly ([donor
 changes](donor-changes.md)). It is shared with the host model.
 
@@ -999,16 +1007,40 @@ changes](donor-changes.md)). It is shared with the host model.
   A filtered noise or poly distortion is at most 128 windows from the 32nd event over its poly
   round (15, 31 or 465 events) where that fits in four times their width, looped: its sequence,
   not the two trains, makes its sound.
-- **Loud stops** (none on the tapes): volume-only (AUDC bit 4), poly9 noise (AUDCTL bit 7), an
-  audible low half of a 16-bit pair, a filter on or by a joined channel, gated noise faster
-  than Paula's rate, a period beyond Paula's, a loop past 128 windows without a filter.
+- **Volume-only** (AUDC bit 4, O16): the level is the volume, from the write's tick on. Main
+  code writes it at a sample rate: the fishbowl's eel shock (`$8CD2`, on a collision of a
+  missile with a player) writes AUDC1 `$1F` or `$10` 6,144 times, 95 or 96 cycles apart, a
+  pulse train of 64 samples whose width steps every 256 (DERIVED from its loop's cycles; no
+  tape plays it). `soundWrite` records main code's writes into or out of it with their guest
+  time (512 a frame; past them the oldest go into the state the rest start from). The update,
+  right after the VBI's fold, takes the frame's end from the guest time the fold reached
+  (`g_vbiFold`) and the next frame's start from guest time after it (`g_guest`, where an
+  unpaced VBI set it to real time). Only a frame with `g_soundVo` set renders streams: set by
+  `soundWrite`, by a handler's write into or out of volume-only, and by the update where the
+  next frame starts volume-only; one byte's test, as the VBI's cycles are taken from main
+  code's. MEASURED on the A500 setup (`tools/amiga_boot.sh` at `BOOT_QUITAFTER=900`, five runs
+  each; the boot is not deterministic, as the unpaced rule follows real time): the title at
+  600–611 vertical blanks, against 594–601 without the streams' work in the VBI. A channel
+  volume-only at any time in the frame is a stream: from the frame's start, its last NTSC frame
+  (29,868 ticks) at most, or past 512 writes the newest one dropped, windows of 63 ticks at
+  Paula period 125, floor(span / 63) rounded down to even and two at the fewest, each sample
+  round(127 × (2 × sum − 945) / 945) of the levels' sum over the window, at AUDxVOL 64; past the
+  frame's end the level at its end; another mode's level 0. A stream without a write in its
+  windows is a constant, which the next frames without writes at its level keep.
+- **Loud stops** (none on the tapes): volume-only left in the latch by an interrupt handler,
+  poly9 noise (AUDCTL bit 7), an audible low half of a 16-bit pair, a filter on or by a joined
+  channel, gated noise faster than Paula's rate, a period beyond Paula's, a loop past 128
+  windows without a filter.
 - **Paula** (`Audio.cpp`, the donor's `audioInit`, `flush_paula` and `audioShutdown`): the
   buffers (two a channel, one played while the other is built), the noise table and the gated
   tables in one block of chip memory, 79,810 bytes, from before the takeover. The channels
   start silent with the LED filter off (POKEY has none; CIA-A PRA bit 1 saved) and are given
   back as found. A voice with a new waveform restarts behind one DMA-off window for all such
   channels, sized from the slowest long outgoing loop; one with the same waveform takes its
-  period and volume live.
+  period and volume live. A stream after a stream is queued live: Paula takes the new AUDxLC
+  and AUDxLEN at its loop's end, so each frame's stream plays whole, at least once. A stream
+  lasts one NTSC frame at most, less than the PAL frame, so the buffer the next is built into
+  has given way to its successor by then.
 
 `make test-sound` (`tools/sound_check.sh`):
 
@@ -1033,11 +1065,26 @@ changes](donor-changes.md)). It is shared with the host model.
      the same ticks, and its in-band power within 3 dB of the engine's level on the loop's
      windows continued past it (sampled alike, so only the splice differs). The sweep counts
      the deviations past 3 dB; the streams fail on them.
-6. Twenty plants in `sound.cpp`, each of which must fail the divider test, the streams or the
-   sweep: two dividers, the period's ratio, the poly4 sense, the poly5 and poly17 taps, the gate
-   an event early, the filter's latch before the event, the pure tone's phase, the volume table,
-   the noise's 1/√m, the noise table, the gate ignored, the gated table's stride, the filtered
-   tone's event order and its start parity, the beat's slip, start, period and bound.
+6. `tests/sound_stream_diff.py`: volume-only streams on one timeline of machine ticks, the
+   model's frames at guest-time offsets that jump as an unpaced VBI's do, and the engine fed
+   every write at its tick: the eel shock's writes at its loop's cycles in paced and unpaced
+   frames, 400 random frames (sparse and dense writes, past 512 a frame, at windows' edges,
+   short frames, past an NTSC frame), and the stop. Each stream's voice and every sample
+   exact against the engine's level summed over the window, a kept constant unchanged.
+7. Thirty-three plants in `sound.cpp`, each of which must fail the divider test, the
+   volume-only streams, the tapes' streams or the sweep: two dividers, the period's ratio, the
+   poly4 sense, the poly5 and poly17 taps, the gate an event early, the filter's latch before
+   the event, the pure tone's phase, the volume table, the noise's 1/√m, the noise table, the
+   gate ignored, the gated table's stride, the filtered tone's event order and its start
+   parity, the beat's slip, start, period and bound; a stream's scale, a write a tick late, the
+   NTSC frame's bound, the fewest windows, the start state, the dropped writes' start and the
+   ring's head, the latch as the next start, the next frame's start, the kept constant, the
+   flag from a write, the flag from the next start state, and the interrupt handler's stop.
+8. `tests/audc_entry_diff.py`: the AUDC entries cut from `entries.s` on the host 68000 core:
+   the latch, `rt_sound_audc` called in main code exactly for a write into or out of
+   volume-only, with a5 and the register's index and value, the VBI masked from before the
+   latch to after the call, nothing in a handler but `g_soundVo` set for a write into or out
+   of volume-only, the registers and the stack kept; and nine plants.
 
 MEASURED, the streams: every exact shape matches. Noise is within 1.03 dB of atari800's
 in-band power; the beat loops (1,063 channel states, all pure tones through the filter and

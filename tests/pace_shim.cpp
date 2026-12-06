@@ -37,6 +37,14 @@ void presentPmVbi(uint8_t reg, uint8_t value)
     memcpy(s_pm, w, sizeof w);
 }
 
+// the sound's side of rt_sound_audc: the last write it was given (1, its time, channel, AUDC)
+static uint32_t s_snd[4];
+void soundWrite(uint32_t t, uint8_t ch, uint8_t audc)
+{
+    uint32_t w[4] = {1, t, ch, audc};
+    memcpy(s_snd, w, sizeof w);
+}
+
 // the collision model's side of rt_collide_*: the calls it was given
 uint32_t rt_coll_next = 0;
 int16_t rt_coll_row = -1;
@@ -62,6 +70,7 @@ uint8_t rt_clock_vcount(uint32_t a5, uint32_t d6);
 uint8_t rt_clock_random(uint32_t a5, uint32_t d6);
 void rt_clock_wsync(uint32_t a5, uint32_t d6);
 void rt_clock_vbi(uint32_t a5);
+void rt_sound_audc(uint32_t a5, uint32_t regval);
 uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_t turn);
 uint32_t rt_clock_wait(uint32_t a5, uint32_t row);
 uint32_t rt_clock_spin();
@@ -146,6 +155,19 @@ const char* pace_coll(int which, uint32_t a5, uint32_t b, uint32_t c, uint8_t in
     out[5] = (int)v;
     return s_stop;
 }
+// rt_sound_audc (an AUDC write into or out of volume-only) in main code, the deferred VBI or a
+// DLI: what it gave the sound, as s_snd (all 0: nothing)
+void pace_sound(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, uint32_t* out)
+{
+    g_inVbi = in_vbi;
+    g_inDli = in_dli;
+    memset(s_snd, 0, sizeof s_snd);
+    rt_sound_audc(a5, regval);
+    memcpy(out, s_snd, sizeof s_snd);
+    g_inVbi = g_inDli = 0;
+}
+// the guest time the last VBI's fold reached (g_vbiFold)
+uint32_t pace_vbi_fold() { return g_vbiFold; }
 uint32_t pace_coll_next() { return rt_coll_next; }
 void pace_coll_set_next(uint32_t v) { rt_coll_next = v; }
 uint8_t pace_random_at(uint32_t cyc) { return clockRandom({cyc, 0}); }

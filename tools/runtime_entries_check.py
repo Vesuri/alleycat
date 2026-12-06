@@ -9,7 +9,8 @@ through a table per chip and direction, by register index. Each table must name,
 index, the entry translator/chips.py gives that register (`entry()`), or chip_none_w/_r where
 the register has no such direction; the page descriptors must carry chips.py's masks. The linker
 already proves every entry the program references exists; this proves the indexed path reaches
-the same entry as the constant path. Each LATCH and PMLATCH entry must latch at its register's index
+the same entry as the constant path. Each LATCH, PMLATCH and AUDCLATCH entry must latch at its
+register's index
 (GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, from the address chips.py gives the
 entry). A DLI's timed entries (TLATCH, translator/chips.py DLI_TIMED) are the same, one for
 every register of DLI_TIMED but WSYNC, whose antic_w_wsync_t records index $4A. --plant swaps
@@ -28,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 from translator import chips  # noqa: E402
 
 TABLE = re.compile(r"^chip_([wr])_(gtia|pokey|pia|antic):$")
-LATCH = re.compile(r"^\s+(PM|T)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
+LATCH = re.compile(r"^\s+(PM|T|AUDC)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
 WSYNC_T = re.compile(r"^antic_w_wsync_t:\n\s+movem\.l\s+d0-d1,-\(a7\)\n\s+move\.l\s+#4<<16\|\$4a<<8,d0$",
                      re.M)
 

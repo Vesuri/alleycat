@@ -13,9 +13,16 @@
 // (O13); noise is statistical (O12): the poly17 sequence in one table, played at the channel's
 // period, and poly5's gate in 31 tables, one per stride mod 31.
 //
-// What the game never does stops: volume-only (AUDC bit 4), poly9 noise (AUDCTL bit 7), an
-// audible low half of a 16-bit pair, a filter on or by a joined channel, gated noise faster than
-// Paula, a period beyond Paula's.
+// Volume-only (AUDC bit 4, O16), which main code writes at a sample rate (the fishbowl's eel
+// shock): main code's AUDC writes into or out of it are recorded with their guest time
+// (soundWrite), and a channel volume-only at any time in the frame is a stream, the frame's levels
+// in windows of kMinWindow ticks, over the frame's guest time up to its last NTSC frame.
+//
+// What the game never does stops: volume-only left by an interrupt handler (the AUDC entries set
+// g_soundVo, which sends the frame to the check; the runtime's services write no AUDC), poly9
+// noise (AUDCTL
+// bit 7), an audible low half of a 16-bit pair, a filter on or by a joined channel, gated noise
+// faster than Paula, a period beyond Paula's.
 
 #include "runtime.h"
 
@@ -449,7 +456,47 @@ SoundVoice s_voice[kSoundChannels];
 uint8_t s_shape[kSoundChannels];        // the shape rendered last, which a volume 0 keeps
 uint8_t s_use[kSoundChannels];          // the buffer the voice plays
 
+// ---- volume-only (O16) ---------------------------------------------------------------------
+// Main code's AUDC writes into or out of volume-only since the last update, oldest first, in a
+// ring: past kLog, the oldest goes into the state they start from.
+struct Write {
+    uint32_t t;             // guest time, NTSC machine cycles
+    uint8_t ch, audc;
+};
+const uint16_t kLog = 512;
+Write s_log[kLog];
+uint16_t s_head = 0, s_count = 0;
+// Each channel's AUDC as of s_from: the latch at the last update, then the writes dropped
+uint8_t s_startAudc[kSoundChannels];
+// The span the next update renders: from s_from (guest time after the last update, or the time
+// of the newest dropped write) to g_vbiFold (the frame's end, clock.cpp)
+uint32_t s_from = 0;
+// A stream's level when it was rendered constant (no write in it), else kNotConstant
+const uint8_t kNotConstant = 0xFF;
+uint8_t s_constant[kSoundChannels];
+// The NTSC frame: the most guest time a stream holds
+const uint32_t kStreamTicks = 29868;
+
 }  // namespace
+
+uint8_t g_soundVo = 0;
+
+void soundWrite(uint32_t t, uint8_t ch, uint8_t audc)
+{
+    if (s_count == kLog) {
+        const Write& old = s_log[s_head];
+        s_startAudc[old.ch] = old.audc;
+        s_from = old.t;
+        s_head = (uint16_t)((s_head + 1) & (kLog - 1));
+        s_count--;
+    }
+    Write& w = s_log[(s_head + s_count) & (kLog - 1)];
+    w.t = t;
+    w.ch = ch;
+    w.audc = audc;
+    s_count++;
+    g_soundVo = 1;
+}
 
 // The Paula period of `ticks` machine ticks, round(ticks x 3546895 / 1789772.5): the ratio is
 // 1 + (64340 + 29935 / 65536) / 65536, within 2e-10, so every window's period is the nearest.
@@ -526,7 +573,12 @@ void soundInit()
                 t[w - kSettle - 1] = t2 ? 127 : -127;
         }
     }
+    s_head = s_count = 0;
+    s_from = 0;
+    g_soundVo = 0;
     for (int c = 0; c < kSoundChannels; c++) {
+        s_startAudc[c] = 0;
+        s_constant[c] = kNotConstant;
         s_key[c].valid = 0;
         s_use[c] = 0;
         SoundVoice& v = s_voice[c];
@@ -721,19 +773,153 @@ const char* render(int c, const Key& k, SoundVoice& v)
     return beatVoice(v, bt);
 }
 
+// A volume-only channel's level is its volume; any other's counts 0 in a stream (O16)
+inline uint8_t streamLevel(uint8_t audc) { return (audc & 0x10) ? (uint8_t)(audc & 15) : 0; }
+inline const Write& logAt(uint16_t i) { return s_log[(s_head + i) & (kLog - 1)]; }
+
+// Channel c's stream (O16): its levels from the span's start, or the last NTSC frame of the span,
+// in windows of kMinWindow ticks (two at the fewest), each sample the levels' sum over its window
+// at full scale (round(127 x (2 x sum - 15W) / 15W)), at AUDxVOL 64. A write at tick T sets the
+// level of ticks T on. A stream without a write in its windows is a constant, which a frame
+// without writes at the same level keeps.
+__attribute__((noinline)) void streamRender(int c, SoundVoice& v)
+{
+    uint32_t a = s_from;
+    int32_t span = (int32_t)(g_vbiFold - a);
+    if (span > (int32_t)kStreamTicks) {
+        a = g_vbiFold - kStreamTicks;
+        span = (int32_t)kStreamTicks;
+    }
+    uint16_t n = span > 0 ? (uint16_t)(div32((uint32_t)span, kMinWindow) & ~1u) : 0;
+    if (n < 2)
+        n = 2;
+    uint8_t audc = s_startAudc[c];
+    uint16_t k = 0;
+    for (; k < s_count; k++) {          // the writes up to the first window's start
+        const Write& w = logAt(k);
+        if (w.ch != c)
+            continue;
+        if ((int32_t)(w.t - a) > 0)
+            break;
+        audc = w.audc;
+    }
+    uint32_t chip;
+    int8_t* b = nextBuffer(c, chip);
+    bool constant = true;
+    uint32_t t = a;
+    for (uint16_t i = 0; i < n; i++) {
+        uint32_t end = t + kMinWindow, cur = t, sum = 0;
+        for (; k < s_count; k++) {
+            const Write& w = logAt(k);
+            if (w.ch != c)
+                continue;
+            if ((int32_t)(w.t - end) >= 0)
+                break;
+            sum += mul16(streamLevel(audc), (uint16_t)(w.t - cur));
+            cur = w.t;
+            audc = w.audc;
+            constant = false;
+        }
+        sum += mul16(streamLevel(audc), (uint16_t)(end - cur));
+        b[i] = sampleOf(sum, 15 * kMinWindow);
+        t = end;
+    }
+    g_soundStats.rendered += n;
+    s_constant[c] = constant ? streamLevel(audc) : kNotConstant;
+    v.chip = chip;
+    v.samples = b;
+    v.shape = kShapeStream;
+    v.words = (uint16_t)(n >> 1);
+    v.period = soundPeriod(kMinWindow);
+    v.volume = 64;
+    v.m = 1;
+    v.window = kMinWindow;
+    v.start = a;
+    v.ticks = 0;
+}
+
+// Channel c with `audc` latched, where the frame has writes or volume-only: 1 a stream (its voice
+// set), 0 none, -1 the stop (volume-only not from main code). Out of line, so the update's loop
+// keeps its registers (MEASURED on the A500 setup: inlined, soundUpdate's loop took twice its cycles).
+__attribute__((noinline)) int streamChannel(int c, uint8_t audc, SoundVoice& v)
+{
+    uint8_t last = s_startAudc[c];
+    bool wrote = false;
+    for (uint16_t i = 0; i < s_count; i++)
+        if (logAt(i).ch == c) {
+            last = logAt(i).audc;
+            wrote = true;
+        }
+    if ((audc & 0x10) && audc != last)
+        return -1;
+    if (!wrote && !(s_startAudc[c] & 0x10))
+        return 0;
+    if (wrote || s_shape[c] != kShapeStream || s_constant[c] != streamLevel(last)) {
+        g_soundStats.updates++;
+        streamRender(c, v);
+        s_shape[c] = kShapeStream;
+        s_key[c].valid = 0;     // its buffers are the stream's now
+    }
+    return 1;
+}
+
+// The channels volume-only in the frame (O16), their voices set and their changes into
+// `changed`; then the next frame's start state, the latch (the deferred VBI's writes in it), the
+// record emptied, and g_soundVo whether the start state has volume-only. Their bits, or -1 for
+// the stop: volume-only latched by other than main code's entries.
+__attribute__((noinline)) int streamsUpdate(const uint8_t* pokey, uint8_t& changed)
+{
+    uint8_t streams = 0;
+    for (int c = 0; c < kSoundChannels; c++) {
+        SoundVoice& v = s_voice[c];
+        SoundVoice before = v;
+        int r = streamChannel(c, pokey[c * 2 + 1], v);
+        if (r < 0)
+            return -1;
+        if (!r)
+            continue;
+        streams |= (uint8_t)(1 << c);
+        if (v.chip != before.chip || v.words != before.words || v.period != before.period ||
+            v.volume != before.volume)
+            changed |= (uint8_t)(1 << c);
+    }
+    uint8_t vo = 0;
+    for (int c = 0; c < kSoundChannels; c++) {
+        s_startAudc[c] = pokey[c * 2 + 1];
+        vo |= (uint8_t)(s_startAudc[c] & 0x10);
+    }
+    g_soundVo = vo;
+    s_head = s_count = 0;
+    return streams;
+}
+
 }  // namespace
 
 const char* soundUpdate(const uint8_t* pokey, SoundVoice out[kSoundChannels], uint8_t& changed)
 {
     changed = 0;
+    // volume-only in the frame (O16): g_soundVo, set by main code's writes, by a handler's write
+    // into or out of volume-only (the AUDC entries), and by a start state volume-only. Without it
+    // the start states need no update: a state not volume-only counts the same whatever its
+    // value. One byte's test (MEASURED on the A500 setup: the VBI's cycles are taken from main
+    // code's, which the boot's title waits on)
+    int streams = 0;
+    if (g_soundVo) {
+        streams = streamsUpdate(pokey, changed);
+        if (streams < 0)
+            return "sound: volume-only written by an interrupt handler (AUDC bit 4)";
+    }
+    s_from = g_guest.cyc;
     uint8_t ctl = pokey[8];
     for (int c = 0; c < kSoundChannels; c++) {
+        if (streams & (1 << c)) {
+            out[c] = s_voice[c];
+            continue;
+        }
         uint8_t audc = pokey[c * 2 + 1];
         uint8_t vol = audc & 15;
         SoundVoice& v = s_voice[c];
         SoundVoice before = v;
-        if (audc & 0x10)
-            return "sound: volume-only (AUDC bit 4)";
         if (!vol) {
             v.volume = 0;
             v.shape = kShapeSilent;

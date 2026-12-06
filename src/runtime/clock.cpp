@@ -49,6 +49,7 @@ uint32_t s_ratePasses = 0, s_rate66ba = 0;
 }  // namespace
 
 GuestTime g_guest = {0, 0};
+uint32_t g_vbiFold = 0;
 uint32_t g_k16 = kKOther;
 GuestTime g_realAtDelivery = {0, 0};
 PaceStats g_pace = {};
@@ -210,6 +211,16 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
     presentPmWrite(line, f - line * kLine, reg, value);
 }
 
+// An AUDC write into or out of volume-only (entries.s, AUDCLATCH: the new value or the latch's
+// has bit 4): main code's at the guest time of a5 (its block's end, as rt_present_pm's), with
+// the VBI masked, into the sound's record (O16); a handler's only latches.
+extern "C" void rt_sound_audc(uint32_t a5, uint32_t regval)
+{
+    if (g_inVbi || g_inDli)
+        return;
+    soundWrite(guestTime(a5, 0).cyc, (uint8_t)(((regval >> 8) - 0x21) >> 1), (uint8_t)regval);
+}
+
 // ---- the collision model's entries (collide.cpp; entries.s, with the VBI masked) -----------
 // The scanline and cycle of guest time t in its NTSC frame.
 static void frameLine(GuestTime t, int& line, int& cycle)
@@ -276,6 +287,7 @@ extern "C" void rt_collide_clear(uint32_t a5, uint32_t d6)
 extern "C" void rt_clock_vbi(uint32_t a5)
 {
     clockFold(a5, g_k16);
+    g_vbiFold = g_guest.cyc;
     rt_coll_next = 0;
     g_realAtDelivery = realNow();
     if (s_vbisSinceWait < kPaced)

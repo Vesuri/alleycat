@@ -112,6 +112,27 @@ void oracle_windows(int ch, int window, int n, unsigned int *out)
 	}
 }
 
+/* each channel's level summed over the next `ticks` ticks into out[0..3] (volume-only: its
+   volume) */
+void oracle_vsums(int ticks, unsigned int out[4])
+{
+	int c;
+	for (c = 0; c < 4; c++)
+		out[c] = 0;
+	while (ticks) {
+		int dt = ticks;
+		if (ps->c0divpos < dt) dt = ps->c0divpos;
+		if (ps->c1divpos < dt) dt = ps->c1divpos;
+		if (ps->c2divpos < dt) dt = ps->c2divpos;
+		if (ps->c3divpos < dt) dt = ps->c3divpos;
+		if (dt < 1) dt = 1;
+		for (c = 0; c < 4; c++)
+			out[c] += (unsigned int) (oracle_level(c) * dt);
+		advance_ticks(ps, dt);
+		ticks -= dt;
+	}
+}
+
 /* `count` window sums of channel `ch` from here on the grid of a beat loop: windows of
    floor((i + 1) t / n) - floor(i t / n) ticks, i counted mod n (the grid repeats every t ticks) */
 void oracle_grid(int ch, unsigned int t, unsigned int n, unsigned int count, unsigned int *out)

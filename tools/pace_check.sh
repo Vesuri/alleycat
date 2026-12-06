@@ -116,6 +116,30 @@ plant vbi-wsync '    if (g_inVbi)
 plant vbi-vcount 'rt_stop_service("VCOUNT read in the deferred VBI");' '(void)0;'
 plant spin 'g_spinning = 1;' '(void)0;'
 plant scale-sign 't.cyc = -t.cyc - (t.frac ? 1 : 0);' 't.cyc = -t.cyc;'
+# the sound's record (O16): a handler's AUDC write, the channel, and the frame's end
+plant sound-vbi 'if (g_inVbi || g_inDli)
+        return;
+    soundWrite' 'if (g_inDli)
+        return;
+    soundWrite'
+plant sound-channel '((regval >> 8) - 0x21) >> 1)' '((regval >> 8) - 0x21) >> 2)'
+plant fold-real '    g_vbiFold = g_guest.cyc;
+    rt_coll_next = 0;
+    g_realAtDelivery = realNow();
+    if (s_vbisSinceWait < kPaced)
+        s_vbisSinceWait++;
+    else {
+        g_guest = g_realAtDelivery;
+        g_pace.unpaced++;
+    }' '    rt_coll_next = 0;
+    g_realAtDelivery = realNow();
+    if (s_vbisSinceWait < kPaced)
+        s_vbisSinceWait++;
+    else {
+        g_guest = g_realAtDelivery;
+        g_pace.unpaced++;
+    }
+    g_vbiFold = g_guest.cyc;'
 # the rates (T16 point 7)
 plant pass-alley 'rt_passes[0]++;' 'rt_passes[0] += 2;'
 plant rate-guest 's_rateGuest = g_guest;' 's_rateGuest = real;'
@@ -125,7 +149,7 @@ plant coll-start 'guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
     const char* why;' 'guestTime(a5, (uint16_t)(d6 + 3)), line, cycle);
     const char* why;'
 plant coll-next 'div16(n + k - 1, k);' 'div16(n, k);'
-plant coll-fold 'clockFold(a5, g_k16);
-    rt_coll_next = 0;' 'clockFold(a5, g_k16);'
+plant coll-fold 'g_vbiFold = g_guest.cyc;
+    rt_coll_next = 0;' 'g_vbiFold = g_guest.cyc;'
 plant coll-handler 'rt_stop_service("a store into PM memory in an interrupt handler (the collision model)");' '(void)0;'
 exit $fail

@@ -189,6 +189,7 @@ enum SoundShape : uint8_t {
     kShapeBeat,         // filtered, past 128 windows: a beat loop from STIMER (O13)
     kShapeNoise,        // $80: the noise table (statistical, O12)
     kShapeGated,        // $00: the gated table of the divider's stride mod 31 (statistical, O12)
+    kShapeStream,       // volume-only in the frame (O16): its levels over the frame's guest time
 };
 struct SoundVoice {
     uint32_t chip;          // AUDxLC
@@ -199,7 +200,7 @@ struct SoundVoice {
     uint16_t m;             // the events' grid steps in a window (1 when a window is an event)
     uint32_t window;        // the machine ticks a sample covers
     uint32_t start;         // the window the first sample covers, from STIMER's tick (a beat
-                            // loop: the tick it starts at)
+                            // loop: the tick it starts at; a stream: its guest time)
     uint32_t ticks;         // a beat loop's machine ticks (its windows floor((i + 1) T / N) -
                             // floor(i T / N) of them, N = 2 x words), else 0
     const int8_t* samples;
@@ -214,8 +215,18 @@ struct SoundStats {
 extern SoundStats g_soundStats;
 // The tables, into g_sound's memory (before the guest runs).
 void soundInit();
-// POKEY's latch (AUDF1, AUDC1 ... AUDF4, AUDC4, AUDCTL): the four channels after it; the bit of
-// each channel whose voice changed is set in `changed`. 0, or a loud stop's text.
+// Main code's write of `audc` to channel ch's AUDC at guest time t (NTSC machine cycles), the
+// new value or the latch's volume-only (O16; clock.cpp's rt_sound_audc).
+void soundWrite(uint32_t t, uint8_t ch, uint8_t audc);
+// Nonzero where the frame may have volume-only (O16): set by soundWrite, by the AUDC entries'
+// handler writes into or out of it, and by the update where the next frame starts volume-only;
+// the update renders streams only then.
+extern "C" uint8_t g_soundVo;
+// POKEY's latch (AUDF1, AUDC1 ... AUDF4, AUDC4, AUDCTL): the four channels after it, a channel
+// volume-only in the frame a stream of soundWrite's writes from guest time after the last update
+// to the frame's end (g_vbiFold); the bit of each channel whose voice changed is set in
+// `changed`. Called right after the VBI's fold (g_guest the next frame's start). 0, or a loud
+// stop's text.
 const char* soundUpdate(const uint8_t* pokey, SoundVoice v[kSoundChannels], uint8_t& changed);
 // A channel's divider in machine ticks, as POKEY counts it (the pair's AUDF for a joined high
 // half), and whether it runs at 1.79 MHz.
@@ -232,6 +243,9 @@ struct GuestTime {
 // Guest time at a5 = 0, and the current K (machine cycles per counted cycle, x 65536).
 extern GuestTime g_guest;
 extern uint32_t g_k16;
+// The guest time the last VBI's fold reached, before an unpaced VBI set it to real time: the
+// frame's end, for the sound's streams (O16).
+extern uint32_t g_vbiFold;
 // c counted cycles at K (k16 = K x 65536), exact.
 GuestTime timeScale(int32_t c, uint32_t k16);
 GuestTime timeAdd(GuestTime a, GuestTime b);
