@@ -497,7 +497,7 @@ writes are MEASURED and classified ([static map](static-map.md),
   lowering, and `make test-m68k` checks the masked form against the oracle and that INTENA ends
   at `$C000`. DERIVED cost: 40 cycles each, at six sites in one room's code.
 
-**Sync points in the test harness:** host and replay runs take the reference's NMIs and IRQs
+**Sync points in the test harness:** host runs take the reference's NMIs and IRQs
 at the reference's recorded points.
 - **The recorded point** is the interrupted guest PC and the number of times execution reached
   that PC since the previous interrupt or named state. refrun's `host` trace writes both, with
@@ -721,7 +721,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      passes and `$66BA` calls an NTSC frame on the keys tape, play to pause, against the
      reference's on the same frames (its budget run), where the load is under 100%, from the
      report's `rate` line: the passes within 5%, the calls within 15%. The rooms' rate needs a
-     run that reaches them, item 24's replay builds; the A500's is item 25's.
+     run that reaches them, item 24's route on the target; the A500's is item 25's.
 
 8. **A DLI's writes** (built; the owner's timing model, O11 in [design](design.md)). The
    presenter places a DLI's writes by atari800's line timing ([runtime](runtime.md), "The

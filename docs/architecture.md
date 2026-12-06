@@ -62,7 +62,7 @@ gives the reasoning per item and what Rescue on Fractalus did.
 | Collisions | built: a software model of the player-player and missile-player registers between HITCLR and the read, by scanline, from the presenter's input and PM memory as ANTIC fetched it (`src/runtime/collide.cpp`; translated stores into PM memory call `rt_pm_store` first, T9) | new; neither donor models them | atari800's collision values on the tapes (`make test-collide`) |
 | POKEY audio | built: one Paula channel per POKEY channel, set at each VBI from the latch (`src/runtime/sound.cpp`, `src/platform/amiga/Audio.cpp`): loops of windows from mzpokeysnd's rules, the 1.79 MHz clocks and the high-pass filters exact up to 128 windows and beat loops past them (O13), noise statistical (O12), volume-only a stream of main code's timed writes (O16) | Rescue on Fractalus `pokey_divider`, its per-distortion loops, the baked pure-tone volume, `audioInit`, `flush_paula`, `audioShutdown`, its divider test; the high-pass filters and volume-only are new | atari800's `-pokeyrec` streams of every tape, a sweep and volume-only streams against mzpokeysnd itself, the dividers exhaustively (`make test-sound`) |
 | Input | JOY1DAT to PORTA, fire to TRIG0, F1–F3 to CONSOL, CIA-A keyboard to KBCODE (the space bar pauses) | Rescue on Fractalus `pollJoystick`, `keyboardHandler`, `kAtariKeys` | scripted input on both sides |
-| Timing and RANDOM | built: pass pacing by the guest clock in `a5` (T16, O10: HLE rows at the delay loops, waits against the Amiga's real time); VCOUNT as the guest time's line, WSYNC to the next guest line, RANDOM as the 17-bit polynomial at the guest time (`src/runtime/clock.cpp`) | none: Rescue on Fractalus's `rof_beam_line` and `rof_pokey_random` follow the beam and step per read (T16); the polynomial follows atari800's | `make test-pace`; the reference's VCOUNT and RANDOM values, replayed in the replay builds |
+| Timing and RANDOM | built: pass pacing by the guest clock in `a5` (T16, O10: HLE rows at the delay loops, waits against the Amiga's real time); VCOUNT as the guest time's line, WSYNC to the next guest line, RANDOM as the 17-bit polynomial at the guest time (`src/runtime/clock.cpp`) | none: Rescue on Fractalus's `rof_beam_line` and `rof_pokey_random` follow the beam and step per read (T16); the polynomial follows atari800's | `make test-pace`; the reference's VCOUNT and RANDOM values, replayed by `make test-host` |
 
 Calls from translated code into the runtime go to direct entry points per register or
 service, not through a generic bus or virtual dispatch. Rescue on Fractalus measured that
@@ -95,11 +95,13 @@ Each layer compares with the original, never the port with itself (AmigaXDev's
    - This checks the translation separately from the chip models.
 3. **Chip models:** the host ANTIC/GTIA, collision and POKEY models against atari800 on the
    same guest state.
-4. **On the target:** the FS-UAE A500 model.
-   - Replay builds reach the reference's named states with equal RAM.
-   - Decoded bitplanes and sprites are compared with atari800 crops.
-   - The user's route boots from the ATR and plays with the joystick.
+4. **On the target:** the FS-UAE `a1200-030` setup for phase 6, the A500 model for phase 7
+   ([design](design.md), O2).
+   - Live runs: the input tapes reach the reference's milestones, and the user's route
+     boots from the ATR and plays through the rooms to game over.
+   - Decoded bitplanes and sprites are compared with atari800's frames.
+   - The pacing and the speed come from the program's report.
 
-In production, interrupts arrive at Amiga time and POKEY RANDOM follows the Amiga's own
-timing. So live runs are compared on stable state and crops, and exact equality is a
-property of the replay builds.
+On the target, interrupts arrive at Amiga time and POKEY RANDOM follows the Amiga's own
+timing. So live runs are compared on milestones, stable state and frames, and exact equality
+is the host lockstep's (layer 2; O18).

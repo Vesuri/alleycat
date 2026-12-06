@@ -14,10 +14,11 @@ own checks and speed are item 25's. Phases 7 and 8 follow it.
 ## Phase 6: whole game
 
 24. **First version.**
-    - Replay builds reach every reference milestone with equal RAM on the `a1200-030` setup.
-    - The rooms' pacing (T16 point 7) on the replay builds: the passes a frame against the
-      reference's, as `make test-input` measures the alley's ([runtime](runtime.md), "Input").
-    - The user's route (boot from the ATR, title, play, game over) works at real time.
+    - The user's route on the `a1200-030` setup: boot from the ATR, title, play, the rooms,
+      game over, at real time, as a live tape found on the target (O18; the reference's
+      random tapes take another course there, [runtime](runtime.md), "Input").
+    - The rooms' pacing (T16 point 7) on that route: the passes a frame against the
+      reference's rooms, as `make test-input` measures the alley's.
     - The speed per tape is measured.
     - Accept: phase 6's exit, and the README describes how to run it.
 
@@ -32,7 +33,7 @@ own checks and speed are item 25's. Phases 7 and 8 follow it.
     - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
-      test-input`'s tapes and pacing on the A500 setup, and item 24's replay builds there.
+      test-input`'s tapes and pacing and item 24's route on the A500 setup.
     - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
       vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
       about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after

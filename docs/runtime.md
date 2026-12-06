@@ -1218,7 +1218,7 @@ on its own gdb port, and then `tools/amiga_input_check.py`:
 The rooms' pacing is not in it: the random tapes' input is open loop, and on the target, whose
 RANDOM follows its own timing, the game takes another course and reaches no room (MEASURED:
 random-106, -275 and -347 miss their rooms on the `a1200-030` setup; the different course is
-INFERRED). The rooms' rate is item 24's, with the replay builds.
+INFERRED). The rooms' rate is item 24's, on a route found on the target.
 
 ## Takeover
 
