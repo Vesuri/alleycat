@@ -41,8 +41,11 @@ generated, the lockstep is clean at the reference milestones, and the speed is m
     - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
       vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
       about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after
-      game-entry). The OS VBI's `chipWrite` calls, 19 a field at about 180 cycles each, are
-      the nearest cut. Accept: the probe under 600 in five runs, at an unchanged limit.
+      game-entry). The OS VBI's `chipWrite` calls are 19 a field at about 180 cycles each,
+      mostly the call (its arguments and prologue), not the index's switch, which a table does
+      not shorten: the cut is at the call sites in `vbi.cpp`, whose writes `make test-os` logs
+      through its own `chipWrite`. Accept: the probe under 600 in five runs, at an unchanged
+      limit.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
       - the title and attract mode: 96.1% of the 68000 with the runtime estimate, the guest
