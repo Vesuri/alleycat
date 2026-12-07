@@ -588,7 +588,8 @@ extern "C" uint8_t rt_keep_map[0x2000];
 const char* keepInit();
 // Main code's store into guest byte `addr` at `line` and `cycle`, before it lands: false, and
 // nothing done, if the byte needs a keep and the list is full (then the DLIs before it are due).
-bool keepStore(uint16_t addr, int line, int cycle);
+// `line` and `cycle` become the store's position, never before the frame's last keep's.
+bool keepStore(uint16_t addr, int& line, int& cycle);
 // Whether the DLIs' read set holds `addr`.
 bool keepReads(uint16_t addr);
 // Screen byte `addr` needs no keep for the rest of the frame (rt_keep skips it).

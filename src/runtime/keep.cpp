@@ -20,8 +20,12 @@
 //   make test-amiga: more than 256 on the loading screen, which has no DLI, on the 68060). A
 //   store after only DLIs already evaluated (an access's, dliEvalTo) keeps nothing, and each
 //   evaluation drops the kept bytes no later DLI needs (keepEvaluated). A full list evaluates
-//   the DLIs before the store, which then needs no keep (MEASURED, the a1200-030 setup: the
-//   title's fire button stores more than 256 read-set bytes after its first DLI's start);
+//   the DLIs before the store's position, which then needs no keep (MEASURED, the a1200-030
+//   setup: the title's fire button stores more than 256 read-set bytes after its first DLI's
+//   start); the position is never before the frame's last keep's, so a guest clock already in
+//   the next frame before the VBI stores after all the frame's DLIs (MEASURED, the a1200-030
+//   setup, before the rule: the title again after game over, on tools/atari800/random_tape.py's
+//   tape 109 3000);
 // - a screen byte: the mode lines that show it and that ANTIC has fetched (their first scanline's
 //   cycle 28 reached) keep their bytes as of now, before the store (presentScreenStore), and the
 //   frame's build converts them from those.
@@ -89,6 +93,14 @@ void mark(const KeepRange& r, uint32_t lo, uint32_t hi)
         rt_keep_map[f >> 3] = (uint8_t)(rt_keep_map[f >> 3] | 1 << (f & 7));
 }
 
+// keepPos's scanline and cycle
+void posLine(uint16_t p, int& line, int& cycle)
+{
+    int sl = p >> 7;
+    line = sl >= 14 ? sl - 14 : sl + 248;
+    cycle = p & 127;
+}
+
 bool inRanges(const KeepRange* r, uint16_t n, uint16_t a)
 {
     for (uint16_t i = 0; i < n; i++)
@@ -146,11 +158,13 @@ void keepDone(uint16_t addr)
         s_doneHi = addr;
 }
 
-bool keepStore(uint16_t addr, int line, int cycle)
+bool keepStore(uint16_t addr, int& line, int& cycle)
 {
     uint16_t p = keepPos(line, cycle);
-    if (p < s_last)
+    if (p < s_last) {
         p = s_last;
+        posLine(p, line, cycle);
+    }
     s_last = p;
     if (keepReads(addr)) {
         // the latest DLI start before the store: none not yet evaluated, and no DLI reads the
@@ -246,10 +260,7 @@ bool keepAfter(int line, int& storeLine, int& storeCycle)
         f--;
     if (f == s_nkept)
         return false;
-    uint16_t p = s_kept[f].pos;
-    int sl = p >> 7;
-    storeLine = sl >= 14 ? sl - 14 : sl + 248;
-    storeCycle = p & 127;
+    posLine(s_kept[f].pos, storeLine, storeCycle);
     return true;
 }
 
@@ -289,7 +300,9 @@ extern "C" void rt_keep_store(uint32_t a5, uint32_t addr)
     clockLine(a5, 0, line, cycle);
     if (keepStore((uint16_t)addr, line, cycle))
         return;
-    dliEvalTo(line, cycle);             // the list full: the DLIs before the store, which leave
-    if (!keepStore((uint16_t)addr, line, cycle))   // no kept byte needed before it
+    // the list full: the DLIs before the store's position (a guest clock behind the frame's
+    // last keep stores there), which leave no kept byte needed before it
+    dliEvalTo(line, cycle);
+    if (!keepStore((uint16_t)addr, line, cycle))
         rt_stop_service("the keeps: the list is full after the DLIs before the store");
 }

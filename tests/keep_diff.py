@@ -60,13 +60,14 @@ PLANTS = {
     "latest": ("    for (uint16_t i = s_back; i > f; i--) {", "    for (uint16_t i = f + 1; i <= s_back; i++) {"),
     "handler": ("        k.old = guestRead(k.addr);                  // a handler's store since is the byte kept\n", ""),
     "frame": ("    s_nkept = s_back = 0;\n", "    s_back = s_nkept;\n"),
-    "clamp": ("    if (p < s_last)\n        p = s_last;\n", ""),
+    "clamp": ("    if (p < s_last) {\n        p = s_last;\n        posLine(p, line, cycle);\n    }\n", ""),
     "restore": ("            mark(keep_screen_ranges[j], s_doneLo, s_doneHi);", "            (void)j;"),
-    "after": ("    uint16_t p = s_kept[f].pos;", "    uint16_t p = s_kept[f + 1 < s_nkept ? f + 1 : f].pos;"),
+    "after": ("    posLine(s_kept[f].pos, storeLine, storeCycle);", "    posLine(s_kept[f + 1 < s_nkept ? f + 1 : f].pos, storeLine, storeCycle);"),
     "interval": ("        if (j <= s_next) {", "        if (j <= s_next + 1) {"),
     "evaluated": ("        if (j <= s_next) {", "        if (j == 0) {"),
     "drop": ("    if (next == s_ndli)\n        f = s_nkept;", "    if (next >= 0)\n        f = s_nkept;"),
     "since": ("s_kept[i - 1].pos > s_dli[j - 1]; i--)", "s_kept[i - 1].pos > 0; i--)"),
+    "position": ("        p = s_last;\n        posLine(p, line, cycle);\n", "        p = s_last;\n"),
 }
 
 
@@ -95,8 +96,8 @@ def library(plant: str | None, tmp: Path) -> ctypes.CDLL:
                     "-fPIC", "-include", "stdint.h", f"-I{REPO / 'src/runtime'}", str(path),
                     str(REPO / "tests/keep_shim.cpp"), "-o", str(lib)], check=True)
     k = ctypes.CDLL(str(lib))
-    for f in ("keep_init", "keep_store", "keep_swap_to", "keep_swap_out", "keep_frame",
-              "keep_evaluated"):
+    for f in ("keep_init", "keep_store", "keep_store_at", "keep_swap_to", "keep_swap_out",
+              "keep_frame", "keep_evaluated"):
         getattr(k, f).restype = ctypes.c_char_p
     k.keep_guest.restype = ctypes.POINTER(ctypes.c_uint8)
     k.keep_stat.restype = ctypes.c_uint32
@@ -240,12 +241,13 @@ class Run:
                     self.n["early"] += 1
                     self.evaluate(line - 1 if cycle < 32 else line)
                 if self.keeps and self.k.keep_map(a):      # rt_keep's filter
-                    r = self.k.keep_store(a, line, cycle)
+                    pl, pc = ctypes.c_int(), ctypes.c_int()
+                    r = self.k.keep_store_at(a, line, cycle, ctypes.byref(pl), ctypes.byref(pc))
                     if r == b"full":
-                        # rt_keep_store's: the DLIs before the store, then the store again,
-                        # which must find room (else the runtime's loud stop)
+                        # rt_keep_store's: the DLIs before the store's position (keepStore's),
+                        # then the store again, which must find room (else the runtime's loud stop)
                         self.n["full"] += 1
-                        self.evaluate(line - 1 if cycle < 32 else line)
+                        self.evaluate(pl.value - 1 if pc.value < 32 else pl.value)
                         r = self.k.keep_store(a, line, cycle)
                     if r:
                         self.stop("keep_store", (a, line, cycle), r)
@@ -260,7 +262,9 @@ def scripted(lib, screen) -> list[str]:
     stores $22 into A; the DLI of line 60 must read $22, that of line 120 $11, and memory after
     the evaluation $11; a later evaluation's DLI of line 70 must read $22. Then keepFrame, and a
     store at line 10 before a DLI at line 20: memory's byte. Then a full list, its DLI evaluated and
-    the kept bytes dropped. Then a screen byte done for the frame and back at keepFrame."""
+    the kept bytes dropped. Then a full list whose next store's clock is behind the frame's last
+    keep: the store at the last keep's position, the DLIs before it evaluated, then room. Then a
+    screen byte done for the frame and back at keepFrame."""
     out = []
     a = next(x for x in range(0x10000) if lib.keep_reads(x))
     m = lib.keep_guest()
@@ -328,6 +332,25 @@ def scripted(lib, screen) -> list[str]:
     if m[rs[1]] != 0x66:
         out.append(f"the DLI of line 120 found ${m[rs[1]]:02X}, not $66: its kept byte dropped")
     lib.keep_swap_out()
+    # a full list whose next store's clock is behind the frame's last keep (the guest clock in
+    # the next frame before the VBI, seed 109's title on the target): the store is at the last
+    # keep's position, after the DLI of line 120, which is evaluated there; then it needs no keep
+    lib.keep_frame(*lines_arg([50, 120]))
+    for i, b in enumerate(rs[:KEEP_MAX]):
+        lib.keep_store(b, 130 + i, 0)
+    pl, pc = ctypes.c_int(), ctypes.c_int()
+    r = lib.keep_store_at(rs[KEEP_MAX], 60, 0, ctypes.byref(pl), ctypes.byref(pc))
+    if r != b"full" or (pl.value, pc.value) != (130 + KEEP_MAX - 1, 0):
+        out.append(f"a full list's store behind the last keep: {r}, at line {pl.value} cycle "
+                   f"{pc.value}, not full at the last keep's line {130 + KEEP_MAX - 1}")
+    n = sum(1 for x in (50, 120) if x <= (pl.value - 1 if pc.value < 32 else pl.value))
+    for x in (50, 120)[:n]:
+        lib.keep_swap_to(x)
+    lib.keep_swap_out()
+    lib.keep_evaluated(n)
+    if lib.keep_store(rs[KEEP_MAX], 60, 0) is not None:
+        out.append("a full list's store behind the last keep finds the list full after the DLIs "
+                   "before its position")
     lib.keep_frame(*lines_arg([]))
     # a screen byte done (the shim's presentScreenStore marks it): rt_keep skips it for the
     # rest of the frame, and keepFrame brings its bit back

@@ -74,6 +74,15 @@ const char* keep_store(int addr, int line, int cycle)
     GUARD(ok = keepStore((uint16_t)addr, line, cycle));
     return s_why ? s_why : ok ? 0 : "full";
 }
+// keep_store, and the store's position keepStore gives back (rt_keep_store evaluates to it)
+const char* keep_store_at(int addr, int line, int cycle, int* l, int* c)
+{
+    bool ok = true;
+    *l = line;
+    *c = cycle;
+    GUARD(ok = keepStore((uint16_t)addr, *l, *c));
+    return s_why ? s_why : ok ? 0 : "full";
+}
 const char* keep_evaluated(int next)
 {
     GUARD(keepEvaluated(next));

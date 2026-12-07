@@ -61,7 +61,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 
 | Check | Time | What takes it |
 |---|---|---|
-| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 63 presenter plants, 61 plants of the 68000 tests, the keeps on every run and their 18 plants, the bands' cache and its 16 plants, as 12 jobs |
+| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 63 presenter plants, 61 plants of the 68000 tests, the keeps on every run and their 19 plants, the bands' cache and its 16 plants, as 12 jobs |
 | `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 16 plants, `rt_pm_store` and its 12 plants |
 | `make test-sound` | 7 min | the dividers, the volume-only streams, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 37 plants; the AUDC entries on the host 68000 core and their 9 plants |
 | `make test-host` | 2 min | 7 tapes' lockstep, in parallel |

@@ -828,8 +828,10 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      Not every store: main code's loops store more than 256 read-set bytes in a frame on the
      loading screen, which has no DLI, on the 68060 (MEASURED, `make test-amiga`). Nor a store
      after only DLIs already evaluated (an access's), and an evaluation drops the kept bytes no
-     later DLI needs: a full list evaluates the DLIs before the store (MEASURED, the `a1200-030`
-     setup: more than 256 after the title's first DLI start at the fire button). A store into a screen range keeps, for
+     later DLI needs: a full list evaluates the DLIs before the store's position, never earlier
+     than the frame's last keep's (MEASURED, the `a1200-030` setup: more than 256 after the
+     title's first DLI start at the fire button; a store at line 61 after keeps up to line 247,
+     the guest clock in the next frame before the VBI, on the title after game over). A store into a screen range keeps, for
      each mode line that shows the byte and that ANTIC has fetched, that line's bytes before the
      store (point 2's lines convert from them).
    - A generator's read for the DLI of line L gets memory with each byte stored after L's start
