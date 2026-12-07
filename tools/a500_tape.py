@@ -14,6 +14,8 @@ reference/states.txt to reach, comma-separated. Writes OUT, one line per record:
   report LINE                    the program's report (out.txt), after the quit
   ALLEYCAT_PRESENT NAME ...      the frame dumped (--present), amiga/boot.gdb's record
   present-missed NAME            no VBI fit the dump (--present)
+  stopped kind=K vblank=V NAME   a runtime stop (rt_stop), then no quit
+  hung vblank=V ...              no stop came within WAIT seconds of a continue, then no quit
   end vblank=V rc=RC             the run's end and the program's return code
 
 - **Time** is the program's vertical blanks (g_vbiCount). An event at STATE+N applies N vertical
@@ -67,6 +69,8 @@ from amigaxdev.gdbserve import _Reader, require_harness  # noqa: E402
 
 SENTINEL = "@@ALLEYCAT-TAPE@@"
 POLL = 8
+SPAN = 256      # the most VBIs one continue runs, so that WAIT bounds a lost stop
+WAIT = 120      # seconds a continue waits for its stop (256 VBIs take under 20 in warp)
 CONSOLE = {"start": 0x50, "select": 0x51, "option": 0x52, "shift": 0x60, "control": 0x63}
 # Atari KBCODE (atari800's AKEY_) -> Amiga raw key: Input.cpp's kAtariKeys, inverted
 ATARI_KEYS = {0x3F: 0x20, 0x15: 0x35, 0x12: 0x33, 0x3A: 0x22, 0x2A: 0x12, 0x38: 0x23, 0x3D: 0x24,
@@ -274,14 +278,19 @@ class Tape:
             if limit and limit[0] in self.reached:
                 times.append(self.reached[limit[0]] + limit[1] + 1)
             times.append(max_vbi + 1)
-            due = max(min(times), v + 1)
+            due = max(min(times + [v + SPAN]), v + 1)
             if self.vbi_bp is None:
                 out = g.cmd("break rt_vbi_service")
                 self.vbi_bp = int(re.search(r"Breakpoint (\d+)", out).group(1))
                 # a runtime stop: the game waits there for the quit, which never comes
                 g.cmd("break *stop_exit")
             g.cmd(f"condition {self.vbi_bp} g_vbiCount >= {due}")
-            out = g.cmd("continue", timeout=1800)
+            try:
+                out = g.cmd("continue", timeout=WAIT)
+            except TimeoutError:
+                # the stub sent no stop: the harness lost it, or the guest stopped taking VBIs
+                self.log(f"hung vblank={v} no stop within {WAIT}s of continuing to {due}")
+                return -1
             pc = g.pc()
             v = g.value("g_vbiCount")
             if pc == stop_exit:

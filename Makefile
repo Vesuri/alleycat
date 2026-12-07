@@ -9,7 +9,7 @@ REF_BOOT_STATES := loading-screen,game-entry,title,play
 .PHONY: all fetch inspect atari800 ref-boot ref-tapes test-ref test-image survey budget feasibility map \
         static-map-check oracle test-oracle test-6502 test-m68k-core \
         contracts gen gen-check test-m68k test-blocks test-host test-stress test-os test-pace test-present test-collide amiga \
-        test-amiga test-input test-sound profile whdload release release-check test-whdload test-release-installer
+        test-amiga test-input test-route test-sound profile whdload release release-check test-whdload test-release-installer
 
 all: inspect
 
@@ -199,6 +199,16 @@ test-input: $(REFRUN) $(ATR)
 	cd amiga && . ./env.sh && $(MAKE)
 	bash tools/amiga_input.sh
 	! python3 tools/amiga_input_check.py tmp/amiga-input/ref/keys/budget.txt tmp/amiga-input/keys/tape.txt --plant > /dev/null
+
+# The game's route on the a1200-030 setup: seeded tapes through the rooms, Oops!, game over and
+# the title again, each to the quit, with the speed and the pacing per tape and their plants
+# (tools/amiga_route.sh, tools/amiga_route_check.py, docs/runtime.md "Route").
+test-route: $(ATR)
+	bash tools/translate.sh gen
+	cd amiga && . ./env.sh && $(MAKE)
+	bash tools/amiga_route.sh
+	! python3 tools/amiga_route_check.py tmp/amiga-route --plant state > /dev/null
+	! python3 tools/amiga_route_check.py tmp/amiga-route --plant dropped > /dev/null
 
 # The release (docs/release.md): the slaves into build/whdload/, the archive and its audit, the
 # game under WHDLoad, and the installer under Installer 43 with the installed icon's start.

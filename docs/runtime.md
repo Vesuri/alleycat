@@ -38,6 +38,8 @@ show as atari800 shows them.
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/amiga_play.sh` | the play check: the joystick tape on the `a1200-030` setup |
 | `tools/amiga_input.sh`, `tools/amiga_input_check.py` | `make test-input`: the keys and joystick tapes on the `a1200-030` setup with their controls, and the alley's pacing against the reference's |
+| `tools/amiga_route.sh`, `tools/amiga_route_check.py` | `make test-route`: the route's seeded tapes on the `a1200-030` setup through the rooms and game over, with the speed and the pacing per tape |
+| `tools/amiga_tape_search.sh` | the screens that seeded random tapes reach on the `a1200-030` setup: the route's seeds |
 | `tools/amiga_alley.sh`, `tools/amiga_alley_check.py` | the alley check: its bands from the keeps on the `a1200-030` setup against atari800's |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
@@ -1200,7 +1202,11 @@ keyboard IRQ use (`src/platform/amiga/Input.cpp`, from Rescue on Fractalus's
 `amiga/diag_run.sh`'s `DRIVER` mode: the states of `reference/states.txt` by breakpoint (a `pc`
 state) or polled guest RAM (a `ram` state), and each event at its state plus N vertical blanks,
 sent to the emulated hardware (`monitor key`, `monitor input`; `JOY1_DEVICE=keyboard` puts a
-joystick in port 1). It records the states reached and the program's report.
+joystick in port 1). It records the states reached and the program's report, a runtime stop
+(`stopped`), and a hang: no continue runs more than 256 vertical blanks, and one with no stop from
+the stub within 120 s is recorded `hung` and ends the run (MEASURED: 2 of about 110 runs of 12 at
+once on the `a1200-030` setup out of FS-UAE's deterministic mode lost a stop after play, and one
+of them ran to its end when run again).
 
 `make test-input` (`tools/amiga_input.sh`) runs four tapes at once on the `a1200-030` setup, each
 on its own gdb port, and then `tools/amiga_input_check.py`:
@@ -1225,7 +1231,56 @@ on its own gdb port, and then `tools/amiga_input_check.py`:
 The rooms' pacing is not in it: the random tapes' input is open loop, and on the target, whose
 RANDOM follows its own timing, the game takes another course and reaches no room (MEASURED:
 random-106, -275 and -347 miss their rooms on the `a1200-030` setup; the different course is
-INFERRED). The rooms' rate is item 24's, on a route found on the target.
+INFERRED). The rooms are the route's (below).
+
+### Route
+
+The game's route on the `a1200-030` setup (O18): the boot from the ATR, the title, play, the
+rooms, a life lost, Oops!, game over and the title again, at real time, on seeded random tapes
+found on the target. Their courses are the target's own:
+
+- **Out of FS-UAE's deterministic mode**, when the injected input lands depends on the host's
+  timing, and two runs of one tape can differ (MEASURED: seed 22's Oops! at the 2,222nd vertical
+  blank in one run and the 2,221st in the next, the same build and states armed; a tape that
+  reached room 1 in the search reached none when run again with fewer states armed).
+  `DETERMINISTIC=1` runs agree to the vertical blank (MEASURED: two runs of four tapes at once),
+  so the route's runs and the search are in it.
+- **On another build** the same tape takes another course: RANDOM in the VBI reads the delivery's
+  guest time plus the real time since ("Pacing"), and the VBI lands in main code where the 68030's
+  speed puts it, so a change to the runtime moves every seed (MEASURED: the keeps' fix moved tape
+  109 from game over at the 2,496th vertical blank to a life lost at the 1,247th and game over at
+  the 3,071st). A route missed with no stop is the route's, not the program's: the seeds are
+  found again with `tools/amiga_tape_search.sh` on that build, before its commit (owner,
+  2026-12-07).
+
+`tools/amiga_tape_search.sh OUTDIR FIRST LAST UNTIL [JOBS]` runs seeds FIRST to LAST, 12 at once
+by default, each `tools/atari800/random_tape.py SEED UNTIL` with the room, message, life and
+title-again states armed, and prints the states each reaches after play, a runtime stop or a hang.
+MEASURED on this build, seeds 1 to 24 with UNTIL 3000: 4 reach a room (rooms 0, 1, 1 and 4),
+3 game over and the title again.
+
+`make test-route` (`tools/amiga_route.sh`) runs the route's tapes at once, each to its last state
+plus 30 vertical blanks and the quit, and `tools/amiga_route_check.py` (which holds the table)
+judges each:
+
+1. Its states reached, then the quit with return code 0; a runtime stop or a hang is the
+   program's failure. MEASURED: seed 14: a life lost, room 4, Oops!, game over and the title
+   again, at the 683rd, 1,378th, 1,450th, 3,167th and 3,301st vertical blanks; seed 22: room 0,
+   a life lost and Oops!, at the 1,896th, 2,626th and 2,821st; seed 10: a life lost, room 1 and
+   Oops!, at the 736th, 1,067th and 1,582nd.
+2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
+   real time) and the cycles dropped, which must be none. MEASURED: no cycle dropped on any
+   tape; ahead at 87.1–89.1% of the alley's waits, 91.1–92.5% of the rooms' and 2.6–2.7% of the
+   title's, so the title runs close to its frame on this setup.
+3. The pacing (T16 point 7): the alley's and the rooms' passes an NTSC frame, beside the
+   reference's. MEASURED: the rooms 16.35 (seed 14, room 4, 55 frames), 17.66 (seed 22, room 0,
+   891 frames) and 16.19 (seed 10, room 1, 489 frames), the alley 18.41–19.43; the reference's
+   rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make budget`). The rooms'
+   work differs by room and by what happens in them, so these are not a matched workload and
+   carry no tolerance; the alley's matched figure is `make test-input`'s.
+
+Two plants on the records, each of which must fail: a state the first tape does not reach, and a
+dropped cycle in its alley.
 
 ## Takeover
 

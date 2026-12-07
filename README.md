@@ -13,9 +13,9 @@ The port runs the original game's own code: its 6502 program is translated to 68
 and the Atari's display, sound and input are recreated on the Amiga's custom chips. It is
 not an emulator, and no Atari code or data ships with it.
 
-> **Pre-alpha, version 0.1.** The game boots from your disk image, plays from the title
-> through the alley and the rooms, with joystick and sound. It is not finished, and it is still
-> far too slow for an A500.
+> **Pre-alpha, version 0.1.** The game boots from your disk image and plays from the title
+> through the alley and the rooms to game over, with joystick and sound, on a fast Amiga. It is
+> still far too slow for an A500.
 
 ## Requirements
 

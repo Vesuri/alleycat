@@ -17,6 +17,8 @@ runs the fewest checks that cover it, and each check once.
 | `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga`, `make test-input` (the pacing) |
 | `src/runtime/sound.cpp` | `make test-sound`, `make test-amiga` |
 | `src/runtime/chips.cpp`, `os.cpp`, `atr.cpp`, `labels.cpp`, `src/platform/amiga/` | `make test-amiga`; `make test-input` for the input (`Input.cpp`, the chip reads of PORTA, TRIG0, CONSOL and the keyboard) |
+| any of `src/runtime/`, `src/platform/amiga/`, or the program (`translator/`, `annotations/`) | also `make test-route`: it moves the route's courses, so a state missed with no stop means the seeds are found again on the build, before the commit (`tools/amiga_tape_search.sh`, [runtime](runtime.md), "Route") |
+| `tools/a500_tape.py` | `make test-input`, `make test-route`, and `make test-amiga`'s tape runs (`amiga_play.sh`, `amiga_alley.sh`) |
 | `src/platform/amiga/main.cpp`'s Workbench start or arguments | also `make test-release-installer` (its `icon` modes) |
 | `whdload/`, `tools/whdload_patches.py` | `make test-whdload`, `make release-check` |
 | `release/`, `tools/package_release.py`, `tools/check_release.py` | `make release-check` on a fresh archive; `make test-release-installer` for `release/Install` |
@@ -44,7 +46,9 @@ measure; they verify nothing, and run only for a performance figure (below).
   file's checks does not rerun it. After a fix, rerun only the checks of what the fix changed.
 - Independent checks run at the same time: each writes its own `tmp/` directory and
   `build/` library. `make test-input`'s four runs take gdb ports 400 above the FS-UAE helpers'
-  default (`INPUT_PORT`), clear of the other checks' port. `make test-amiga` and `make profile` share the A500 setup and the
+  default (`INPUT_PORT`), clear of the other checks' port, and `make test-route`'s three the
+  next ones, 404 above (`ROUTE_PORT`); `tools/amiga_tape_search.sh` takes 12 from 2950
+  (`SEARCH_PORT`). `make test-amiga` and `make profile` share the A500 setup and the
   executable: run them one after the other.
 - A new plant runs alone first, to show that it fails; then with its suite.
 
@@ -70,6 +74,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-os` | 36 s | |
 | `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup, and the alley's frame against atari800's there |
 | `make test-input` | 2.2 min | four tapes on the a1200-030 setup at once, in warp (the keys tape's 1,624 vertical blanks the longest, about 110 s), and the reference's keys tape with the budget |
+| `make test-route` | 1.4 min | three tapes on the a1200-030 setup at once, in FS-UAE's deterministic mode and warp (seed 14's 3,331 vertical blanks the longest, about 75 s). A re-search of the seeds, when a change moves them: about 2 min for each 12 seeds (`tools/amiga_tape_search.sh`, 12 at once); this build's route came from seeds 1 to 24 |
 | `make test-whdload` | 35 s | three WHDLoad runs on the a1200-030 setup and one on the a1200-060 setup, in warp |
 | `make test-release-installer` | 1.5 min | eight Installer runs and two Workbench starts (70 s), then four plants (19 s), one at a time, in warp |
 | `make release-check` | 5 s | |

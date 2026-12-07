@@ -4,9 +4,10 @@ Amiga 500 port of *Alley Cat* (Synapse Software, 1983, Atari 8-bit). The game's 
 translated offline to 68000 assembly with a static translator built on Secret Weapons of the
 Luftwaffe's (also used by X-Wing and Wing Commander 2). The Atari chips the translated code
 drives come from Rescue on Fractalus's models ([donors](docs/donors.md)). The translator is the
-product, and the original running under atari800 is the ground truth. Current scope: phase 6
-(whole game); phases 1–5, the reference loop, the static and live map, the 6502 semantics,
-the 68000 backend and the first vertical slice, are done. Read `docs/open-work.md` first.
+product, and the original running under atari800 is the ground truth. Current scope: phase 7
+(performance); phases 1–6, the reference loop, the static and live map, the 6502 semantics,
+the 68000 backend, the first vertical slice and the whole game (on the `a1200-030` setup),
+are done. Read `docs/open-work.md` first.
 
 ## Rules
 
@@ -186,7 +187,10 @@ the alley and quits, and the alley's bands, from the keeps, match atari800's fra
 real video ([Amiga build](docs/amiga-build.md),
 [runtime](docs/runtime.md)). `make test-input` runs the keys and joystick tapes on the
 a1200-030 setup with their controls, and checks the alley's pacing against the reference's
-(`tools/amiga_input.sh`, `tools/amiga_input_check.py`).
+(`tools/amiga_input.sh`, `tools/amiga_input_check.py`). `make test-route` runs the game's route
+there, seeded tapes through the rooms, Oops!, game over and the title again, with the speed and
+the pacing per tape (`tools/amiga_route.sh`, `tools/amiga_route_check.py`); a runtime change
+moves the route, and `tools/amiga_tape_search.sh` finds its seeds again.
 `make whdload` assembles the WHDLoad slaves into `build/whdload/`, after `make amiga` (their
 patch list's offset comes from the executable, `tools/whdload_patches.py`), `make release` builds
 `dist/AlleyCat-$(cat VERSION).lha` from a clean tree (`tools/package_release.py`) and audits it

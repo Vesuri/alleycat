@@ -5,24 +5,13 @@ items keep their numbers. Each item serves the gate of the phase it is filed und
 ([phases](phases.md)). The design it builds toward is in [architecture](architecture.md),
 the translator's contracts in [translator design](translator-design.md).
 
-**First version:** the game boots from the user's ATR on the FS-UAE `a1200-030` setup and
-plays from the title through its screens, with joystick and sound. All guest code is
-generated, the lockstep is clean at the reference milestones, and the speed is measured
-(item 24). Phase 6 is verified on the `a1200-030` setup ([design](design.md), O2); the A500's
-own checks and speed are item 25's. Phases 7 and 8 follow it.
+**Phase 6 is done** on the FS-UAE `a1200-030` setup ([design](design.md), O2): the game boots
+from the user's ATR and plays from the title through the alley and the rooms to game over and
+the title again, with joystick and sound (`make test-input`, `make test-route`). All guest code
+is generated, and the lockstep is clean at the reference milestones (`make test-host`). The
+A500's own checks and speed are item 25's.
 
-## Phase 6: whole game
-
-24. **First version.**
-    - The user's route on the `a1200-030` setup: boot from the ATR, title, play, the rooms,
-      game over, at real time, as a live tape found on the target (O18; the reference's
-      random tapes take another course there, [runtime](runtime.md), "Input").
-    - The rooms' pacing (T16 point 7) on that route: the passes a frame against the
-      reference's rooms, as `make test-input` measures the alley's.
-    - The speed per tape is measured.
-    - Accept: phase 6's exit, and the README describes how to run it.
-
-## Later: phases 7 and 8
+## Phases 7 and 8
 
 25. **Performance.** The meter is built: `make profile`'s A500 scenes, nearly deterministic
     (to 18 cycles in 2.84 million), are the bench for runtime steps (judged by cycles a call),
@@ -33,7 +22,7 @@ own checks and speed are item 25's. Phases 7 and 8 follow it.
     - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
-      test-input`'s tapes and pacing and item 24's route on the A500 setup.
+      test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
     - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
       vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
       about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after

@@ -605,7 +605,8 @@ the three chip reads that depend on time: VCOUNT, WSYNC and RANDOM. The owner ch
 three HLE rows and the dropped lag (O10, [design](design.md)). Built: the guest clock
 (`translator/clock.py`), the rows (`translator/hle.py`) and the runtime's timing
 (`src/runtime/clock.cpp`, [runtime](runtime.md), "Pacing"), held by `make test-blocks` and
-`make test-pace`, and on the `a1200-030` setup the alley's rate by `make test-input`; the rooms' rate is item 24's.
+`make test-pace`, and on the `a1200-030` setup the alley's rate by `make test-input` and the rooms'
+by `make test-route`.
 
 **What it rests on.** MEASURED by `make budget` and DERIVED from the code ([source
 inventory](source-inventory.md), "CPU budget"; [external surface](external-surface.md),
@@ -720,8 +721,10 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    - on the `a1200-030` setup (`make test-input`, [runtime](runtime.md), "Input"): the alley's
      passes and `$66BA` calls an NTSC frame on the keys tape, play to pause, against the
      reference's on the same frames (its budget run), where the load is under 100%, from the
-     report's `rate` line: the passes within 5%, the calls within 15%. The rooms' rate needs a
-     run that reaches them, item 24's route on the target; the A500's is item 25's.
+     report's `rate` line: the passes within 5%, the calls within 15%. The rooms' on the route's
+     seeded tapes (`make test-route`, [runtime](runtime.md), "Route"), beside the reference's
+     rooms with no tolerance, as their work differs by room; no cycle dropped on any screen. The
+     A500's is item 25's.
 
 8. **A DLI's writes** (built; the owner's timing model, O11 in [design](design.md)). The
    presenter places a DLI's writes by atari800's line timing ([runtime](runtime.md), "The
@@ -930,8 +933,8 @@ oracle](cpu-oracle.md)).
 ## Components
 
 Built: `image`, `decode`, `cfg`, the map (`map`, `names`), the host 6502 oracle, `ir`, `sem`,
-`interp`, the host 68000 core and the 68000 backend. The runtime is being built in phase 6
-([open work](open-work.md)). Copied where [donors](donors.md) says the donor module is
+`interp`, the host 68000 core, the 68000 backend and the runtime (phase 6). Phase 7's work is
+in [open work](open-work.md). Copied where [donors](donors.md) says the donor module is
 neutral; the rest is new.
 
 | Module | Role | Source |
