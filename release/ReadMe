@@ -33,10 +33,10 @@
  screens were compared with atari800's pixel by pixel: the loading screen,
  the title, the alley, the rooms, the hearts screen and the messages
  between them. In an emulated A1200 with a 50 MHz 68030, started from a
- Shell, the game boots from the disk image and plays from the title into
- the alley with a joystick, its title and alley matching atari800's
- screens. Started from its icon and under WHDLoad, it boots and runs for
- 30 seconds and quits.
+ Shell, the game boots from the disk image and plays with a joystick from
+ the title through the alley and the rooms to game over and back to the
+ title, its title and alley matching atari800's screens. Started from its
+ icon and under WHDLoad, it boots and runs for 30 seconds and quits.
 
  What to expect when playing:
  - Speed: the port needs a fast Amiga. It has been developed on an A1200
@@ -118,6 +118,13 @@
 
  History:
  --------
+ version 0.2 (07.12.2026):
+ - played through the rooms to game over and back to the title
+ - fixed: a stop on the title after game over ("the keeps: the list is
+   full")
+ - fixed: under WHDLoad with its MMU on (a 68040 or 68060), an access
+   fault at the start
+
  version 0.1 (06.12.2026):
  - first pre-alpha release
 

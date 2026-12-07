@@ -25,7 +25,7 @@ from pathlib import Path
 from package_release import ORIGINAL_HASHES, PREFIX, ROOT, STAMP, crc16, members, release, version
 
 SIZE = 64
-DATE = "06.12.2026"
+DATE = "07.12.2026"
 ELF = ROOT / "amiga/out/AlleyCat.elf"
 EXE = ROOT / "amiga/out/AlleyCat"
 

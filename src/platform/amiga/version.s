@@ -5,5 +5,5 @@
 | and release/ReadMe; tools/check_release.py checks that they agree with VERSION.
 	.section .rodata.version,"aR"
 	.balign 2
-	.asciz "$VER: AlleyCat 0.1 (06.12.2026)"
+	.asciz "$VER: AlleyCat 0.2 (07.12.2026)"
 	.balign 2

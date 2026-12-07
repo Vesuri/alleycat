@@ -13,7 +13,7 @@ The port runs the original game's own code: its 6502 program is translated to 68
 and the Atari's display, sound and input are recreated on the Amiga's custom chips. It is
 not an emulator, and no Atari code or data ships with it.
 
-> **Pre-alpha, version 0.1.** The game boots from your disk image and plays from the title
+> **Pre-alpha, version 0.2.** The game boots from your disk image and plays from the title
 > through the alley and the rooms to game over, with joystick and sound, on a fast Amiga. It is
 > still far too slow for an A500.
 
@@ -30,7 +30,7 @@ not an emulator, and no Atari code or data ships with it.
 
 ## Installing
 
-Download `AlleyCat-0.1.lha` from the [releases](https://github.com/Vesuri/alleycat/releases),
+Download `AlleyCat-0.2.lha` from the [releases](https://github.com/Vesuri/alleycat/releases),
 unpack it, and run the **Install** icon in the `Alley Cat Install` drawer. It shows the
 ReadMe, asks where to install, and asks for your disk image: the game itself checks the file,
 and the installer copies it into the game's drawer. The installed `Alley Cat` drawer has two
@@ -89,7 +89,7 @@ make amiga     # amiga/out/AlleyCat
 
 `AMIGA_SETUP=a1200-030 amiga/run.sh` runs the build under FS-UAE, with the disk image from
 `ref/` (`NTSC=1` for an NTSC Amiga). `make release` builds the release archive,
-`dist/AlleyCat-0.1.lha`, from a clean tree.
+`dist/AlleyCat-0.2.lha`, from a clean tree.
 
 ## How it was done
 
