@@ -66,7 +66,7 @@ GUEST_HZ = AMIGA_HZ          # O6: an NTSC frame's passes (29,868 machine cycles
 FRAME = AMIGA // AMIGA_HZ    # 141,876 cycles
 MAIN = ('busy',)
 INTR = ('vbi', 'dli', 'irq')
-SCREENS = ('alley', 'room', 'title', 'waiting', 'other')
+SCREENS = ('alley', 'room', 'title', 'fishbowl', 'waiting', 'other')
 BRANCHES = {'BPL', 'BMI', 'BVC', 'BVS', 'BCC', 'BCS', 'BNE', 'BEQ'}
 
 # The runtime's unit costs in 68000 cycles, INFERRED (docs/design.md, "Feasibility"): the

@@ -141,20 +141,20 @@ static void report(uint16_t kind)
     out(" lines=");
     outHex(g_frameLines, 4);
     flush();
-    // the pacing (T16): waits, spins and dropped lag per row (alley, rooms, title)
+    // the pacing (T16): waits, spins and dropped lag per row (alley, rooms, title, fishbowl)
     out("AlleyCat: pace: guest=");
     outHex(g_guest.cyc, 8);
     out(" real=");
     outHex(realNow().cyc, 8);
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < kPaceRows; k++) {
         out(k ? " " : " waits=");
         outHex(g_pace.waits[k], 6);
     }
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < kPaceRows; k++) {
         out(k ? " " : " spins=");
         outHex(g_pace.spins[k], 6);
     }
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < kPaceRows; k++) {
         out(k ? " " : " dropped=");
         outHex(g_pace.dropped[k], 8);
     }
@@ -164,12 +164,14 @@ static void report(uint16_t kind)
     outHex(g_pace.lastWait, 8);
     out(clockPaced() ? " paced=1" : " paced=0");
     flush();
-    // the paced screens' rates (T16 point 7): per row (alley, rooms, title) the real and guest
-    // time of its stretches between waits, in NTSC machine cycles, and their passes; the alley's
-    // $66BA calls in them
+    // the paced screens' rates (T16 point 7): per row (alley, rooms, title, fishbowl) the real
+    // and guest time of its stretches between waits, in NTSC machine cycles, and their passes;
+    // the alley's $66BA calls in them
     out("AlleyCat: rate:");
-    for (int k = 0; k < 3; k++) {
-        out(k == 0 ? " alley real=" : k == 1 ? " room real=" : " title real=");
+    static const char* const kRowName[kPaceRows] = {" alley real=", " room real=", " title real=",
+                                                     " fishbowl real="};
+    for (int k = 0; k < kPaceRows; k++) {
+        out(kRowName[k]);
         outHex(g_pace.rateReal[k], 8);
         out(" guest=");
         outHex(g_pace.rateGuest[k], 8);

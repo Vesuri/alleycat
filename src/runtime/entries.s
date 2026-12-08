@@ -154,8 +154,8 @@
 	xdef	pokey_w_skctl
 	xdef	pokey_w_skrest
 	xdef	pokey_w_stimer
-	xdef	rt_hle_pace_alley,rt_hle_pace_room
-	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title
+	xdef	rt_hle_pace_alley,rt_hle_pace_room,rt_hle_pace_fishbowl
+	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title,rt_hle_wait_fishbowl
 	xdef	g_inVbi,g_inDli,g_vbiLate
 	xdef	rt_pm_store,rt_pm_store_ccr,rt_cpu_frames
 	xdef	rt_keep,rt_keep_ccr
@@ -1645,6 +1645,24 @@ rt_hle_pace_room:
 	move.b	d1,d4			; Z: d4 = 0 when X is
 	rts
 
+; pace_fishbowl (translator/hle.py): DEX / BNE from X, d7 a turn's counted cycles. X turns (256
+; for 0), and X 0: Z set, N clear. C (in X) is kept: nothing here writes the X bit (move, mulu,
+; adda and clr leave it; the pass is counted through a0, scratch, as the room's).
+rt_hle_pace_fishbowl:
+	movea.l	rt_passes+12,a0		; a fishbowl pass (T16 point 7)
+	addq.l	#1,a0
+	move.l	a0,rt_passes+12
+	moveq	#0,d6
+	move.b	d1,d6
+	bne.s	.x
+	move.w	#256,d6
+.x:	mulu.w	d6,d7
+	adda.l	d7,a5
+	clr.b	d1
+	move.b	d1,d3			; N
+	move.b	d1,d4			; Z: d4 = 0 when X is
+	rts
+
 ; The waits (T16 point 3), called when a5 reaches the limit in a3: a5's count into guest time with
 ; the row's K, a3 the next limit, then the spin while guest time is ahead of real time
 ; (rt_clock_spin). The spin calls C with the VBI masked and enables it between the calls, with
@@ -1680,6 +1698,7 @@ WAIT	macro		; \1 entry, \2 the row (clock.cpp)
 	WAIT	rt_hle_wait_alley,0
 	WAIT	rt_hle_wait_room,1
 	WAIT	rt_hle_wait_title,2
+	WAIT	rt_hle_wait_fishbowl,3
 
 	UNBUILT	antic_r_nmist
 	UNBUILT	antic_r_penh

@@ -179,13 +179,13 @@ def report(runs):
         for f in frames:
             by[f['screen']].append(f)
         by['all'] = frames
-        for name in ('alley', 'room', 'title', 'waiting', 'other', 'all'):
+        for name in ('alley', 'room', 'title', 'fishbowl', 'waiting', 'other', 'all'):
             fr = by.get(name)
             if not fr:
                 continue
             s = summary(fr)
             passes = ''
-            for pname in ('alley_pass', 'room_pass', 'title_pass'):
+            for pname in ('alley_pass', 'room_pass', 'title_pass', 'fishbowl_pass'):
                 v = [f['passes'].get(pname, 0) for f in fr if f['passes'].get(pname, 0)]
                 if v:
                     passes += ' %s %.1f (%d-%d)' % (pname.split('_')[0], statistics.mean(v),
@@ -196,7 +196,8 @@ def report(runs):
         print()
         print('Main-loop passes per second: ' + ', '.join(
             '%s %.0f' % (name, statistics.mean(f['passes'][p] for f in by[name]) * hz)
-            for name, p in (('alley', 'alley_pass'), ('room', 'room_pass'), ('title', 'title_pass'))
+            for name, p in (('alley', 'alley_pass'), ('room', 'room_pass'), ('title', 'title_pass'),
+                            ('fishbowl', 'fishbowl_pass'))
             if by.get(name)))
 
     print()

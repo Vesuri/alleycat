@@ -17,9 +17,11 @@ tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` s
     the row counts one pass (rt_passes).
   - `pace_room` from `$1E40` to `$1E44`: every A, with C at random: X, A, a5 and C; the row
     counts one pass.
-  - The hooks (`$5726`, and the alley's and rooms' exits): from the hook's instruction to the
-    next leader, with a3 above a5 the same registers and memory as without the row, and no
-    wait called; with a3 at or below a5, the wait called once.
+  - `pace_fishbowl` from `$868D` to `$8690`: every X (0 for 256 turns), with C at random: X, A,
+    a5 and C; the row counts one pass.
+  - The hooks (`$5726`, and the alley's, rooms' and fishbowl's exits): from the hook's
+    instruction to the next leader, with a3 above a5 the same registers and memory as without
+    the row, and no wait called; with a3 at or below a5, the wait called once.
   - The wait entries themselves: d0, d1, d2-d4 and C kept, a5 0 after, a3 the limit
     rt_clock_wait returns, which got a5 and the row's number.
 - **The clock's C functions** against their definitions (LIB): `timeScale` exact against
@@ -59,12 +61,18 @@ from translator import chips, hle as H  # noqa: E402
 
 ENTRIES = REPO / "src/runtime/entries.s"
 CLOCK = REPO / "src/runtime/clock.cpp"
-DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_wait_alley", "rt_hle_wait_room",
-           "rt_hle_wait_title")
+DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_pace_fishbowl", "rt_hle_wait_alley",
+           "rt_hle_wait_room", "rt_hle_wait_title", "rt_hle_wait_fishbowl")
 CALLS = ("rt_clock_alley", "rt_clock_wait", "rt_clock_spin")
 FRAME, LINE, POLY = 29868, 114, 131071
 PASSES = D.STATE + 0xC0
 STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
+# clock.cpp's PaceStats (runtime.h), as pace_stats copies it: its per-row arrays kPaceRows long
+ROWS = len(H.WAIT_ROW)
+ST_SPINS, ST_DROPPED = ROWS, 2 * ROWS
+ST_RATE_REAL = 4 * ROWS + 6
+ST_RATE_GUEST, ST_RATE_PASSES = ST_RATE_REAL + ROWS, ST_RATE_REAL + 2 * ROWS
+ST_WORDS = ST_RATE_REAL + 3 * ROWS + 1
 S = 0xF0
 
 # --plant NAME: (where, old, new)
@@ -73,7 +81,12 @@ PLANTS = {
     "alley-x": ("asm", "\tsub.b\td6,d1\n\trts\n", "\tsub.b\td7,d1\n\trts\n"),
     "wait-carry": ("asm", "\tlsr.b\t#1,d6\t\t\t; X back\n", "\tlsr.b\t#2,d6\t\t\t; X back\n"),
     "spin-window": ("asm", "\tmovem.l\t(a7),d0-d1\t\t; A and X\n", "\tmoveq\t#0,d0\n"),
-    "room-pass": ("asm", "\taddq.l\t#1,a0\n", "\taddq.l\t#2,a0\n"),
+    "room-pass": ("asm", "rt_passes+4,a0\t\t; a room's pass (T16 point 7)\n\taddq.l\t#1,a0\n",
+                  "rt_passes+4,a0\t\t; a room's pass (T16 point 7)\n\taddq.l\t#2,a0\n"),
+    "fishbowl-256": ("asm", "\tmove.w\t#256,d6\n", "\tmove.w\t#255,d6\n"),
+    "fishbowl-pass": ("asm",
+                      "rt_passes+12,a0\t\t; a fishbowl pass (T16 point 7)\n\taddq.l\t#1,a0\n",
+                      "rt_passes+12,a0\t\t; a fishbowl pass (T16 point 7)\n\taddq.l\t#2,a0\n"),
     "alley-turn": ("hle", None, None),
 }
 
@@ -130,12 +143,15 @@ class Lib:
         return list(out)
 
     def passes(self) -> list[int]:
-        out = (ctypes.c_uint32 * 3)()
+        out = (ctypes.c_uint32 * ROWS)()
         self.l.pace_passes(out)
         return list(out)
 
     def stats(self) -> list[int]:
-        out = (ctypes.c_uint32 * 32)()
+        out = (ctypes.c_uint32 * ST_WORDS)()
+        if self.l.pace_stats_size() != 4 * ST_WORDS:
+            raise SystemExit(f"pace: PaceStats is {self.l.pace_stats_size()} bytes, the test "
+                             f"reads {4 * ST_WORDS}")
         self.l.pace_stats(out)
         return list(out)
 
@@ -153,9 +169,9 @@ class Lib:
 def runtime_text(plant: str | None) -> str:
     src = ENTRIES.read_text()
     a = src.index("; pace_alley (translator/hle.py)")
-    end = "\tWAIT\trt_hle_wait_title,2\n"
-    # rt_hle_pace_room counts the rooms' passes in rt_passes + 4 (clock.cpp's): here a free long
-    # of the core's state page
+    end = "\tWAIT\trt_hle_wait_fishbowl,3\n"
+    # rt_hle_pace_room and rt_hle_pace_fishbowl count their passes in rt_passes + 4 and + 12
+    # (clock.cpp's): here free longs of the core's state page
     text = f"rt_passes\tequ\t${PASSES:x}\n" + src[a:src.index(end) + len(end)]
     p = PLANTS.get(plant or "")
     if p and p[0] == "asm":
@@ -405,6 +421,30 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
         if d:
             ck.fail(f"pace_room A=${a:02X}: " + "; ".join(d))
         ck.count("room cases")
+    # pace_fishbowl: every X
+    kfi = k_of("kKFishbowl")
+    for x in range(256):
+        a5 = rng.randrange(0, 60000)
+        rg = regs(rng, x, a5)
+        sr = 0x2700 | rng.getrandbits(1) << 4
+        out = []
+        p0 = int.from_bytes(hs.c.read(PASSES + 12, 4), "big")
+        for side in (hs, ps):
+            lib.set((0, 0), kfi)
+            stop = side.run(side.pg.host[g + (0x868D,)], {side.pg.host[g + (0x8690,)]}, rg,
+                            ram, sr)
+            out.append((stop, side.state()))
+        passes = (int.from_bytes(hs.c.read(PASSES + 12, 4), "big") - p0) & 0xFFFFFFFF
+        (s1, st1), (s2, st2) = out
+        if s1 or s2:
+            ck.fail(f"pace_fishbowl X=${x:02X}: stopped: row {s1}, loop {s2}")
+            continue
+        d = diff(st1, st2, ("A", "X", "a5") + live(hle_pg, 0x8690))
+        if passes != 1:
+            d.append(f"the row counts {passes} passes, not 1")
+        if d:
+            ck.fail(f"pace_fishbowl X=${x:02X}: " + "; ".join(d))
+        ck.count("fishbowl cases")
     # the hooks: to the next leader
     for at in sorted(hle_pg.prog.hle["game"].hooks):
         leaders = hle_pg.leaders["game"]
@@ -437,7 +477,8 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
                     ck.fail(f"{name}: " + "; ".join(d))
                 ck.count("hook cases")
     # the wait entries
-    for name in ("rt_hle_wait_alley", "rt_hle_wait_room", "rt_hle_wait_title"):
+    for name in ("rt_hle_wait_alley", "rt_hle_wait_room", "rt_hle_wait_title",
+                 "rt_hle_wait_fishbowl"):
         row = H.WAIT_ROW[name]
         for _ in range(16):
             a5 = rng.getrandbits(20)
@@ -681,15 +722,15 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
         if after[2] != kal:
             ck.fail(f"{name}: K not the row's")
         if lag < 0:
-            if after[5] != guest or limit != 0 or st[3] != before[3] + 1:
+            if after[5] != guest or limit != 0 or st[ST_SPINS] != before[ST_SPINS] + 1:
                 ck.fail(f"{name}: no spin to guest time (limit {limit})")
         else:
             now_lag = (real - guest) & 0xFFFFFFFF
             want_lag = min(lag, FRAME)
             if now_lag != want_lag:
                 ck.fail(f"{name}: lag {now_lag} after, want {want_lag}")
-            if st[6] - before[6] != max(0, lag - FRAME):
-                ck.fail(f"{name}: dropped {st[6] - before[6]}")
+            if st[ST_DROPPED] - before[ST_DROPPED] != max(0, lag - FRAME):
+                ck.fail(f"{name}: dropped {st[ST_DROPPED] - before[ST_DROPPED]}")
             if limit * kal > want_lag << 16 or limit != (want_lag * ral) >> 16:
                 ck.fail(f"{name}: limit {limit} for lag {want_lag}")
         ck.count("wait cases")
@@ -729,7 +770,7 @@ def rates(lib: Lib, rng, ck: Check, cases: int, kal: int) -> None:
     def td(a, b) -> int:
         return signed(a[0] - b[0]) - (1 if a[1] < b[1] else 0)
 
-    RR, RG, RP = 18, 21, 24
+    RR, RG, RP = ST_RATE_REAL, ST_RATE_GUEST, ST_RATE_PASSES
     lib.set((7_000_000, 0), kal, (7_000_000, 0))
     lib.l.pace_paced(1)
     lib.call(5, 0, 2)                                   # the title's row: no alley stretch open

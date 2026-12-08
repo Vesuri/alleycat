@@ -226,7 +226,7 @@ every run, and `REF_VIDEO` selects PAL.
 | `boot` | START 90 frames into the title | `loading-screen`, `game-entry`, `title`, `play` |
 | `attract` | none | `attract-early` (frame 2400), `attract-late` (frame 7200) |
 | `random-106` | seed 106, 530 frames of play | `room-0` (frame 1928) |
-| `random-347` | seed 347, 1,030 frames | `room-4` (2266), `room-5` (2428) |
+| `random-347` | seed 347, 1,030 frames | `room-4` (2266), `room-5` (2428), `fishbowl-idle` (4400: the fishbowl's own loop, the cat idle since the tape's end) |
 | `random-275` | seed 275, 3,930 frames | `room-3` (3248), `room-6` (4466) |
 | `random-121` | seed 121, 10,900 frames | `life-lost` (1904), `room-1` (2284), `room-won` (4436), `love-screen` (4840), `oops` (6420), `game-over` (12297), `title-again` (12434) |
 | `keys` | the space bar at play+200 and play+1500 | `pause` (1613), `attract-colours` (2586), `resume` (2912) |

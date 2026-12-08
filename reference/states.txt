@@ -38,6 +38,7 @@ room-1           pc    $1DE9         after=play       # room 1, the cheese and t
 room-3           pc    $1D7B         after=play       # room 3, the sleeping dogs and their bowls
 room-4           pc    $1DBC         after=play       # room 4, the birdcage and the fishbowl on the table
 room-5           pc    $85B9         after=play       # the fishbowl, entered from room 4 ($02A7 = 5)
+fishbowl-idle    frame 4400    after=room-5     # random-347: the fishbowl's own loop ($8687), the cat idle since the tape's end at play+1030
 room-6           pc    $1E7E         after=play       # room 6, the bookshelf
 room-won         pc    $36DF         after=play       # the bonus screen after a room is won
 love-screen      pc    $1C55         after=play       # the hearts screen with Felicia ($9A52 != 0, $02A7 = 2)

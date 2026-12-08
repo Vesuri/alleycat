@@ -2,3 +2,4 @@ image,first,last,service,reason,oracle
 game,$55FB,$560E,pace_alley,"O10: the alley's delay loop; its turns natively on the guest clock, a turn at VCOUNT $41 calls $66BA translated, then the wait (T16)","make test-pace: the row against the translated loop on the host 68000 core, same clock and VCOUNT"
 game,$1E40,$1E43,pace_room,"O10: the rooms' DEX/BPL delay; its turns' X and cycles natively, then the wait (T16)","make test-pace: the row against the translated loop for every A, on the host 68000 core"
 game,$5726,,pace_title,"O10: the title's pass head; the wait before it, the code stays translated (T16)","make test-pace: registers, flags and memory kept across the hook; the wait's policy"
+game,$868D,$868F,pace_fishbowl,"O10: the fishbowl's DEX/BNE delay at its pass head $8687 (owner, 2026-12-08); its turns' X and cycles natively, then the wait (T16)","make test-pace: the row against the translated loop for every X, on the host 68000 core"

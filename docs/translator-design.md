@@ -594,7 +594,7 @@ models, which the row's range must hold, and its entries. At the range's first i
 `jsr rt_hle_<service>`; callers stay generated. A service may instead replace one access in the
 range by its own entry (`pace_alley`). A row may also be a **hook**: a call before the first instruction's own
 lowering, which replaces no code (`last` empty). The owner authorized the pacing rows of T16
-(O10): `pace_alley`, `pace_room` and the hook `pace_title`.
+(O10): `pace_alley`, `pace_room`, the hook `pace_title` and `pace_fishbowl`.
 
 ### T16 Pacing and the timing surfaces (decided)
 
@@ -654,7 +654,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    screen's machine cycles over its main code's charged cycles (`make budget`). K includes DMA
    and the NTSC interrupts' share. It also corrects the static count's bias: base timing
    under-counts by 2.4–3.3%, the taken branches and page crossings (MEASURED, below).
-3. **The waits, three HLE rows (T15), each needing your authorization:**
+3. **The waits, four HLE rows (T15), each needing your authorization:**
    - `pace_alley`, `$55FB–$560E`, the alley's delay loop:
      - computes the X turns natively on guest time: the VCOUNT each turn would read, and for
        each turn at `$41` the translated `$66BA`, called as the loop calls it (TXA, PHA, JSR,
@@ -664,6 +664,11 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      - then waits. The `JMP $55E3` stays translated.
    - `pace_room`, `$1E40–$1E43`: the X + 1 turns' cycles, X and the flags as the loop leaves
      them, then the wait.
+   - `pace_fishbowl`, `$868D–$868F`: the fishbowl's (room 5's) own main loop at `$8687` starts
+     with `LDX $8674,Y` from the game speed and a DEX/BNE delay, its only timing (MEASURED by
+     `make budget`: 6,287 of an NTSC frame's 17,830 CPU cycles, 19.7 passes a frame on
+     random-347's fishbowl). The X turns' cycles, X and the flags as the loop leaves them, then
+     the wait. Without it the fishbowl was an unpaced screen and ran at the 68000's own speed.
    - `pace_title`, at `$5726`: a wait at the pass head that replaces no code. This needs a new
      T15 form, a hook that runs before an instruction's own lowering.
    - **The wait** spins until real time reaches guest time. Real time is the VBI count plus
@@ -673,7 +678,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    - **As built** (`translator/hle.py`, `entries.s`, `clock.cpp`). A row's guest code must be
      the instructions the service models, entered only at its first, and its exit a leader that
      only the range reaches. A replaced range needs no 6502 flag live at its exit
-     (MEASURED: none of N, Z, C at `$560F`, `$1E44`, `$5726`).
+     (MEASURED: none of N, Z, C at `$560F`, `$1E44`, `$5726`, `$8690`).
      - `pace_alley` replaces only the VCOUNT read at `$55FE`: `moveq #turn,d7`,
        `move.w #d6,d6`, `jsr rt_hle_pace_alley`, with `turn` the base cycles of one turn
        that does not call `$66BA` (12). The rest of the loop stays translated. The entry runs
@@ -684,7 +689,10 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      - `pace_room` replaces `$1E40–$1E43` with `moveq #2,d6`, `moveq #4,d7`,
        `jsr rt_hle_pace_room`: TAX's and a turn's cycles. X ≤ `$80` runs X + 1 turns and
        leaves `$FF`, above it one turn; N and Z as the last DEX leaves them, the X bit kept.
-     - **The wait** is a hook at the exit (`$560F`, `$1E44`) or at `$5726`, before the
+     - `pace_fishbowl` replaces `$868D–$868F` with `moveq #2,d6`, `moveq #4,d7`,
+       `jsr rt_hle_pace_fishbowl`: X turns (256 for 0) of 4 cycles; X 0, Z set, N clear, the X
+       bit kept.
+     - **The wait** is a hook at the exit (`$560F`, `$1E44`, `$8690`) or at `$5726`, before the
        block's lea: `cmpa.l a3,a5` / `bcc.w` to a cold `jsr rt_hle_wait_<row>`. `a3` holds
        the count at which guest time can next be ahead of real time, so a pass that cannot be
        ahead costs 18 cycles and no call. The wait folds `a5` into guest time with the row's
@@ -759,7 +767,12 @@ includes the rows: the hooks' compare and branch at every pass head, and a runti
 | alley | 5.1% | 96.3% | 2.4139 | 158,196 | −2.37% | −0.17% |
 | rooms | 6.5% | 100.1% | 2.1746 | 142,513 | −3.34% | −0.28% |
 | title, attract | 9.9% | 96.8% | 1.6666 | 109,220 | −2.72% | −0.01% |
-| other | 8.2% | 217.5% | 1.8222 | 119,421 | −3.30% | −0.03% |
+| fishbowl | 3.4% | 103.0% | 2.5627 | 167,947 | −3.18% | −0.88% |
+| other | 6.7% | 210.9% | 1.8379 | 120,448 | −3.24% | −0.03% |
+
+The fishbowl's and other's rows are from the run that gave the fishbowl its own screen
+(2026-12-08: random-347's NTSC run continued into the fishbowl's loop, `fishbowl-idle`); the
+alley's, rooms' and title's K are the same in it.
 
 The load is with the runtime estimate ([design](design.md), "Feasibility", which also gives it
 with the measured runtime). The clock takes 9.9% of the A500 on the title, and the hook's 18
@@ -776,7 +789,8 @@ cycles at each of 13,892 passes a second 3.5%.
   routine's CFG. A read of the clock (VCOUNT, WSYNC, RANDOM, the waits) adds the static
   offset of its own block. The total is the same with fewer adds. Its saving is not measured.
 
-**Decided (O10):** option A; the three rows and T15's hook form for the title; the lag dropped
+**Decided (O10):** option A; the alley's, rooms' and title's rows and T15's hook form for the
+title, and the fishbowl's row (2026-12-08); the lag dropped
 past one NTSC frame. B and C are not built; C's saving can be measured later as an optimisation
 (item 25).
 

@@ -219,8 +219,8 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   d6) × K`. `a5` counts translated main code's 6502 cycles (the translator's leas), `d6` is
   what the access's block counts after the access, and K the current screen's machine cycles
   per counted cycle, × 65,536 (MEASURED by `make feasibility`: alley 158,196, rooms 142,513,
-  title 109,220, other 119,421). The products are exact, in 16 × 16 multiplies: the link
-  audit forbids the 32-bit helpers.
+  title 109,220, fishbowl 167,947, other 120,448). The products are exact, in 16 × 16
+  multiplies: the link audit forbids the 32-bit helpers.
 - **Folds** move `a5`'s count into `g_guest` and zero `a5`: at every VBI (`rt_level3`, with the
   current K, `a3` lowered by the count) and at every wait (with the row's K, which becomes the
   current one). The clock's entries mask the VBI while they read `a5` and `g_guest` in main code;
@@ -246,8 +246,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   interrupts' share).
 - **The rows** (`translator/hle.py`): `rt_hle_pace_alley` runs the alley delay loop's turns
   that do not read `$41` natively and leaves the turn that does to the translated code;
-  `rt_hle_pace_room` the rooms' DEX/BPL loop. The waits `rt_hle_wait_alley`, `_room` and
-  `_title` are cold calls from the hooks, taken when `a5` reaches `a3`.
+  `rt_hle_pace_room` the rooms' DEX/BPL loop, `rt_hle_pace_fishbowl` the fishbowl's DEX/BNE
+  loop. The waits `rt_hle_wait_alley`, `_room`, `_title` and `_fishbowl` are cold calls from the
+  hooks, taken when `a5` reaches `a3`.
 - **The wait** folds, then: behind by more than one NTSC frame, the lag past one frame is
   dropped (O10), and `a3` becomes the lag / K, the count at which guest time can next be
   ahead; guest time ahead of real time spins until real time reaches it. The spin is the wait
@@ -267,7 +268,8 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   consecutive waits of that row with no other row's wait and no unpaced VBI between: the real
   time from the previous wait's start (its spin included), the guest time from the previous
   wait's end, and the passes (`rt_passes`: the alley's at a pass's last turn in
-  `rt_clock_alley`, the rooms' in `rt_hle_pace_room`; the title's are not counted); and the
+  `rt_clock_alley`, the rooms' and the fishbowl's in `rt_hle_pace_room` and
+  `rt_hle_pace_fishbowl`; the title's are not counted); and the
   alley's `$66BA` calls. Passes a second are passes over real time; `$66BA` calls an alley frame
   are calls over the real time's NTSC frames.
 
@@ -282,6 +284,7 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
      shortly before VCOUNT `$41`: the `$66BA` calls with their X and clock, A, X, the clock, S
      and memory must be equal;
    - `pace_room` for every A: A, X and the clock;
+   - `pace_fishbowl` for every X: A, X and the clock;
    - the three hooks to the next leader, due and not due; the wait entries: the registers and
      the X bit kept, `a5` 0, `a3` the limit, and between the spin's calls the guest's A, X,
      `a3`, `a5` and C;
@@ -294,9 +297,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
      scanline and cycle, a handler's to the presenter's handler path, and an AUDC write
      (`rt_sound_audc`): main code's to the sound at its guest time with its channel and value,
      a handler's to nothing.
-4. The plants, each of which must fail: six in the runtime's text and the rows (the room's
+4. The plants, each of which must fail: eight in the runtime's text and the rows (the room's
    bound, the alley's X, the wait's X bit, the spin's A and X, the room's pass count, a turn's
-   cycles), and 27 in `clock.cpp`.
+   cycles, the fishbowl's 256 turns for X 0 and its pass count), and 27 in `clock.cpp`.
 5. `tests/clock_entry_diff.py`: `entries.s`'s clock entries (the CLOCK macro: VCOUNT, RANDOM,
    WSYNC) on the host 68000 core, the C functions stubbed: the call gets `a5` and `d6.w`, d7's
    low byte its value, the other registers and the stack kept; in main code INTENA `$4000`
@@ -316,11 +319,11 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
    else is dropped as the blitter's. Two plants: the mask raised after the owed test, the master
    enable's test left out.
 
-MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
-and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC, 400 HPOS
-and SIZE write and 400 wait cases, 400 cases of each interrupt entry (38 with a VBI in
-`rt_level12`, 221 with the master enable clear): no mismatch, and every plant failing. On the A500 the title is paced by its row
-(the boot check, below).
+MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 256 fishbowl
+cases, 64 hook and 64 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC,
+400 HPOS and SIZE write and 400 wait cases, 400 cases of each interrupt entry (38 with a VBI in
+`rt_level12`, 221 with the master enable clear): no mismatch, and every plant failing. On the A500
+the title is paced by its row (the boot check, below).
 
 ## The VBI
 
@@ -1266,28 +1269,32 @@ found on the target. Their courses are the target's own:
 `tools/amiga_tape_search.sh OUTDIR FIRST LAST UNTIL [JOBS]` runs seeds FIRST to LAST, 12 at once
 by default, each `tools/atari800/random_tape.py SEED UNTIL` with the room, message, life and
 title-again states armed, and prints the states each reaches after play, a runtime stop or a hang.
-MEASURED on this build, seeds 1 to 24 with UNTIL 3000: 2 reach a room (room 4, seeds 8 and 23),
-2 game over and the title again (seeds 16 and 21).
+MEASURED on this build, seeds 1 to 24 with UNTIL 3000, 3 at once: 1 reaches a room (room 4, seed
+6), 5 game over and the title again (seeds 1, 7, 9, 12 and 18).
 
 `make test-route` (`tools/amiga_route.sh`) runs the route's tapes at once, each to its last state
 plus 30 vertical blanks and the quit, and `tools/amiga_route_check.py` (which holds the table)
 judges each:
 
 1. Its states reached, then the quit with return code 0; a runtime stop or a hang is the
-   program's failure. MEASURED: seed 8: room 4, a life lost and Oops!, at the 703rd, 1,959th
-   and 2,130th vertical blanks; seed 23: room 4, Oops! and a life lost, at the 1,695th, 2,089th
-   and 3,451st; seed 21: a life lost, game over and the title again, at the 1,342nd, 2,694th and
-   2,828th.
+   program's failure. MEASURED: seed 6: room 4 and Oops!, at the 737th and 2,423rd vertical
+   blanks; seed 1: a life lost, game over and the title again, at the 722nd, 1,840th and
+   1,960th; seed 18: the same, at the 982nd, 2,915th and 3,049th.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
    real time) and the cycles dropped, which must be none. MEASURED: no cycle dropped on any
-   tape; ahead at 88.5–90.7% of the alley's waits, 92.0–92.4% of the rooms' and 2.5% of the
-   title's, so the title runs close to its frame on this setup.
-3. The pacing (T16 point 7): the alley's and the rooms' passes an NTSC frame, beside the
-   reference's. MEASURED: the rooms 16.96 (seed 8, room 4, 1,394 frames) and 16.59 (seed 23,
-   room 4, 377 frames), the alley 18.60–19.08; the reference's
+   tape; ahead at 87.9–90.1% of the alley's waits, 92.4% of the rooms' and 3.6% of the title's,
+   so the title runs close to its frame on this setup.
+3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
+   beside the reference's. MEASURED: the rooms 16.63 (seed 6, room 4, 1,668 frames), the alley
+   18.73–20.00; the reference's
    rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make budget`). The rooms'
    work differs by room and by what happens in them, so these are not a matched workload and
-   carry no tolerance; the alley's matched figure is `make test-input`'s.
+   carry no tolerance; the alley's matched figure is `make test-input`'s. No seed of this
+   build's reaches the fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a
+   check): 20.1 and 21.0 passes a frame of guest time, against the reference's 19.7 (15–23 a
+   frame); on this setup the fishbowl does not keep up: 18.3 million cycles dropped over 2,210
+   frames (guest time 72% of real time), and with FS-UAE's CPU at its maximum speed 51%, so
+   FS-UAE shows no faster machine there.
 
 Two plants on the records, each of which must fail: a state the first tape does not reach, and a
 dropped cycle in its alley.

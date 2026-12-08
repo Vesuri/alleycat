@@ -110,6 +110,7 @@ void pace_get(uint32_t* out)
 }
 void pace_paced(int on) { clockSetPaced(on != 0); }
 void pace_stats(uint32_t* out) { memcpy(out, &g_pace, sizeof g_pace); }
+uint32_t pace_stats_size() { return sizeof g_pace; }
 void pace_passes(uint32_t* out) { memcpy(out, rt_passes, sizeof rt_passes); }
 void pace_delivery(uint32_t cyc, uint16_t frac)
 {

@@ -18,6 +18,10 @@ The pacing rows of T16 (O10):
 - `pace_room`, the rooms' `TAX / DEX / BPL`: the range lowers to `rt_hle_pace_room`, which takes
   TAX's cycles in d6 and a turn's in d7, and leaves X, N and Z, and a5 as the loop does. The
   wait runs at the exit.
+- `pace_fishbowl`, the fishbowl's `DEX / BNE` (room 5, its own main loop at `$8687`, after
+  `LDX $8674,Y` from the game speed): the range lowers to `rt_hle_pace_fishbowl`, which takes a
+  turn's cycles in d7 and runs X turns (256 for 0), and leaves X 0, Z set and N clear, and a5 as
+  the loop does. The wait runs at the exit.
 - `pace_title`, a hook at the title's pass head: the wait.
 
 The wait (`rt_hle_wait_<screen>`, T16 point 3) is called only when the clock reaches the limit
@@ -58,9 +62,12 @@ SERVICES = {
     "pace_room": Service(code=("TAX", "DEX", "BPL $1E41"), turn=(1, 2),
                          entry="rt_hle_pace_room", wait="rt_hle_wait_room"),
     "pace_title": Service(code=("JSR $5777",), hook=True, wait="rt_hle_wait_title"),
+    "pace_fishbowl": Service(code=("DEX", "BNE $868D"), turn=(0, 1),
+                             entry="rt_hle_pace_fishbowl", wait="rt_hle_wait_fishbowl"),
 }
 # a wait's row in src/runtime/clock.cpp (rt_clock_wait): its K and its counts
-WAIT_ROW = {"rt_hle_wait_alley": 0, "rt_hle_wait_room": 1, "rt_hle_wait_title": 2}
+WAIT_ROW = {"rt_hle_wait_alley": 0, "rt_hle_wait_room": 1, "rt_hle_wait_title": 2,
+            "rt_hle_wait_fishbowl": 3}
 ENTRIES = tuple(sorted({e for s in SERVICES.values()
                         for e in (s.entry, s.wait, *(x[2] for x in s.subst)) if e}))
 

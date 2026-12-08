@@ -266,11 +266,13 @@ void clockSetPaced(bool paced);
 // Whether a row waited in the last 4 VBIs: guest time is paced by the rows, not real time.
 bool clockPaced();
 // The pacing's counts, for the checks (make test-amiga).
+// The pacing rows (translator/hle.py WAIT_ROW): alley, rooms, title, fishbowl.
+const int kPaceRows = 4;
 struct PaceStats {
-    uint32_t waits[3];      // the waits called per row: alley, rooms, title
-    uint32_t spins[3];      // of them, those that found guest time ahead and spun
-    uint32_t dropped[3];    // NTSC cycles of lag dropped past one frame (O10)
-    uint32_t entered[3];    // the waits that found no row had waited for 4 VBIs
+    uint32_t waits[kPaceRows];      // the waits called per row
+    uint32_t spins[kPaceRows];      // of them, those that found guest time ahead and spun
+    uint32_t dropped[kPaceRows];    // NTSC cycles of lag dropped past one frame (O10)
+    uint32_t entered[kPaceRows];    // the waits that found no row had waited for 4 VBIs
     uint32_t calls66ba;     // alley turns that read VCOUNT $41
     uint32_t unpaced;       // VBIs that set guest time to real time (no row waits)
     uint32_t randoms, vcounts, wsyncs;      // the clock accesses of guest code
@@ -278,12 +280,14 @@ struct PaceStats {
     // T16 point 7, the paced screens' rates: per row, over the stretches between two waits of the
     // row with no other row's wait and no unpaced VBI between them, the real time, the guest time
     // the code ran (NTSC machine cycles, the dropped lag left out), the passes counted in them
-    // (alley and rooms; the title's pass makes no runtime call), and the alley's $66BA calls
-    uint32_t rateReal[3], rateGuest[3], ratePasses[3], rate66ba;
+    // (alley, rooms and fishbowl; the title's pass makes no runtime call), and the alley's $66BA
+    // calls
+    uint32_t rateReal[kPaceRows], rateGuest[kPaceRows], ratePasses[kPaceRows], rate66ba;
 };
-// The passes counted (alley, rooms, title): the alley's in rt_clock_alley, the rooms' in
-// entries.s's rt_hle_pace_room, once a pass each; none for the title.
-extern "C" uint32_t rt_passes[3];
+// The passes counted (alley, rooms, title, fishbowl): the alley's in rt_clock_alley, the rooms'
+// and the fishbowl's in entries.s's rt_hle_pace_room and rt_hle_pace_fishbowl, once a pass
+// each; none for the title.
+extern "C" uint32_t rt_passes[kPaceRows];
 extern PaceStats g_pace;
 extern GuestTime g_realAtDelivery;
 

@@ -14,14 +14,17 @@ each (tools/a500_tape.py's record with the program's report). Per tape:
   route's: the build plays another course (O18: RANDOM in the VBI and the VBI's place in main code
   follow the 68030's speed, so a runtime change moves every seed), and the seeds are found again
   with tools/amiga_tape_search.sh on that build, before its commit;
-- the speed: per row (alley, rooms, title) the waits, the share of them that spun (guest time
-  ahead of real time: the pass had time to spare) and the cycles dropped (behind by more than a
-  frame, O10), from the report's `pace` line. Any dropped cycle fails: the load is over 100%;
-- the pacing (T16 point 7): the alley's and the rooms' passes an NTSC frame over the `rate` line's
-  real time (29,868 guest cycles a frame, O6), printed beside the reference's rooms on its random
-  tapes (make budget: 16.0 on random-275's rooms 3 and 6 to 18.28 on random-121's room 1, MEASURED
-  by tools/budget.py). The rooms' work differs by room and by what happens in it, so the figures
-  are not a matched workload and carry no tolerance; the alley's is make test-input's.
+- the speed: per row (alley, rooms, title, fishbowl) the waits, the share of them that spun
+  (guest time ahead of real time: the pass had time to spare) and the cycles dropped (behind by
+  more than a frame, O10), from the report's `pace` line. Any dropped cycle fails: the load is
+  over 100%;
+- the pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame over
+  the `rate` line's real time (29,868 guest cycles a frame, O6), printed beside the reference's
+  on its random tapes (make budget, MEASURED by tools/budget.py: the rooms 16.0 on random-275's
+  rooms 3 and 6 to 18.28 on random-121's room 1; the fishbowl 19.7, 15-23 a frame, on
+  random-347's, the cat idle after its tape). The work differs by room and by what happens in
+  it, so the figures are not a matched workload and carry no tolerance; the alley's is make
+  test-input's.
 
 --plant state asks the first tape for a state it does not reach, --plant dropped adds a dropped
 cycle to the first tape's alley: each must fail.
@@ -35,12 +38,12 @@ FRAME = 29868           # guest cycles an NTSC frame (T16)
 # commit that set them (FS-UAE's deterministic mode, the search's states armed); each run ends
 # 30 vertical blanks after its last state
 ROUTE = [
-    ("r8", 8, ["play", "room-4", "life-lost", "oops"]),
-    ("r23", 23, ["play", "room-4", "oops", "life-lost"]),
-    ("r21", 21, ["play", "life-lost", "game-over", "title-again"]),
+    ("r6", 6, ["play", "room-4", "oops"]),
+    ("r1", 1, ["play", "life-lost", "game-over", "title-again"]),
+    ("r18", 18, ["play", "life-lost", "game-over", "title-again"]),
 ]
 
-ROWS = ("alley", "room", "title")
+ROWS = ("alley", "room", "title", "fishbowl")   # the report's rows (clock.cpp kPaceRows)
 
 
 def field(text, name):
@@ -50,10 +53,12 @@ def field(text, name):
     return int(m.group(1), 16)
 
 
-def triple(line, name):
-    m = re.search(r'(?:^|\s)%s=\$([0-9A-F]+) \$([0-9A-F]+) \$([0-9A-F]+)' % name, line)
+def per_row(line, name):
+    """A field's value per row: NAME=$a $b ... one a row."""
+    m = re.search(r'(?:^|\s)%s=\$([0-9A-F]+)%s' % (name, r' \$([0-9A-F]+)' * (len(ROWS) - 1)),
+                  line)
     if not m:
-        raise SystemExit('amiga_route_check: no %s triple in %s' % (name, line.strip()))
+        raise SystemExit('amiga_route_check: no %s per row in %s' % (name, line.strip()))
     return [int(x, 16) for x in m.groups()]
 
 
@@ -88,10 +93,10 @@ def judge(d, name, seed, states, plant):
     if not pace or not rate:
         out.append('FAIL %s: no pace or rate line' % name)
         return out, True
-    waits, spins, dropped = triple(pace, 'waits'), triple(pace, 'spins'), triple(pace, 'dropped')
+    waits, spins, dropped = per_row(pace, 'waits'), per_row(pace, 'spins'), per_row(pace, 'dropped')
     if plant == 'dropped' and name == ROUTE[0][0]:
         dropped[0] += 1
-    parts = re.split(r' (?=(?:alley|room|title) real=)', rate.split('rate: ', 1)[1])
+    parts = re.split(r' (?=(?:%s) real=)' % '|'.join(ROWS), rate.split('rate: ', 1)[1])
     by = {p.split()[0]: p for p in parts}
     speed = []
     for k, row in enumerate(ROWS):
@@ -105,13 +110,13 @@ def judge(d, name, seed, states, plant):
     else:
         out.append('ok   %s speed: %s' % (name, '; '.join(speed)))
     pacing = []
-    for row in ('alley', 'room'):
+    for row in ('alley', 'room', 'fishbowl'):
         real, passes = field(by[row], 'real'), field(by[row], 'passes')
         if real:
             pacing.append('%s %.2f passes a frame over %.0f frames' % (row, passes * FRAME / real,
                                                                         real / FRAME))
-    out.append('     %s pacing: %s (the reference\'s rooms: 16.0-18.28, its alley 18.24-20.84)' % (
-        name, '; '.join(pacing)))
+    out.append('     %s pacing: %s (the reference\'s rooms: 16.0-18.28, its alley 18.24-20.84, its '
+               'fishbowl 19.7, 15-23)' % (name, '; '.join(pacing)))
     return out, fail
 
 

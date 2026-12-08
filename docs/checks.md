@@ -74,7 +74,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-os` | 36 s | |
 | `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup, and the alley's frame against atari800's there |
 | `make test-input` | 2.2 min | four tapes on the a1200-030 setup at once, in warp (the keys tape's 1,624 vertical blanks the longest, about 110 s), and the reference's keys tape with the budget |
-| `make test-route` | 1.4 min | three tapes on the a1200-030 setup at once, in FS-UAE's deterministic mode and warp (seed 14's 3,331 vertical blanks the longest, about 75 s). A re-search of the seeds, when a change moves them: about 2 min for each 12 seeds (`tools/amiga_tape_search.sh`, 12 at once); this build's route came from seeds 1 to 24 |
+| `make test-route` | 1.4 min | three tapes on the a1200-030 setup at once, in FS-UAE's deterministic mode and warp (seed 18's 3,079 vertical blanks the longest). A re-search of the seeds, when a change moves them: about 12 min for 24 seeds, 3 at once (`tools/amiga_tape_search.sh ... 3`; 12 at once overloads the machine); this build's route came from seeds 1 to 24 |
 | `make test-whdload` | 35 s | three WHDLoad runs on the a1200-030 setup and one on the a1200-060 setup, in warp |
 | `make test-release-installer` | 1.5 min | eight Installer runs and two Workbench starts (70 s), then four plants (19 s), one at a time, in warp |
 | `make release-check` | 5 s | |

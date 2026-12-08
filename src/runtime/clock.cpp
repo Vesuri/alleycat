@@ -30,10 +30,12 @@ const uint32_t kLine = 114;
 const uint32_t kPoly17 = 131071;
 
 // K x 65536 per pacing row, MEASURED by make feasibility --clock (docs/translator-design.md
-// T16): alley, rooms, title; and "other", the screens without a row, until the first wait.
-const uint32_t kKAlley = 158196, kKRoom = 142513, kKTitle = 109220, kKOther = 119421;
+// T16): alley, rooms, title, fishbowl; and "other", the screens without a row, until the first
+// wait.
+const uint32_t kKAlley = 158196, kKRoom = 142513, kKTitle = 109220, kKFishbowl = 167947,
+               kKOther = 120448;
 // 2^32 / K x 65536, rounded down: the limit's lag / K as a 16-bit product
-const uint16_t kRAlley = 27149, kRRoom = 30137, kRTitle = 39324;
+const uint16_t kRAlley = 27149, kRRoom = 30137, kRTitle = 39324, kRFishbowl = 25573;
 
 uint8_t s_poly17[16385];
 bool s_polyBuilt = false;
@@ -53,7 +55,7 @@ uint32_t g_vbiFold = 0;
 uint32_t g_k16 = kKOther;
 GuestTime g_realAtDelivery = {0, 0};
 PaceStats g_pace = {};
-uint32_t rt_passes[3] = {0, 0, 0};
+uint32_t rt_passes[kPaceRows] = {0, 0, 0, 0};
 
 GuestTime timeScale(int32_t c, uint32_t k16)
 {
@@ -354,8 +356,8 @@ extern "C" uint32_t rt_clock_spin()
 // frame. Returns the limit for a3: the count from a5 = 0 at which guest time can next be ahead.
 extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
 {
-    static const uint32_t ks[3] = {kKAlley, kKRoom, kKTitle};
-    static const uint16_t rs[3] = {kRAlley, kRRoom, kRTitle};
+    static const uint32_t ks[kPaceRows] = {kKAlley, kKRoom, kKTitle, kKFishbowl};
+    static const uint16_t rs[kPaceRows] = {kRAlley, kRRoom, kRTitle, kRFishbowl};
     uint32_t k16 = ks[row];
     presentPmWait();
     clockFold(a5, k16);

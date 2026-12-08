@@ -11,8 +11,10 @@ wait	$733F-$7342	wait_rtclok	CMP RTCLOK+2 ($14): the OS VBI advances it
 wait	$72C2-$72C8	pause_wait	CH ($02FC) = $21: the keyboard IRQ writes it
 wait	$7491-$7497	console_release_wait	CONSOL (through $7486) = 7: no console key held
 delay	$1E41-$1E43	room_delay	DEX/BPL from 4 x $9800 less a per-room bias
+delay	$868D-$868F	fishbowl_delay	DEX/BNE from $8674 + the game speed ($02A3)
 delay	$55FE-$5604	alley_delay	DEX/BNE from $9800, testing VCOUNT = $41 on each turn
 delay	$560C-$560E	alley_delay_count	DEX/BNE, the same loop's count
 pass	$55E3	alley_pass	-
 pass	$1E31	room_pass	-
 pass	$5726	title_pass	-
+pass	$8687	fishbowl_pass	-

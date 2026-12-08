@@ -79,7 +79,8 @@ for p in order master; do
 	fi
 done
 
-for p in room-bound alley-x wait-carry spin-window alley-turn room-pass; do
+for p in room-bound alley-x wait-carry spin-window alley-turn room-pass fishbowl-256 \
+	fishbowl-pass; do
 	if diff_run "plant-$p" build/pace/libpace.dylib --cases 40 --plant "$p" --expect-fail; then
 		ok "plant $p fails ($(tail -1 "$out/plant-$p.log" | sed 's/.*(//; s/)//'))"
 	else
