@@ -22,7 +22,7 @@ from amigaxdev.release import crc16  # noqa: E402,F401  (check_release.py import
 
 ROOT = Path(__file__).resolve().parent.parent
 PREFIX = "Alley Cat Install"
-DATE = (2026, 12, 7)
+DATE = (2026, 12, 8)
 STAMP = release.dos_stamp(*DATE)
 ICONS = ROOT / "release/icons"
 ORIGINAL_HASHES = {line.split()[0] for line in (ROOT / "manifest/originals.sha256").read_text().splitlines()

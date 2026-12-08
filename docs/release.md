@@ -5,8 +5,8 @@ is in [design](design.md) O17; O8 is the rule that no original byte ships.
 
 | Path | What |
 |---|---|
-| `VERSION` | the version, `0.2` |
-| `src/platform/amiga/version.s` | the executable's `$VER: AlleyCat 0.2 (07.12.2026)`, in a retained section, which nothing references |
+| `VERSION` | the version, `0.3` |
+| `src/platform/amiga/version.s` | the executable's `$VER: AlleyCat 0.3 (08.12.2026)`, in a retained section, which nothing references |
 | `whdload/AlleyCatSlave.s`, `whdload/Makefile` | the slave, a Kickstart 3.1 kickemu, and its test variants, assembled into `build/whdload/` |
 | `release/Install` | the Installer 43 script |
 | `release/ReadMe` | the user's ReadMe, also shown by the installer |
@@ -16,14 +16,14 @@ is in [design](design.md) O17; O8 is the rule that no original byte ships.
 | `tools/test_whdload.py` | the game under WHDLoad |
 | `tools/test_release_installer.py` | the installer under Installer 43, and the installed icon started by Workbench |
 
-The version and its date (`07.12.2026`) are written out in five places: `VERSION`, `version.s`,
+The version and its date (`08.12.2026`) are written out in five places: `VERSION`, `version.s`,
 the slave's `slv_info` and `$VER`, `Install`'s `$VER` and the ReadMe's History. Nothing is
 stamped at build time, so the same sources give the same bytes, and `check_release.py` checks
 that the five agree.
 
 ## The archive
 
-`dist/AlleyCat-0.2.lha` holds the drawer `Alley Cat Install` and its icon, and in it:
+`dist/AlleyCat-0.3.lha` holds the drawer `Alley Cat Install` and its icon, and in it:
 
 | Member | What |
 |---|---|
@@ -36,7 +36,7 @@ that the five agree.
 The icons are Rescue on Fractalus's at its pinned commit (`whdload/RoF Install.info`, `RoF
 Install/Install.info`, `ReadMe.info` and `RoF.inf`): WHDLoad's generic install icons, with no
 game art. `package_release.py` packs through AmigaXDev's `amigaxdev.release`: LH5, level-0
-headers, the members in name order after the drawer icon, all dated 07.12.2026. It refuses a
+headers, the members in name order after the drawer icon, all dated 08.12.2026. It refuses a
 member that is the ATR, and refuses to replace an archive that exists.
 
 `check_release.py` decodes every member independently with Lhasa (`lha pq`) and checks its CRC

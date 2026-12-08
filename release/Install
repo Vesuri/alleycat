@@ -3,7 +3,7 @@
 ; WHDLoad Install Template conventions. The executable is in this archive; the disk image is the
 ; user's own, checked by the game itself (AlleyCat VERIFY=file) before it is copied. Two game
 ; icons: Alley Cat starts the program directly, Alley Cat (WHDLoad) through the slave.
-; $VER: Install 0.2 (07.12.2026)
+; $VER: Install 0.3 (08.12.2026)
 (set @app-name "Alley Cat")
 (set #prefix "Alley Cat")
 (if (< @installer-version (* 43 65536))

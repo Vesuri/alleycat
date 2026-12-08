@@ -46,11 +46,11 @@ slv_CurrentDir dc.b "data",0
 slv_name dc.b "Alley Cat",0
 slv_copy dc.b "1983 Synapse Software",0
 slv_info dc.b "Amiga port by Vesuri",10
-        dc.b "Version 0.2 (07.12.2026)",10
+        dc.b "Version 0.3 (08.12.2026)",10
         dc.b "Pre-alpha",10
         dc.b "The left mouse button or F10 quits",0
 slv_config dc.b 0                 ; no Custom options
-        dc.b "$VER: AlleyCat.slave 0.2 (07.12.2026)",0
+        dc.b "$VER: AlleyCat.slave 0.3 (08.12.2026)",0
 _program dc.b "AlleyCat",0
         IFD QUITAFTER
 _args   dc.b "QUITAFTER=1500",10,0

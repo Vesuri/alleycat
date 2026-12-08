@@ -118,6 +118,12 @@
 
  History:
  --------
+ version 0.3 (08.12.2026):
+ - the fishbowl is now paced like the other screens, so its fish no
+   longer run faster than the original's on fast CPUs
+ - two likely causes of a freeze in the direct start on fast CPUs
+   (68040/68060), the picture still and the sound looping, fixed
+
  version 0.2 (07.12.2026):
  - played through the rooms to game over and back to the title
  - fixed: a stop on the title after game over ("the keeps: the list is
