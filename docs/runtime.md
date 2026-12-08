@@ -306,10 +306,20 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
    reads RANDOM, and a VBI swapped the frame under the next DLI's handler; the presenter stopped
    on its steps). Five plants: the handler test, the unmask, the mask, `g_inDli` left out, the
    value.
+6. `tests/irq_entry_diff.py`: `rt_level12` and the head of `rt_level3` on the host 68000 core,
+   the custom chips' registers as memory and INTENA with its set/clear writes ("Takeover",
+   below). `rt_level12` starts as exec's RTE leaves it, with VERTB and COPER owed or not, and a
+   VBI comes at an instruction boundary drawn at random where the mask lets it in, and is owed:
+   back to user mode nothing stays owed and every owed enable is on; back to an interrupt the
+   owed bits and INTENA are kept. `rt_level3` with INTENAR's master enable clear returns at once
+   and writes nothing; with it set, COPER goes to the DLI's path, VERTB to the VBI's, anything
+   else is dropped as the blitter's. Two plants: the mask raised after the owed test, the master
+   enable's test left out.
 
 MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 48 hook
 and 48 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC, 400 HPOS
-and SIZE write and 400 wait cases: no mismatch, and every plant failing. On the A500 the title is paced by its row
+and SIZE write and 400 wait cases, 400 cases of each interrupt entry (38 with a VBI in
+`rt_level12`, 221 with the master enable clear): no mismatch, and every plant failing. On the A500 the title is paced by its row
 (the boot check, below).
 
 ## The VBI
@@ -1256,25 +1266,25 @@ found on the target. Their courses are the target's own:
 `tools/amiga_tape_search.sh OUTDIR FIRST LAST UNTIL [JOBS]` runs seeds FIRST to LAST, 12 at once
 by default, each `tools/atari800/random_tape.py SEED UNTIL` with the room, message, life and
 title-again states armed, and prints the states each reaches after play, a runtime stop or a hang.
-MEASURED on this build, seeds 1 to 24 with UNTIL 3000: 4 reach a room (rooms 0, 1, 1 and 4),
-3 game over and the title again.
+MEASURED on this build, seeds 1 to 24 with UNTIL 3000: 2 reach a room (room 4, seeds 8 and 23),
+2 game over and the title again (seeds 16 and 21).
 
 `make test-route` (`tools/amiga_route.sh`) runs the route's tapes at once, each to its last state
 plus 30 vertical blanks and the quit, and `tools/amiga_route_check.py` (which holds the table)
 judges each:
 
 1. Its states reached, then the quit with return code 0; a runtime stop or a hang is the
-   program's failure. MEASURED: seed 14: a life lost, room 4, Oops!, game over and the title
-   again, at the 683rd, 1,378th, 1,450th, 3,167th and 3,301st vertical blanks; seed 22: room 0,
-   a life lost and Oops!, at the 1,896th, 2,626th and 2,821st; seed 10: a life lost, room 1 and
-   Oops!, at the 736th, 1,067th and 1,582nd.
+   program's failure. MEASURED: seed 8: room 4, a life lost and Oops!, at the 703rd, 1,959th
+   and 2,130th vertical blanks; seed 23: room 4, Oops! and a life lost, at the 1,695th, 2,089th
+   and 3,451st; seed 21: a life lost, game over and the title again, at the 1,342nd, 2,694th and
+   2,828th.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
    real time) and the cycles dropped, which must be none. MEASURED: no cycle dropped on any
-   tape; ahead at 87.1–89.1% of the alley's waits, 91.1–92.5% of the rooms' and 2.6–2.7% of the
+   tape; ahead at 88.5–90.7% of the alley's waits, 92.0–92.4% of the rooms' and 2.5% of the
    title's, so the title runs close to its frame on this setup.
 3. The pacing (T16 point 7): the alley's and the rooms' passes an NTSC frame, beside the
-   reference's. MEASURED: the rooms 16.35 (seed 14, room 4, 55 frames), 17.66 (seed 22, room 0,
-   891 frames) and 16.19 (seed 10, room 1, 489 frames), the alley 18.41–19.43; the reference's
+   reference's. MEASURED: the rooms 16.96 (seed 8, room 4, 1,394 frames) and 16.59 (seed 23,
+   room 4, 377 frames), the alley 18.60–19.08; the reference's
    rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make budget`). The rooms'
    work differs by room and by what happens in them, so these are not a matched workload and
    carry no tolerance; the alley's matched figure is `make test-input`'s.
@@ -1292,7 +1302,18 @@ only on a 68010 or later) with `rt_level3`, and turns off multitasking with `For
 level-3 handler would not do: the delivery needs the interrupt's own frame and every register.
 It also wraps the level-1 and level-2 autovectors (`rt_level1`, `rt_level2`): exec's handler
 runs as from the interrupt, and returns into `rt_level12`, which on the way back to guest code
-(user mode) turns on the VBI and DLI owed meanwhile, with the CPU's mask up until the `rte`.
+(user mode) turns on the VBI and DLI owed meanwhile. It raises the CPU's mask before it tests
+what is owed, and keeps it up until the `rte`: a VBI between the test and the `rte` was owed
+with nothing left to turn it on, and the VBIs stopped until the next level-1 or level-2
+interrupt. `rt_level3` returns at once, writing nothing, when INTENAR's master enable is
+clear: main code masks the VBI with INTENA `$4000` around its runtime calls, and a 68040 or
+68060 can take an interrupt after that write, while it is still on its way to Paula (posted,
+unless the custom chips are mapped serialized, as WHDLoad's MMU maps them). Taken there, the
+VBI would fold C's registers for the guest's ("Pacing"). The request stays and comes at the
+unmask. Either race fits a 68060 user's report on 0.2 (INFERRED, not reproduced): in the
+direct start, never under WHDLoad, the game froze after a while, the picture still and the
+audio looping. Neither shows in FS-UAE; `make test-pace` holds both entries on the host 68000
+core.
 The frame exec's `rte` pops is the CPU's: on a 68010 or later a format word (format 0, the
 vector's offset) goes under the PC.
 

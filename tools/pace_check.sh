@@ -9,6 +9,8 @@
 #     each; each must fail.
 #  5. tests/clock_entry_diff.py: entries.s's clock entries (CLOCK) on the host 68000 core, the VBI
 #     masked around the C call in main code and INTENA untouched in a handler, and its plants.
+#  6. tests/irq_entry_diff.py: rt_level12 with a VBI owed at each instruction boundary, and
+#     rt_level3's head with INTENAR's master enable clear or set, and its plants.
 # On the map's image captures (tmp/map/image), which translate.sh makes if they are missing.
 # usage: pace_check.sh [OUTDIR]   (default tmp/pace)
 set -u
@@ -60,6 +62,20 @@ for p in handler unmask mask flag result; do
 		ok "clock entry plant $p fails ($(tail -1 "$out/clock-entry-$p.log" | sed 's/.*(//; s/)//'))"
 	else
 		bad "clock entry plant $p (see $out/clock-entry-$p.log)"
+	fi
+done
+
+if python3 tests/irq_entry_diff.py --tmp "$out" > "$out/irq-entry.log" 2>&1; then
+	ok "the interrupt entries ($(tail -1 "$out/irq-entry.log" | sed 's/.*(//; s/)//'))"
+else
+	tail -12 "$out/irq-entry.log"
+	bad "the interrupt entries (see $out/irq-entry.log)"
+fi
+for p in order master; do
+	if python3 tests/irq_entry_diff.py --tmp "$out" --plant "$p" --expect-fail > "$out/irq-entry-$p.log" 2>&1; then
+		ok "interrupt entry plant $p fails ($(tail -1 "$out/irq-entry-$p.log" | sed 's/.*(//; s/)//'))"
+	else
+		bad "interrupt entry plant $p (see $out/irq-entry-$p.log)"
 	fi
 done
 

@@ -428,7 +428,10 @@ VB_A3		equ	3*2+11*4		; a3, a4 and a5 in the saved registers
 VB_A4		equ	3*2+12*4
 VB_A5		equ	3*2+13*4
 rt_level3:
-	btst	#4,$dff01f		; INTREQR: COPER, a DLI
+	btst	#6,$dff01c		; INTENAR's master enable: clear, the interrupt came after main
+	bne.s	.on			; code masked it, whose write a 68040/060 can still hold (the
+	rte				; request stays, taken at the unmask)
+.on:	btst	#4,$dff01f		; INTREQR: COPER, a DLI
 	bne.w	.coper
 	btst	#5,$dff01f		; VERTB
 	bne.s	.vertb
@@ -698,11 +701,11 @@ rt_level2:
 	move.l	rt_os_level2,-(a7)
 	rts
 rt_level12:
+	ori.w	#$0700,sr		; before the test: a VBI between them would be owed and lost
 	tst.w	rt_irq_owed
 	beq.s	.rte
 	btst	#5,(a7)			; back to an interrupt: it returns through here or rt_level3
 	bne.s	.rte
-	ori.w	#$0700,sr
 	move.w	d0,-(a7)
 	move.w	rt_irq_owed,d0
 	clr.w	rt_irq_owed

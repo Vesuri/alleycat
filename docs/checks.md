@@ -10,7 +10,7 @@ runs the fewest checks that cover it, and each check once.
 |---|---|
 | `src/runtime/present.cpp`, `runtime.h`, `palette.h` | `make test-present`, `make test-collide` (it builds `present.cpp`), `make test-amiga` |
 | `src/runtime/collide.cpp` | `make test-collide`, `make test-amiga` |
-| `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run`, the colour entries and `rt_pm_store`), `make test-pace` (its rows and the clock's entries), `make test-sound` (the AUDC entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
+| `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run`, the colour entries and `rt_pm_store`), `make test-pace` (its rows, the clock's entries and the interrupt entries `rt_level3` and `rt_level12`), `make test-sound` (the AUDC entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
 | `src/runtime/keep.cpp` | `make test-present` (`tests/keep_diff.py`), `make test-amiga` |
 | `src/runtime/dlieval.cpp`, `dlicode.cpp`, `dlicode.h` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts and build `dlicode.cpp`), `make test-amiga` |
 | `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga`, `make test-input` (the keyboard and the attract colours) |
