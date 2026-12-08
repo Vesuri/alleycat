@@ -9,16 +9,16 @@ through a table per chip and direction, by register index. Each table must name,
 index, the entry translator/chips.py gives that register (`entry()`), or chip_none_w/_r where
 the register has no such direction; the page descriptors must carry chips.py's masks. The linker
 already proves every entry the program references exists; this proves the indexed path reaches
-the same entry as the constant path. Each LATCH, PMLATCH and AUDCLATCH entry must latch at its
-register's index
-(GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, from the address chips.py gives the
-entry). A DLI's timed entries (TLATCH, translator/chips.py DLI_TIMED) are the same, one for
+the same entry as the constant path. Each LATCH, PMLATCH, AUDCLATCH and COLLATCH entry must
+latch at its register's index (GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F, from
+the address chips.py gives the entry). A DLI's timed entries (TLATCH, translator/chips.py DLI_TIMED) are the same, one for
 every register of DLI_TIMED but WSYNC, whose antic_w_wsync_t records index $4A. --plant swaps
-two GTIA write entries in a copy, --plant-latch moves COLBK's latch to COLPF3's, --plant-timed
+two GTIA write entries in a copy, --plant-latch moves COLBK's latch (COLLATCH) to COLPF3's, --plant-timed
 COLBK's timed latch, so the check's controls fail. Each register the generated program accesses
 inline (chips.py INLINE, T8) must use the byte its entry does: a write's symbol is defined as
 rt_chip_latch at the LATCH entry's index, a read's entry is a move of the symbol into d7.
---plant-inline moves rt_latch_consol a byte down.
+--plant-inline moves rt_latch_consol a byte down. A plant whose text does not occur once tests
+nothing: it says so and exits 0, which the Makefile's `!` fails.
 """
 import re
 import sys
@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 from translator import chips  # noqa: E402
 
 TABLE = re.compile(r"^chip_([wr])_(gtia|pokey|pia|antic):$")
-LATCH = re.compile(r"^\s+(PM|T|AUDC)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
+LATCH = re.compile(r"^\s+(PM|T|AUDC|COL)?LATCH\s+(\w+),\$([0-9a-fA-F]+)\s*$")
 WSYNC_T = re.compile(r"^antic_w_wsync_t:\n\s+movem\.l\s+d0-d1,-\(a7\)\n\s+move\.l\s+#4<<16\|\$4a<<8,d0$",
                      re.M)
 
@@ -169,14 +169,20 @@ def main(argv):
                                          "--plant-inline")]
     path = Path(args[0]) if args else ROOT / "src/runtime/entries.s"
     text = path.read_text()
-    if "--plant" in argv:
-        text = text.replace("gtia_w_hposp0,gtia_w_hposp1", "gtia_w_hposp1,gtia_w_hposp0", 1)
-    if "--plant-latch" in argv:
-        text = text.replace("\tLATCH\tgtia_w_colbk,$1a", "\tLATCH\tgtia_w_colbk,$19", 1)
-    if "--plant-timed" in argv:
-        text = text.replace("TLATCH\tgtia_w_colbk,$1a", "TLATCH\tgtia_w_colbk,$19", 1)
-    if "--plant-inline" in argv:
-        text = text.replace("rt_latch_consol\tequ\trt_chip_latch+$1f", "rt_latch_consol\tequ\trt_chip_latch+$1e", 1)
+    plants = {
+        "--plant": ("gtia_w_hposp0,gtia_w_hposp1", "gtia_w_hposp1,gtia_w_hposp0"),
+        "--plant-latch": ("\tCOLLATCH\tgtia_w_colbk,$1a", "\tCOLLATCH\tgtia_w_colbk,$19"),
+        "--plant-timed": ("TLATCH\tgtia_w_colbk,$1a", "TLATCH\tgtia_w_colbk,$19"),
+        "--plant-inline": ("rt_latch_consol\tequ\trt_chip_latch+$1f",
+                           "rt_latch_consol\tequ\trt_chip_latch+$1e"),
+    }
+    for flag, (old, new) in plants.items():
+        if flag in argv:
+            if text.count(old) != 1:
+                print(f"entries: FAIL the plant {flag}'s text occurs {text.count(old)} times: "
+                      f"nothing planted")
+                return 0
+            text = text.replace(old, new, 1)
     bad, n = check(text)
     if n == 0 or bad:
         print(f"entries: FAIL {bad} of {n} table entries differ from translator/chips.py")
