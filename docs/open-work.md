@@ -19,6 +19,89 @@ A500's own checks and speed are item 25's.
     ([Amiga build](amiga-build.md), "Profiles").
     Change only the runtime, the translator or HLE rows. The A500's work is here too (phase 6 is
     verified on the `a1200-030` setup, [design](design.md) O2):
+    - **The title's plan** (owner, 2026-12-13; [design](design.md) O10, O14, O19), in order, each
+      step one commit judged by `make profile`'s title before and after. MEASURED by an FS-UAE
+      profile of 100 title fields at title+120 on the A500 setup (the 0.3 tree; the title scene
+      asked for 150 fields, and the capture held 100): main code 4,400 cycles a field (3%),
+      the presenter 70,100, the DLIs 31,500, the OS's VBI 14,800 (19 `chipWrite` and 18
+      `chipRead` calls), the guest clock 7,900, the collisions 5,700 (the title reads none); 961
+      passes at `$5726`, 9.6 a field against the 231.8 of an NTSC frame that O6 gives each
+      displayed frame; 15 frames built at 88 vertical blanks, the other 73 dropped while the
+      presenter converted. A build costs about 227,000 cycles (`buildSprites` 98,000,
+      `presentBuild`'s own 47,000, `placeDlis` 31,000, `emitCopper` 20,000), and the conversions
+      after it 266,000 of `presentConvert`'s own: the mode 6 and 7 loop about 170,000 (about 19
+      scanlines' glyph rows a build, 440 cycles a character's row), `copyPlanes` about 79,000
+      (each converted scanline copied into the three lists' planes, a long in 36 cycles). DERIVED
+      from `make budget`'s NTSC title frames and `build/gen/cycles.csv`: idle passes (the counter
+      at `$9913`, STRIG0, STICK0 and the CONSOL poll) are 93% of the title's main-code cycles, 386
+      cycles each; the rest is 2,270 cycles an attract step, one every 81 passes, 2.86 a frame
+      (18,408 steps in 6,431 frames). At the pass rate the idle passes alone would take about
+      89,000 cycles a field, the steps about 6,500.
+      0. Unicorn repinned after `make test-m68k-core` on AmigaXDev's rebuild (2026-12-09), which
+         `make gen`'s tool pins refuse. `make profile`'s title scene at 100 fields, and its report
+         with the passes, the attract steps, the frames built and the frames dropped. Why the
+         title converts at almost every build: the mode lines converted and the cause of each (a
+         screen byte, a glyph, the line's key).
+      1. The title's idle passes skipped (O10): at the hook at `$5726`, while `$9913` is
+         1–`$7F`, with no trigger edge, the stick centred and no console key held, k passes at
+         once, `$9913` less k with a pass's stores (`$9917`, `$4D`, CONSOL's latch), registers
+         and flags, and the guest clock k idle passes' counted cycles, a constant the translator
+         gives from the generated code; k ends before the step pass, at the next VBI (STICK0 and
+         STRIG0 change only there) or at a console key's change, the passes counted off as the
+         wait spins while guest time is ahead. RANDOM, on the guest clock, reads as without the
+         skip. Checks: `make test-pace` (k translated passes against one skip on the host 68000
+         core: memory, registers, flags and the clock, with plants), `make test-input`, `make
+         test-route` (the seeds found again, O18). Expected (DERIVED): main code's need from
+         about 96,000 cycles a field to about 8,000.
+      2. The OS's VBI (`vbi.cpp`) by direct moves of the latch and the input bytes on the Amiga
+         (the host test's shim still logs every write, in order); the reads that never change
+         (POT0–7, the light pen, PORTB, TRIG1–3) stored once at the cold start, unchanged shadows
+         passed over. Checks: `make test-os` and its plants, `make test-amiga`. Expected: at most
+         1,500 cycles a field.
+      3. One set of planes on a screen without an HSCROL band (O19): the title converts into
+         the planes on show and copies none; the alley keeps each list's planes, copied by
+         `movem`. Checks: `make test-present`, `make test-amiga`. Expected: the title's 79,000
+         cycles a build of copies gone.
+      4. The copper template (O14):
+         - first T17's revision in [translator design](translator-design.md): the structure's
+           key (DLIST, the display list's bytes, marked by stores as the screen's are, the
+           playfield's DMA, each DLI's line, path and timing, the sprites' layout) and the slots
+           (each value a MOVE carries: its source and its offset in each list);
+         - at a structure change the three lists built whole, as now, and their slots recorded;
+           at every other frame only values poked into the list off screen (colours through
+           `kAtariPalette`, HPOS to SPRxPOS, HSCROL to BPLCON1 and the coarse plane pointers)
+           and COP1LC flipped: about 50 slots on the title, 150 in the alley;
+         - the translator's generators in poke form: the handler's own translated code, its
+           stores kept (`$02A8`'s DEC), its chip writes stored into the slots the template gives
+           its DLI and path; a write's line and cycle found once per line and path at the
+           template's build, by the timing model;
+         - the keeps and the read instants (T17 point 4) kept; the collision model takes HPOS
+           and SIZE from the same runs; the frame's placement, band compares, cache replays and
+           DLI timing go;
+         - the title's structure first, then the other screens';
+         - checks: `make test-present` and its plants, `make test-blocks` (the generators
+           against the oracle), `make test-collide`, `make test-host`, the template against the
+           whole list's emission (as `tests/place_cache_diff.py`), with plants, `make
+           test-amiga`;
+         - expected: the title's build and DLIs from about 100,000 cycles a field to under
+           10,000, and no frame dropped.
+      5. The sprites by marked rows: `rt_pm_store` marks rows, each list rebuilds the sprite
+         rows marked since its last build and the control words only when the layout changes,
+         HPOS by slots; the waits' PM snapshot (`presentPmWait`, about 22,000 cycles a call)
+         copies only marked rows. Checks: `make test-present`, `make test-collide`, `make
+         test-amiga` (the A500's real video). Expected: `buildSprites` from 98,000 cycles a
+         build to the cat's redraw, about 5,000.
+      6. The conversions, by step 0's finding: a store of the byte already there marks no line;
+         the mode 6 and 7 loop in assembly from planar glyph tables (440 cycles a character's
+         row today). Checks: `make test-present`.
+      7. The collision walk passes over pairs that can add no bit (their bits set since HITCLR,
+         or extents apart); the guest clock's `timeScale` and `realNow` calls measured again
+         after step 1 and cut. Checks: `make test-collide`, `make test-pace`.
+      8. Accept (the title), on `make profile`'s title: at least 2.80 attract steps a displayed
+         frame (the reference 2.86), a frame built at every vertical blank whose frame changed,
+         none dropped, and most of the title's waits spun; [runtime](runtime.md), [translator
+         design](translator-design.md) and [design](design.md)'s feasibility tables brought to
+         the result.
     - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
