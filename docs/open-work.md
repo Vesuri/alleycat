@@ -37,11 +37,15 @@ A500's own checks and speed are item 25's.
       cycles each; the rest is 2,270 cycles an attract step, one every 81 passes, 2.86 a frame
       (18,408 steps in 6,431 frames). At the pass rate the idle passes alone would take about
       89,000 cycles a field, the steps about 6,500.
-      0. Unicorn repinned after `make test-m68k-core` on AmigaXDev's rebuild (2026-12-09), which
-         `make gen`'s tool pins refuse. `make profile`'s title scene at 100 fields, and its report
-         with the passes, the attract steps, the frames built and the frames dropped. Why the
-         title converts at almost every build: the mode lines converted and the cause of each (a
-         screen byte, a glyph, the line's key).
+      `make profile`'s title (100 fields; its report gives the passes, the attract steps and the
+      frames) on this build: 751 passes (7.51 a field), 10 attract steps, 88 vertical blanks
+      served, 15 frames presented, 72 dropped. MEASURED (gdb on the A500 setup at title+120, at
+      `showLines`' queueing): the conversions are the title's whole text, its ten mode 6 lines
+      (scanlines 28–108, screen `$A600–$A6C7`, in player 2's PM memory at PMBASE `$A0`), all
+      marked, at each build that follows one from a pacing wait's PM snapshot: `presentBuild`,
+      back on guest memory, marks every PM granule (vertical blanks 731 and 755, each followed by
+      the ten lines). The reference stores nothing there in the attract (refrun `--trace ram`,
+      frames 1400–2500).
       1. The title's idle passes skipped (O10): at the hook at `$5726`, while `$9913` is
          1–`$7F`, with no trigger edge, the stick centred and no console key held, k passes at
          once, `$9913` less k with a pass's stores (`$9917`, `$4D`, CONSOL's latch), registers
@@ -91,9 +95,10 @@ A500's own checks and speed are item 25's.
          copies only marked rows. Checks: `make test-present`, `make test-collide`, `make
          test-amiga` (the A500's real video). Expected: `buildSprites` from 98,000 cycles a
          build to the cat's redraw, about 5,000.
-      6. The conversions, by step 0's finding: a store of the byte already there marks no line;
-         the mode 6 and 7 loop in assembly from planar glyph tables (440 cycles a character's
-         row today). Checks: `make test-present`.
+      6. The conversions: back from a wait's PM snapshot, only the PM bytes the snapshot and
+         guest memory differ in marked, so that the screen bytes in PM memory are not; the mode 6
+         and 7 loop in assembly from planar glyph tables (440 cycles a character's row today).
+         Checks: `make test-present`.
       7. The collision walk passes over pairs that can add no bit (their bits set since HITCLR,
          or extents apart); the guest clock's `timeScale` and `realNow` calls measured again
          after step 1 and cut. Checks: `make test-collide`, `make test-pace`.

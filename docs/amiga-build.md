@@ -115,7 +115,7 @@ surface in named scenes of the current build: the instrument of item 25's speed 
 
 - **A scene** is an input script run on the A500 setup by `tools/a500_tape.py` to a state, then N
   vertical blanks more, then a number of fields profiled by FS-UAE's `monitor profile` (every
-  instruction's cycles). `title` is title+120 for 20 fields, `convert` the title's first
+  instruction's cycles). `title` is title+120 for 100 fields, `convert` the title's first
   conversions (title+0, 40 fields), `alley` play+60 for 20 fields with the stick right. The
   scenes' START is held 70 frames, since the title misses a press of 4 (item 22).
 - **The surfaces.** Each instruction's cycles go to the innermost function of its call stack (the
@@ -123,8 +123,10 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,
   the waits, the interrupt delivery. Generated code that no surface owns is main code, under
   the delivery the guest's VBI; runtime code that none owns, such as a chip entry, is other.
-  The report lists the surfaces' cycles a field and the functions by self cycles, with their
-  entries a field.
+  The report lists the surfaces' cycles a field, the guest's progress (the passes at
+  `reference/budget.tsv`'s pass heads, the title's attract steps at `$577D`) and the frames (the
+  vertical blanks served, the frames presented, those dropped while the presenter ran and the
+  copper lists built), and the functions by self cycles, with their entries a field.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18

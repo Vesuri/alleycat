@@ -50,10 +50,14 @@ from amigaxdev.callprofile import Reduction  # noqa: E402
 # and the stick right from play+20.
 PLAY = "title+90 start down; title+160 start up; play+20 joy0 right; play+590 joy0 centre"
 SCENES = {
-    "title": ("", "game-entry,title", "title", 120, 20),
+    "title": ("", "game-entry,title", "title", 120, 100),
     "convert": ("", "game-entry,title", "title", 0, 40),
     "alley": (PLAY, "game-entry,title,play", "play", 60, 20),
 }
+# The guest's progress in a window: the main loops' passes (reference/budget.tsv's pass heads)
+# and the title's attract steps, the first instruction after `DEC $9913` goes negative in
+# title_frame_code (`LDA #$50` at $577D, DERIVED from the code: one step every 81 passes).
+MARKS = (("attract steps", 0x577D),)
 SURFACES = ("main", "guest vbi", "dli", "collide", "present", "os vbi", "sound", "clock",
             "wait", "delivery", "other", "rom", "stop", "exception")
 OBJDUMP = os.environ.get("OBJDUMP", os.path.expanduser("~/.local/opt/bin/m68k-amiga-elf-objdump"))
@@ -406,6 +410,34 @@ def load(path: Path) -> tuple[dict, Profile, Attr]:
     return m, red, Attr(m["syms"], m["base"], m["prog"], m.get("dli_cache"))
 
 
+def progress(red: Profile, m: dict) -> list[str]:
+    """The guest's passes and attract steps in the window, and the frames: the vertical blanks
+    the delivery served (rt_vbi_service), the frames handed to the presenter (presentSwap), those
+    dropped by a VBI that came while the presenter ran (presentRestart's calls less the swaps',
+    which call it too), and the copper lists built (emitCopper)."""
+    n = max(1, len(red.fields))
+    at = {nm: a + m["base"] for a, nm, _ in m["syms"]}
+
+    def entries(name):
+        return red.counts.get(at[name], 0) if name in at else 0
+
+    out = []
+    heads = []
+    for ln in (REPO / "reference" / "budget.tsv").read_text().splitlines():
+        f = ln.split("\t")
+        if len(f) >= 3 and f[0] == "pass":
+            heads.append((f[2], int(f[1][1:], 16)))
+    for name, addr in heads + [(k, a) for k, a in MARKS]:
+        k = entries(f"g_{addr:04X}")
+        if k:
+            out.append(f"  {name} (${addr:04X}): {k} ({k / n:.2f} a field)")
+    v, s = entries("rt_vbi_service"), entries("_Z11presentSwapv")
+    out.append(f"  frames: {v} vertical blanks served, {s} presented, "
+               f"{entries('_Z14presentRestartv') - s} dropped, "
+               f"{entries('_ZN12_GLOBAL__N_1L10emitCopperEib')} copper lists built")
+    return out
+
+
 def report(path: Path, top: int) -> int:
     m, red, at = load(path)
     n = len(red.fields)
@@ -417,6 +449,8 @@ def report(path: Path, top: int) -> int:
     for s in SURFACES:
         if b.get(s):
             print(f"  {s:12} {b[s] // n:12}  {100.0 * b[s] / tot:5.1f}%")
+    for line in progress(red, m):
+        print(line)
     fn = collections.Counter()
     calls = collections.Counter()
     for pc, c in red.self.items():
