@@ -3,8 +3,8 @@
 # tape (tests/collide_diff.py, docs/runtime.md "Collisions").
 #  1. src/runtime/collide.cpp and present.cpp built for the host with tests/present_shim.cpp and
 #     tests/collide_shim.cpp: build/collide/libcollide.dylib.
-#  2. The reference: every tape of reference/tapes.txt to its last state with the io, irq, ram
-#     and dli traces (OUTDIR/ref/TAPE).
+#  2. The reference: every tape of reference/tapes.txt to its last state with the io, irq and
+#     dli traces, and the ram trace from a second run (OUTDIR/ref/TAPE).
 #  3. tests/collide_diff.py on each tape: every collision read must match.
 #  4. The control: HPOSP0 one colour clock right must make some read differ.
 #  5. The plants: collide.cpp and present.cpp with one deliberate error each; each must fail on
@@ -41,8 +41,14 @@ while read -r name input stops frames; do
 		[ -f "$dir/trace-dli.bin" ]; then continue; fi
 	in="-"
 	[ "$input" = "-" ] || in="$root/reference/input/$input"
+	# refrun takes the ram and dli traces in separate runs (both use its RAM write hook); the
+	# runs are deterministic (make test-ref), so the ram run's trace is the same run's
 	REF_VIDEO=ntsc "$root/tools/atari800/ref_run.sh" "$dir" "$stops" "$in" --max-frames "$frames" \
-		--trace io,irq,ram,dli > "$dir.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir.log)"; exit 1; }
+		--trace io,irq,dli > "$dir.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir.log)"; exit 1; }
+	rm -rf "$dir-ram"
+	REF_VIDEO=ntsc "$root/tools/atari800/ref_run.sh" "$dir-ram" "$stops" "$in" --max-frames "$frames" \
+		--trace ram > "$dir-ram.log" 2>&1 || { echo "collide: FAIL the reference of $name (see $dir-ram.log)"; exit 1; }
+	mv "$dir-ram/ram.trace" "$dir/ram.trace" && rm -rf "$dir-ram" "$dir-ram.log"
 done < reference/tapes.txt
 
 # diff_run NAME LIB [options]: every tape into OUTDIR/NAME.log; 0 when every tape ends ok, the

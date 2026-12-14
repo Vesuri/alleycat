@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The collision model's host build against atari800's collision reads (make test-collide,
 docs/runtime.md "Collisions").
-
-A tape's reference run with --trace io,irq,ram,dli gives every chip access, interrupt entry and
-RTI, every store into PM memory, and each DLI's instructions and the display list's fetches, in
-order. They are replayed into src/runtime/collide.cpp and the presenter it takes its frame from
-(built for the host with tests/present_shim.cpp and tests/collide_shim.cpp), as the A500's
+A tape's reference runs (--trace io,irq,dli, and a second run's ram) give every chip access,
+interrupt entry and RTI, every store into PM memory, and each DLI's instructions and the display
+list's fetches, in order. They are replayed into src/runtime/collide.cpp and the presenter it
+takes its frame from (built for the host with tests/present_shim.cpp and
+tests/collide_shim.cpp), as the A500's
 delivery makes the calls:
 
 - at the VBI's entry: the frame collected ends (collideFrame) and the next starts
