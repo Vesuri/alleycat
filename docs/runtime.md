@@ -38,8 +38,8 @@ show as atari800 shows them.
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/amiga_play.sh` | the play check: the joystick tape on the `a1200-030` setup |
 | `tools/amiga_input.sh`, `tools/amiga_input_check.py` | `make test-input`: the keys and joystick tapes on the `a1200-030` setup with their controls, and the alley's pacing against the reference's |
-| `tools/amiga_route.sh`, `tools/amiga_route_check.py` | `make test-route`: the route's seeded tapes on the `a1200-030` setup through the rooms and game over, with the speed and the pacing per tape |
-| `tools/amiga_tape_search.sh` | the screens that seeded random tapes reach on the `a1200-030` setup: the route's seeds |
+| `tools/amiga_route.sh`, `tools/amiga_route_check.py` | `make test-route`: the route on the `a1200-030` setup, steered into a room, Oops!, a life lost and game over, with the speed and the pacing |
+| `tools/a500_steer.py` | the route's driver: steers the cat closed loop from the game's memory to the route's goals |
 | `tools/amiga_alley.sh`, `tools/amiga_alley_check.py` | the alley check: its bands from the keeps on the `a1200-030` setup against atari800's |
 | `tools/os_check.sh`, `tests/os_diff.py`, `tests/os_shim.cpp` | `make test-os`: the VBI services against the ROM |
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
@@ -433,7 +433,8 @@ into C, the read-set bytes kept, the bytes put back and the mode lines kept.
 The alley on the `a1200-030` setup (`tools/amiga_alley.sh`, in `make test-amiga`): the joystick
 tape to play and cat-right and 30 vertical blanks more, then `tools/a500_tape.py --present`
 dumps the guest memory and the frame on show at the first VBI whose presenter converted
-nothing, with its 25 DLIs evaluated, and the keeps' work in the frame shown; at the next
+nothing, with its 25 DLIs evaluated and a read-set byte kept in the frame shown, and the keeps'
+work in that frame; at the next
 vertical sync, a parked stop where the hardware takes COP1LC, the list on show and one field's
 profile (its screenshot). `tools/amiga_alley_check.py` compares the frame with atari800's
 `present-alley` (frame 1560 of the tape) over frame x 24–359, on the pixels its frames
@@ -505,7 +506,12 @@ frame's (the title's take up to 25 frames).
 
 **The OS's VBI** (`vbi.cpp`, `osVbi`) does what AltirraOS does from the NMI dispatch to `JMP
 (VVBLKD)` (`$E891–$E8AB`, `$E71D–$E865`), on the guest memory and through `chipRead` and
-`chipWrite`:
+`chipWrite`, inline (`runtime.h`'s `chipReadInline` and `chipWriteInline`, of which `chips.cpp`
+defines the two; with constant addresses each access is one move of a latch or input byte),
+except in `make test-os`'s host build (`OS_SHIM`), whose shim logs every access in order. The
+controllers' shadows (`$0270–$0287`) are plain stores with their three granules marked once.
+MEASURED by `make profile`'s title: 14,300 A500 cycles a field before (19 calls of `chipWrite`
+and 18 of `chipRead` at about 180 and 110 cycles), 2,640 after:
 
 - **The dispatch:** NMIST must say VBI, and VVBLKI must be SYSVBV. Otherwise the service stops.
 - **Stage 1:** RTCLOK, ATRACT and the attract colour mask (DRKMSK, COLRSH, COLPF1), timer 1.
@@ -1240,9 +1246,10 @@ on its own gdb port, and then `tools/amiga_input_check.py`:
    gives the alley's passes and `$66BA` calls a frame over its alley frames, play to pause; the
    keys run's `rate` line gives the target's over the real time's NTSC frames. The alley must
    drop no cycles (the load under 100%), the passes come within 5% and the `$66BA` calls within
-   15%. MEASURED over 204 frames on both: 21.34 passes a frame against 20.84 (+2.4%), 0.83
-   `$66BA` calls against 1.08 (−23.5%), which fails (0.98 before AmigaXDev's FS-UAE and Unicorn
-   rebuilds of 2026-12-08 and 09; the same 0.83 with the title's skip off). The calls follow where in a frame the delay loop reads
+   15%. MEASURED over 204 frames on both: 21.76 passes a frame against 20.84 (+4.4%), 1.04
+   `$66BA` calls against 1.08 (−4.0%); 0.83 (−23.5%, a fail) on the builds between the shared
+   FS-UAE and Unicorn rebuilds of 2026-12-08 and 09 and the OS VBI's inline accesses. The
+   calls follow where in a frame the delay loop reads
    VCOUNT `$41`, and the target's VCOUNT phase is not the Atari's (T16 point 4; INFERRED as the
    cause). The plant scales the passes by 1.1 and fails.
 
@@ -1253,58 +1260,59 @@ INFERRED). The rooms are the route's (below).
 
 ### Route
 
-The game's route on the `a1200-030` setup (O18): the boot from the ATR, the title, play, the
-rooms, a life lost, Oops!, game over and the title again, at real time, on seeded random tapes
-found on the target. Their courses are the target's own:
+The game's route on the `a1200-030` setup (O18): the boot from the ATR, the title, play, a room,
+Oops!, a life lost, game over and the title again, at real time, steered closed loop by
+`tools/a500_steer.py`. No recorded tape gets there on every build: RANDOM in the VBI reads the
+delivery's guest time plus the real time since ("Pacing"), and the VBI lands in main code where
+the 68030's speed puts it, so a runtime change moves the windows' openings, the thrown objects
+and the dog (MEASURED: the keeps' fix moved random tape 109 from game over at the 2,496th
+vertical blank to a life lost at the 1,247th and game over at the 3,071st). The driver instead
+reads the cat and the alley from guest memory at every VBI (gdb reads only) and sets the stick
+through the emulated hardware, as `tools/a500_tape.py`'s events do:
 
-- **Out of FS-UAE's deterministic mode**, when the injected input lands depends on the host's
-  timing, and two runs of one tape can differ (MEASURED: seed 22's Oops! at the 2,222nd vertical
-  blank in one run and the 2,221st in the next, the same build and states armed; a tape that
-  reached room 1 in the search reached none when run again with fewer states armed).
-  `DETERMINISTIC=1` runs agree to the vertical blank (MEASURED: two runs of four tapes at once),
-  so the route's runs and the search are in it.
-- **On another build** the same tape takes another course: RANDOM in the VBI reads the delivery's
-  guest time plus the real time since ("Pacing"), and the VBI lands in main code where the 68030's
-  speed puts it, so a change to the runtime moves every seed (MEASURED: the keeps' fix moved tape
-  109 from game over at the 2,496th vertical blank to a life lost at the 1,247th and game over at
-  the 3,071st). A route missed with no stop is the route's, not the program's: the seeds are
-  found again with `tools/amiga_tape_search.sh` on that build, before its commit (owner,
-  2026-12-07).
+- **Into a room** (the owner's directions, 2026-12-14): the short bin, then the tall bin, both at
+  the cat's start on the left, then the fence, the only way up from the ground. On the fence it
+  looks for an open window (an untextured pane: the frame's bytes at `$B800`'s window rows hold
+  `$40` instead of the textured inverse characters) in the bottom or the middle row, walks under
+  it and holds up through the washing on the first clothesline until the cat is in. Knocked to
+  the ground (a thrown object, another cat), it climbs again.
+- **Oops!:** the stick centred in the room until its time runs out.
+- **A life lost, game over:** the cat walks the ground until the dog catches it; after a
+  respawn it sits still, and a still cat is left alone.
+- **The title again:** the stick centred.
 
-`tools/amiga_tape_search.sh OUTDIR FIRST LAST UNTIL [JOBS]` runs seeds FIRST to LAST, 12 at once
-by default, each `tools/atari800/random_tape.py SEED UNTIL` with the room, message, life and
-title-again states armed, and prints the states each reaches after play, a runtime stop or a hang.
-MEASURED on this build, seeds 1 to 60 with UNTIL 3000, 3 at once: 2 reach a room (seed 44 room 4
-and Oops!, seed 47 rooms 4 and 5, the fishbowl), 3 game over and the title again (seeds 36, 57
-and 59); none of seeds 1 to 24 reaches either.
+The runs are in FS-UAE's deterministic mode: out of it, when the injected input lands depends on
+the host's timing, and two runs differ (MEASURED: a random tape's Oops! at the 2,222nd vertical
+blank in one run and the 2,221st in the next). In it a route repeats to the vertical blank
+(MEASURED: three runs of this build, the states at the same vertical blanks; reading more of the
+guest's memory between frames does not change the course).
 
-`make test-route` (`tools/amiga_route.sh`) runs the route's tapes at once, each to its last state
-plus 30 vertical blanks and the quit, and `tools/amiga_route_check.py` (which holds the table)
-judges each:
+`make test-route` (`tools/amiga_route.sh`) runs the route to the title again and the quit, and
+`tools/amiga_route_check.py` (which holds the goals) judges it:
 
-1. Its states reached, then the quit with return code 0; a runtime stop or a hang is the
-   program's failure. MEASURED: seed 44: room 4 and Oops!, at the 1,470th and 1,888th vertical
-   blanks; seed 57: a life lost, game over and the title again, at the 1,116th, 2,890th and
-   3,022nd; seed 36: the same, at the 2,067th, 3,242nd and 3,390th.
+1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
+   program's failure, a goal missed with neither the driver's, its record saying where.
+   MEASURED: room 1, Oops!, a life lost, game over and the title again at the 1,397th, 2,072nd,
+   3,456th, 4,923rd and 5,053rd vertical blanks; 252 seconds.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
-   real time) and the cycles dropped, which must be none. MEASURED: no cycle dropped on any
-   tape; ahead at 88.4–89.1% of the alley's waits, 92.1% of the rooms' and 2.2–2.3% of the
-   title's: the title's skip runs its idle passes only up to real time, so its waits find guest
-   time at real time. Seed 59 dropped 296 cycles in the alley and seed 47 23,411 in its first 8
-   fishbowl frames, so neither is in the route.
+   real time) and the cycles dropped, which must be none. MEASURED: ahead at 86.2% of the
+   alley's waits, 93.5% of the rooms' and 2.2% of the title's: the title's skip runs its idle
+   passes only up to real time, so its waits find guest time at real time. The alley dropped
+   1,401 cycles once, at the 3,404th vertical blank, the cat walking against the bins at x 44
+   about 50 frames before the dog caught it, and nowhere else (the driver logs the alley's
+   dropped cycles at every frame), so the speed verdict fails: item 25.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the rooms 16.35 (seed 44, room 4, 400 frames), the alley
-   18.42–19.21; the reference's
-   rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make budget`). The rooms'
-   work differs by room and by what happens in them, so these are not a matched workload and
-   carry no tolerance; the alley's matched figure is `make test-input`'s. The route has no
-   fishbowl (seed 47's drops cycles there, 16.16 passes a frame over its 8 frames). MEASURED in two runs played by hand into it (2026-12-08, not a
+   beside the reference's. MEASURED: the alley 19.84 over 3,979 frames, room 1 17.47 over 650;
+   the reference's rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
+   budget`). The rooms' work differs by room and by what happens in them, so these are not a
+   matched workload and carry no tolerance; the alley's matched figure is `make test-input`'s.
+   The route has no fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a
    check): 20.1 and 21.0 passes a frame of guest time, against the reference's 19.7 (15–23 a
    frame); on this setup the fishbowl does not keep up: 18.3 million cycles dropped over 2,210
    frames (guest time 72% of real time), and with FS-UAE's CPU at its maximum speed 51%, so
    FS-UAE shows no faster machine there.
 
-Two plants on the records, each of which must fail: a state the first tape does not reach, and a
+Two plants on the record, each of which must fail: a state the route does not reach, and a
 dropped cycle in its alley.
 
 ## Takeover

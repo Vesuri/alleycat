@@ -47,12 +47,11 @@ A500's own checks and speed are item 25's.
       the ten lines). The reference stores nothing there in the attract (refrun `--trace ram`,
       frames 1400–2500). Step 1 done: the title's idle passes skipped (O10, T16); `make
       profile`'s title with it: 35 attract steps against 10 (0.35 a field, the reference's 2.86),
-      main code 1,500 cycles a field, 19 frames presented, 66 dropped.
-      2. The OS's VBI (`vbi.cpp`) by direct moves of the latch and the input bytes on the Amiga
-         (the host test's shim still logs every write, in order); the reads that never change
-         (POT0–7, the light pen, PORTB, TRIG1–3) stored once at the cold start, unchanged shadows
-         passed over. Checks: `make test-os` and its plants, `make test-amiga`. Expected: at most
-         1,500 cycles a field.
+      main code 1,500 cycles a field, 19 frames presented, 66 dropped. Step 2 done: the OS's
+      VBI through inline chip accesses, 14,300 cycles a field to 2,640 (the plan's 1,500 not
+      reached: the rest is the C of about a hundred accesses; lower takes assembly, or the
+      shadows whose values never change written once, if `make survey` shows the game never
+      writes them).
       3. One set of planes on a screen without an HSCROL band (O19): the title converts into
          the planes on show and copies none; the alley keeps each list's planes, copied by
          `movem`. Checks: `make test-present`, `make test-amiga`. Expected: the title's 79,000
@@ -98,23 +97,20 @@ A500's own checks and speed are item 25's.
          none dropped, and most of the title's waits spun; [runtime](runtime.md), [translator
          design](translator-design.md) and [design](design.md)'s feasibility tables brought to
          the result.
-    - `make test-input` fails its pacing's `$66BA` calls on the `a1200-030` setup: 0.83 a frame
-      against the reference's 1.08 (−23.5%, tolerance 15%), the passes within 2.4%; 0.98 before
-      the shared FS-UAE and Unicorn rebuilds of 2026-12-08 and 09, and the same 0.83 with the
-      title's skip off (MEASURED: two runs with the skip, one without). Find what moved them (the calls follow where
-      the delay loop reads VCOUNT `$41`, T16 point 4), or a matched figure the check can hold.
     - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
       test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
+    - `make test-route`'s alley drops 1,401 cycles once on the `a1200-030` setup, at the 3,404th
+      vertical blank, about 50 frames before the dog catches the cat walking against the bins
+      ([runtime](runtime.md), "Route"). What runs in that frame is not known yet. Accept: the
+      route with no cycle dropped.
     - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
       vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
       about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after
-      game-entry). The OS VBI's `chipWrite` calls are 19 a field at about 180 cycles each,
-      mostly the call (its arguments and prologue), not the index's switch, which a table does
-      not shorten: the cut is at the call sites in `vbi.cpp`, whose writes `make test-os` logs
-      through its own `chipWrite`. Accept: the probe under 600 in five runs, at an unchanged
-      limit.
+      game-entry). With step 2's OS VBI (about 14,300 cycles a field to 2,640) the probe passed
+      once, the title at the 527th vertical blank (`make test-amiga`). Accept: the probe under
+      600 in five runs, at an unchanged limit.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
       - the title and attract mode: 96.1% of the 68000 with the runtime estimate, the guest
@@ -307,9 +303,7 @@ A500's own checks and speed are item 25's.
         (`emitCopper`'s 32,000, `setColours`' 16 colour bytes, 480 cycles of a call), the
         collision walk's frame scan (`scanStep` and `scanWrite`, 6,600 a field); on the title,
         `placeDlis`' placing (15,000 a call), `build`'s compare of the screen's marks (4,200 a
-        call, near the bus's floor as longs); in both, the OS's VBI (16,000 a field: 19
-        `chipWrite` and 18 `chipRead` calls at 180 and 110 cycles, which the OS test's shim
-        must still see in order);
+        call, near the bus's floor as longs);
       - the rooms' fishbowl, which freezes on the A500: the picture stops while its DLIs keep
         storing RANDOM into AUDF2. The VBI's work (the DLIs and the collision model) fills a
         field, the VBI nested in the presenter's conversions drops its frame, and the

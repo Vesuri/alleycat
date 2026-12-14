@@ -742,7 +742,7 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      passes and `$66BA` calls an NTSC frame on the keys tape, play to pause, against the
      reference's on the same frames (its budget run), where the load is under 100%, from the
      report's `rate` line: the passes within 5%, the calls within 15%. The rooms' on the route's
-     seeded tapes (`make test-route`, [runtime](runtime.md), "Route"), beside the reference's
+     steered run (`make test-route`, [runtime](runtime.md), "Route"), beside the reference's
      rooms with no tolerance, as their work differs by room; no cycle dropped on any screen. The
      A500's is item 25's.
 

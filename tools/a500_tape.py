@@ -43,9 +43,9 @@ reference/states.txt to reach, comma-separated. Writes OUT, one line per record:
   another screen (tools/amiga_alley.sh). At each VBI the guest memory goes to
   DIR/present-NAME-ram.bin; at the first VBI, from the second on and within 120, whose presenter
   converted nothing and was not late, with the list on show requesting n > 0 DLIs, n delivered
-  in each of the last two frames (by copper interrupt or evaluated, T17) and n latched in the
-  input it was built from, the copper list on show, its planes, sprite blocks and DLI lines go
-  to DIR/present-NAME-*.bin: every slot on show then comes from the memory dumped at that VBI's
+  in each of the last two frames (by copper interrupt or evaluated, T17), n latched in the
+  input it was built from, and a read-set byte kept in the frame shown, the copper list on
+  show, its planes, sprite blocks and DLI lines go to DIR/present-NAME-*.bin: every slot on show then comes from the memory dumped at that VBI's
   start; the keeps' read-set bytes kept and put back for a DLI in the frame shown (the one
   that ran before that VBI's predecessor) go to the record as ALLEYCAT_KEEPS NAME kept=K
   back=B. Then the real video: at the next vertical sync (`monitor fields 1`, a parked stop),
@@ -340,7 +340,8 @@ class Tape:
             latched = g.value("(rt_present_cur == &g_presentIn[0] ? g_presentIn[1] : "
                               "g_presentIn[0]).dlis")
             if (k >= 1 and n > 0 and g.value(f"*(unsigned int *)({stats} + 4)") == c0 and
-                    g.value("g_vbiLate") == l0 and got == n and prev == n and latched == n):
+                    g.value("g_vbiLate") == l0 and got == n and prev == n and latched == n and
+                    keeps[-1][0] > keeps[-2][0]):
                 break
             prev = got
         else:

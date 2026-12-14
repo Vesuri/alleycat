@@ -200,8 +200,8 @@ test-input: $(REFRUN) $(ATR)
 	bash tools/amiga_input.sh
 	! python3 tools/amiga_input_check.py tmp/amiga-input/ref/keys/budget.txt tmp/amiga-input/keys/tape.txt --plant > /dev/null
 
-# The game's route on the a1200-030 setup: seeded tapes through the rooms, Oops!, game over and
-# the title again, each to the quit, with the speed and the pacing per tape and their plants
+# The game's route on the a1200-030 setup: steered by tools/a500_steer.py into a room, Oops!, a
+# life lost, game over and the title again, to the quit, with the speed and the pacing and their plants
 # (tools/amiga_route.sh, tools/amiga_route_check.py, docs/runtime.md "Route").
 test-route: $(ATR)
 	bash tools/translate.sh gen

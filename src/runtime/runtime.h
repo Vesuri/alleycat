@@ -131,6 +131,65 @@ uint8_t chipRead(uint16_t address);
 void chipWrite(uint16_t address, uint8_t value);
 extern uint16_t g_chipReadUnknown;
 
+// chipRead and chipWrite themselves, inline: chips.cpp defines the two by them, and the OS's VBI
+// (vbi.cpp) calls them with constant addresses, which fold each access to one move of its latch
+// or input byte. A write latches its value in rt_chip_latch, as the chip entries in entries.s
+// do; the input registers read the platform's input state; the rest read as a machine with
+// nothing else plugged in, MEASURED on the reference at game-entry through the shadows the OS VBI
+// copies them to: POT0-7 $E4, TRIG1-3 1, PORTB $FF (STICK2-3 $0F), the light pen 0.
+extern "C" uint8_t rt_chip_latch[0x50];
+
+// The latch's index: GTIA $00-$1F, POKEY $20-$2F, PIA $30-$33, ANTIC $40-$4F; $FF for none.
+static inline uint8_t chipLatchIndex(uint16_t a)
+{
+    switch (a & 0xFF00) {
+    case 0xD000: return (uint8_t)(a & 0x1F);
+    case 0xD200: return (uint8_t)(0x20 | (a & 0x0F));
+    case 0xD300: return (uint8_t)(0x30 | (a & 0x03));
+    case 0xD400: return (uint8_t)(0x40 | (a & 0x0F));
+    default: return 0xFF;
+    }
+}
+
+static inline void chipWriteInline(uint16_t a, uint8_t v)
+{
+    uint8_t i = chipLatchIndex(a);
+    if (i != 0xFF)
+        rt_chip_latch[i] = v;
+    // IRQEN: a source's bit written 0 sets its IRQST bit again, which ends the keyboard's request
+    if (a == 0xD20E && !(v & 0x40))
+        rt_in_irq = 0;
+}
+
+static inline uint8_t chipReadInline(uint16_t a)
+{
+    if (a >= 0xD200 && a <= 0xD207)
+        return 0xE4;                    // POT0-7
+    switch (a) {
+    case 0xD010:
+        return rt_in_trig0;             // TRIG0
+    case 0xD011: case 0xD012: case 0xD013:
+        return 0x01;                    // TRIG1-3
+    case 0xD300:
+        return rt_in_porta;             // PORTA
+    case 0xD301:
+        return 0xFF;                    // PORTB
+    case 0xD40C: case 0xD40D:
+        return 0x00;                    // PENH, PENV
+    case 0xD20F:
+        return rt_in_skstat;            // SKSTAT
+    case 0xD209:
+        return rt_in_kbcode;            // KBCODE
+    case 0xD20E:
+        return rt_in_irq ? 0xBF : 0xFF; // IRQST: only the keyboard's request
+    case 0xD40F:
+        return 0x5F;                    // NMIST: the VBI (MEASURED at every VBI on the tapes)
+    default:
+        g_chipReadUnknown = a;          // no value for it: the caller stops
+        return 0xFF;
+    }
+}
+
 // ---- 16-bit arithmetic: the 68000's mulu.w and divu.w ---------------------------------------
 // The link audit admits no 32-bit multiply or divide helper (docs/amiga-build.md).
 static inline uint32_t mul16(uint16_t a, uint16_t b) { return (uint32_t)a * b; }

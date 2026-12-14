@@ -18,7 +18,7 @@ ok() { echo "os: ok   $1"; }
 bad() { fail=1; echo "os: FAIL $1"; }
 
 build() { # build OUT SOURCE
-	clang++ -std=c++17 -O1 -Wall -Wextra -Werror -shared -fPIC -include stdint.h \
+	clang++ -std=c++17 -O1 -Wall -Wextra -Werror -shared -fPIC -include stdint.h -DOS_SHIM \
 		-Isrc/runtime "$2" tests/os_shim.cpp -o "$1"
 }
 build build/os/libos.dylib src/runtime/vbi.cpp || { echo "os: FAIL building the host library"; exit 1; }
@@ -65,13 +65,13 @@ PY
 }
 plant carry '(in.p & kD) | 0x20)' '(in.p & kD) | 0x21)'
 plant colours 'for (int k = 8; k >= 0; k--)
-        chipWrite' 'for (int k = 8; k >= 1; k--)
-        chipWrite'
+        CHIP_W' 'for (int k = 8; k >= 1; k--)
+        CHIP_W'
 plant timers 'r == kExpired ? 0x00 : 0xFF' 'r == kExpired ? 0xFF : 0x00'
 plant critic 'if (guestRead(CRITIC) || (in.p & kI))' 'if (guestRead(CRITIC))'
 plant setvbv 'r.x = 0x7C;' 'r.x = 0x7D;'
 plant kbd-debounce 'if (a == guestRead(CH1) && guestRead(KEYDEL))' 'if (a == guestRead(CH1))'
 plant kbd-attract 'guestWrite(ATRACT, 0x00);' 'guestWrite(ATRACT, 0x01);'
-plant kbd-ack 'chipWrite(IRQEN, 0xBF);' 'chipWrite(IRQEN, 0x3F);'
+plant kbd-ack 'CHIP_W(IRQEN, 0xBF);' 'CHIP_W(IRQEN, 0x3F);'
 plant kbd-break '"the keyboard IRQ: the BREAK IRQ is pending"' '"the keyboard IRQ: no POKEY IRQ source is pending"'
 exit $fail

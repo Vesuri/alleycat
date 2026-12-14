@@ -11,6 +11,18 @@
 
 #include "runtime.h"
 
+// The chip accesses: on the Amiga runtime.h's inline chipRead and chipWrite, so that each folds
+// to one move of its latch or input byte (MEASURED: 19 calls of chipWrite and 18 of chipRead a
+// field at about 180 and 110 A500 cycles, before); OS_SHIM, the host build of make test-os, calls
+// tests/os_shim.cpp's, which log every access in order and read the test's values.
+#ifdef OS_SHIM
+#define CHIP_W chipWrite
+#define CHIP_R chipRead
+#else
+#define CHIP_W chipWriteInline
+#define CHIP_R chipReadInline
+#endif
+
 enum : uint16_t {
     RTCLOK = 0x0012, CRITIC = 0x0042, ATRACT = 0x004D, DRKMSK = 0x004E, COLRSH = 0x004F,
     CDTMV1 = 0x0218, CDTMV2 = 0x021A, VVBLKI = 0x0222, VVBLKD = 0x0224, CDTMA1 = 0x0226,
@@ -39,15 +51,15 @@ enum Tick : uint8_t { kIdle, kCounting, kExpired };
 
 // A countdown timer's tick ($E743 for timer 1, $E84E for timers 2-5): a word at `at` that
 // stops at zero. Idle when it is already zero; expired when this tick makes it zero.
-static Tick tick(uint16_t at)
+// Inline: five a VBI, most of them idle.
+static inline __attribute__((always_inline)) Tick tick(uint16_t at)
 {
     uint8_t lo = guestRead(at);
     uint8_t hi = guestRead((uint16_t)(at + 1));
-    if (lo == 0) {
-        if (hi == 0)
-            return kIdle;
+    if ((lo | hi) == 0)
+        return kIdle;
+    if (lo == 0)
         guestWrite((uint16_t)(at + 1), (uint8_t)(hi - 1));
-    }
     lo = (uint8_t)(lo - 1);
     guestWrite(at, lo);
     if (lo != 0)
@@ -55,18 +67,17 @@ static Tick tick(uint16_t at)
     return guestRead((uint16_t)(at + 1)) == 0 ? kExpired : kCounting;
 }
 
-// A joystick port's nibbles ($E82F): the stick into STICK0 + y, the paddle triggers (the
-// direction bits 2 and 3 of each stick) rotated into PTRIG0 + x. Returns A as the ROM leaves it.
-static uint8_t sticks(uint8_t v, uint16_t x, uint16_t y)
+// A joystick port's nibbles ($E82F): the stick into STICK0 + y and STICK0 + y + 1, and the paddle
+// triggers (the direction bits 2 and 3 of each stick) rotated into PTRIG0 + x, which stage 2
+// has just cleared: each becomes its bit. Plain stores: osVbi marks the controllers' granules.
+static inline void sticks(uint8_t* g, uint8_t v, uint16_t x, uint16_t y)
 {
-    guestWrite((uint16_t)(STICK0 + y), (uint8_t)(v & 0x0F));
-    const uint8_t bit[4] = {2, 3, 6, 7};
-    for (uint16_t k = 0; k < 4; k++) {
-        uint16_t at = (uint16_t)(PTRIG0 + x + k);
-        guestWrite(at, (uint8_t)(guestRead(at) << 1 | (v >> bit[k] & 1)));
-    }
-    guestWrite((uint16_t)(STICK0 + y + 1), (uint8_t)(v >> 4));
-    return 0;
+    g[STICK0 + y] = (uint8_t)(v & 0x0F);
+    g[PTRIG0 + x] = (uint8_t)(v >> 2 & 1);
+    g[PTRIG0 + x + 1] = (uint8_t)(v >> 3 & 1);
+    g[PTRIG0 + x + 2] = (uint8_t)(v >> 6 & 1);
+    g[PTRIG0 + x + 3] = (uint8_t)(v >> 7);
+    g[STICK0 + y + 1] = (uint8_t)(v >> 4);
 }
 
 void osVbi(const OsRegs& in, VbiResult& out)
@@ -76,7 +87,7 @@ void osVbi(const OsRegs& in, VbiResult& out)
     out.regs = in;
 
     // The NMI dispatch ($E891): NMIST says which NMI. Only the VBI is delivered here.
-    uint8_t st = chipRead(NMIST);
+    uint8_t st = CHIP_R(NMIST);
     if (st & 0x80) {
         out.stop = "the VBI service: NMIST says DLI";
         return;
@@ -85,7 +96,7 @@ void osVbi(const OsRegs& in, VbiResult& out)
         out.stop = "the VBI service: NMIST says RESET";
         return;
     }
-    chipWrite(NMIRES, in.y);
+    CHIP_W(NMIRES, in.y);
     uint16_t vbi = guestRead16(VVBLKI);
     if (vbi != kSysvbv && vbi != kSysvbvBody) {
         out.stop = "the VBI service: VVBLKI is not the OS's SYSVBV";
@@ -110,7 +121,7 @@ void osVbi(const OsRegs& in, VbiResult& out)
     }
     guestWrite(DRKMSK, mask);
     guestWrite(COLRSH, shift);
-    chipWrite(COLPF1, (uint8_t)((shift ^ guestRead(COLOR1)) & mask));
+    CHIP_W(COLPF1, (uint8_t)((shift ^ guestRead(COLOR1)) & mask));
     if (tick(CDTMV1) == kExpired) {
         if (guestRead16(CDTMA1) != kSioTimeout) {
             out.stop = "the VBI service: CDTMA1 is not SIO's timeout";
@@ -123,15 +134,15 @@ void osVbi(const OsRegs& in, VbiResult& out)
         return;
 
     // Stage 2 ($E772): CLI, the shadows into the chips.
-    chipWrite(DLISTH, guestRead(SDLSTL + 1));
-    chipWrite(DLISTL, guestRead(SDLSTL));
-    chipWrite(DMACTL, guestRead(SDMCTL));
-    chipWrite(CHBASE, guestRead(CHBAS));
-    chipWrite(CHACTL, guestRead(CHACT));
-    chipWrite(PRIOR, guestRead(GPRIOR));
-    chipWrite(CONSOL, 0x08);
+    CHIP_W(DLISTH, guestRead(SDLSTL + 1));
+    CHIP_W(DLISTL, guestRead(SDLSTL));
+    CHIP_W(DMACTL, guestRead(SDMCTL));
+    CHIP_W(CHBASE, guestRead(CHBAS));
+    CHIP_W(CHACTL, guestRead(CHACT));
+    CHIP_W(PRIOR, guestRead(GPRIOR));
+    CHIP_W(CONSOL, 0x08);
     for (int k = 8; k >= 0; k--)
-        chipWrite((uint16_t)(COLPM0 + k),
+        CHIP_W((uint16_t)(COLPM0 + k),
                   (uint8_t)((guestRead((uint16_t)(PCOLR0 + k)) ^ guestRead(COLRSH)) &
                             guestRead(DRKMSK)));
     // Timer 2 calls CDTMA2; timers 3-5 keep their flags: $FF while counting, 0 when expired.
@@ -145,11 +156,11 @@ void osVbi(const OsRegs& in, VbiResult& out)
             guestWrite((uint16_t)(0x0225 + k), r == kExpired ? 0x00 : 0xFF);
     }
     // The keyboard's auto-repeat while a key is held (SKSTAT bit 2 clear), else KEYDEL.
-    if (!(chipRead(SKSTAT) & 0x04)) {
+    if (!(CHIP_R(SKSTAT) & 0x04)) {
         uint8_t s = (uint8_t)(guestRead(SRTIMR) - 1);
         guestWrite(SRTIMR, s);
         if (s == 0) {
-            guestWrite(CH, chipRead(KBCODE));
+            guestWrite(CH, CHIP_R(KBCODE));
             guestWrite(SRTIMR, 0x06);
         }
     } else {
@@ -158,17 +169,20 @@ void osVbi(const OsRegs& in, VbiResult& out)
             guestWrite(KEYDEL, (uint8_t)(d - 1));
         guestWrite(SRTIMR, 0x00);
     }
-    // The controllers' shadows.
-    for (int k = 7; k >= 0; k--) {
-        guestWrite((uint16_t)(PADDL0 + k), chipRead((uint16_t)(POT0 + k)));
-        guestWrite((uint16_t)(PTRIG0 + k), 0x00);
-    }
+    // The controllers' shadows, PADDL0 to STRIG3 ($0270-$0287): plain stores, and their three
+    // granules marked once (T9), as each store's guestWrite would.
+    uint8_t* g = rt_guest;
+    for (int k = 7; k >= 0; k--)
+        g[PADDL0 + k] = CHIP_R((uint16_t)(POT0 + k));
     for (int k = 3; k >= 0; k--)
-        guestWrite((uint16_t)(STRIG0 + k), chipRead((uint16_t)(TRIG0 + k)));
-    sticks(chipRead(PORTA), 0, 0);
-    chipWrite(POTGO, sticks(chipRead(PORTB), 4, 2));
-    guestWrite(LPENH, chipRead(PENH));
-    uint8_t a = chipRead(PENV);
+        g[STRIG0 + k] = CHIP_R((uint16_t)(TRIG0 + k));
+    sticks(g, CHIP_R(PORTA), 0, 0);
+    sticks(g, CHIP_R(PORTB), 4, 2);
+    CHIP_W(POTGO, 0);
+    rt_dirty[PADDL0 >> 3] = rt_dirty[(PADDL0 >> 3) + 1] = rt_dirty[(PADDL0 >> 3) + 2] = 0xFF;
+    static_assert((PADDL0 & 7) == 0 && STRIG0 + 3 == PADDL0 + 23, "three granules");
+    guestWrite(LPENH, CHIP_R(PENH));
+    uint8_t a = CHIP_R(PENV);
     guestWrite(LPENV, a);
 
     // JMP (VVBLKD): XITVBV, or the deferred VBI. The handler starts with A = LPENV, X = 4,
@@ -211,32 +225,32 @@ const char* osKeyboardIrq()
         return "the keyboard IRQ: VIMIRQ is not the OS's";
     // The dispatch ($E8D9) tests IRQST's sources in this order; a bit clear is a request. Of
     // them only the keyboard's is delivered here.
-    if (!(chipRead(IRQST) & 0x20))
+    if (!(CHIP_R(IRQST) & 0x20))
         return "the keyboard IRQ: the serial input IRQ is pending";
-    if (!(chipRead(IRQST) & 0x10))
+    if (!(CHIP_R(IRQST) & 0x10))
         return "the keyboard IRQ: the serial output needed IRQ is pending";
-    if ((guestRead(POKMSK) & 0x08) && !(chipRead(IRQST) & 0x08))
+    if ((guestRead(POKMSK) & 0x08) && !(CHIP_R(IRQST) & 0x08))
         return "the keyboard IRQ: the serial output complete IRQ is pending";
-    uint8_t st = chipRead(IRQST);
+    uint8_t st = CHIP_R(IRQST);
     if (!(st & 0x01))
         return "the keyboard IRQ: the timer 1 IRQ is pending";
     if (!(st & 0x02))
         return "the keyboard IRQ: the timer 2 IRQ is pending";
     if (!(st & 0x04))
         return "the keyboard IRQ: the timer 4 IRQ is pending";
-    st = chipRead(IRQST);
+    st = CHIP_R(IRQST);
     if (st & 0x40)
         return (st & 0x80) ? "the keyboard IRQ: no POKEY IRQ source is pending"
                            : "the keyboard IRQ: the BREAK IRQ is pending";
     // $E92C: the request acknowledged, IRQEN with bit 6 clear and then POKMSK again.
-    chipWrite(IRQEN, 0xBF);
-    chipWrite(IRQEN, guestRead(POKMSK));
+    CHIP_W(IRQEN, 0xBF);
+    CHIP_W(IRQEN, guestRead(POKMSK));
     if (guestRead16(VKEYBD) != kKeybd)
         return "the keyboard IRQ: VKEYBD is not the OS's";
     // The keyboard handler ($FED4): the repeat delay, then the key unless it is the last one
     // again within KEYDEL's debounce; CONTROL-1 ($9F) toggles SSFLAG instead of reaching CH.
     guestWrite(SRTIMR, 0x30);
-    uint8_t a = chipRead(KBCODE);
+    uint8_t a = CHIP_R(KBCODE);
     if (a == guestRead(CH1) && guestRead(KEYDEL))
         return 0;
     if (a == 0x9F) {
