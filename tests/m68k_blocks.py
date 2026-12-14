@@ -104,10 +104,12 @@ class Program:
     """The emitted program assembled with stubs, its labels and the analyses behind it."""
 
     def __init__(self, capdir: Path, tmp: Path, hle: bool = False, extra: str = "",
-                 defined: tuple = (), calls: tuple = ()):
+                 defined: tuple = (), calls: tuple = (), inline: dict | None = None):
         """hle: the program with its HLE rows (the tests' default is without, T15). extra:
         runtime text assembled after the program, defining `defined` and calling `calls`,
-        which get stubs (tests/pace_diff.py)."""
+        which get stubs (tests/pace_diff.py). inline: host addresses for some of the inline
+        registers' bytes instead of their guest addresses (CONSOL's input apart from its latch,
+        tests/pace_diff.py)."""
         self.images, self.prog, self.units, _proof, _size = gen.build(
             capdir, tmp / ("gen" if not hle else "gen-hle"), hle=hle)
         p = self.prog
@@ -128,7 +130,9 @@ class Program:
         src += [f"{k}\tequ\t${a:x}" for k, a in D.G.items()]
         src += [f"rt_dirty\tequ\t${D.DIRTY:x}", f"{L.INTENA}\tequ\t${D.INTENA:x}",
                 f"rt_native_top\tequ\t${NATIVE_TOP:x}"]
-        src += D.inline_equs()
+        for ln in D.inline_equs():
+            name = ln.split("\t")[0]
+            src.append(f"{name}\tequ\t${inline[name]:x}" if name in (inline or {}) else ln)
         src += [f"\torg\t${D.CODE:x}", "labels:"] + [f"\tdc.l\t{x}" for x in labels]
         src += [f"\tdc.l\t{x}" for x in defined]
         src += body + [SUPPORT, extra]

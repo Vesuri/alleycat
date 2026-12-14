@@ -45,18 +45,9 @@ A500's own checks and speed are item 25's.
       marked, at each build that follows one from a pacing wait's PM snapshot: `presentBuild`,
       back on guest memory, marks every PM granule (vertical blanks 731 and 755, each followed by
       the ten lines). The reference stores nothing there in the attract (refrun `--trace ram`,
-      frames 1400–2500).
-      1. The title's idle passes skipped (O10): at the hook at `$5726`, while `$9913` is
-         1–`$7F`, with no trigger edge, the stick centred and no console key held, k passes at
-         once, `$9913` less k with a pass's stores (`$9917`, `$4D`, CONSOL's latch), registers
-         and flags, and the guest clock k idle passes' counted cycles, a constant the translator
-         gives from the generated code; k ends before the step pass, at the next VBI (STICK0 and
-         STRIG0 change only there) or at a console key's change, the passes counted off as the
-         wait spins while guest time is ahead. RANDOM, on the guest clock, reads as without the
-         skip. Checks: `make test-pace` (k translated passes against one skip on the host 68000
-         core: memory, registers, flags and the clock, with plants), `make test-input`, `make
-         test-route` (the seeds found again, O18). Expected (DERIVED): main code's need from
-         about 96,000 cycles a field to about 8,000.
+      frames 1400–2500). Step 1 done: the title's idle passes skipped (O10, T16); `make
+      profile`'s title with it: 35 attract steps against 10 (0.35 a field, the reference's 2.86),
+      main code 1,500 cycles a field, 19 frames presented, 66 dropped.
       2. The OS's VBI (`vbi.cpp`) by direct moves of the latch and the input bytes on the Amiga
          (the host test's shim still logs every write, in order); the reads that never change
          (POT0–7, the light pen, PORTB, TRIG1–3) stored once at the cold start, unchanged shadows
@@ -107,6 +98,11 @@ A500's own checks and speed are item 25's.
          none dropped, and most of the title's waits spun; [runtime](runtime.md), [translator
          design](translator-design.md) and [design](design.md)'s feasibility tables brought to
          the result.
+    - `make test-input` fails its pacing's `$66BA` calls on the `a1200-030` setup: 0.83 a frame
+      against the reference's 1.08 (−23.5%, tolerance 15%), the passes within 2.4%; 0.98 before
+      the shared FS-UAE and Unicorn rebuilds of 2026-12-08 and 09, and the same 0.83 with the
+      title's skip off (MEASURED: two runs with the skip, one without). Find what moved them (the calls follow where
+      the delay loop reads VCOUNT `$41`, T16 point 4), or a matched figure the check can hold.
     - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make

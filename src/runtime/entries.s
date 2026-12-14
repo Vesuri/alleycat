@@ -156,6 +156,7 @@
 	xdef	pokey_w_stimer
 	xdef	rt_hle_pace_alley,rt_hle_pace_room,rt_hle_pace_fishbowl
 	xdef	rt_hle_wait_alley,rt_hle_wait_room,rt_hle_wait_title,rt_hle_wait_fishbowl
+	xdef	rt_hle_skip_title
 	xdef	g_inVbi,g_inDli,g_vbiLate
 	xdef	rt_pm_store,rt_pm_store_ccr,rt_cpu_frames
 	xdef	rt_keep,rt_keep_ccr
@@ -1661,6 +1662,75 @@ rt_hle_pace_fishbowl:
 	clr.b	d1
 	move.b	d1,d3			; N
 	move.b	d1,d4			; Z: d4 = 0 when X is
+	rts
+
+; pace_title's skip (translator/hle.py, O10): at the title's pass head, before the wait check, a0
+; the row's parameters (words: the counter's, the trigger's, the last trigger's, the stick's and
+; the attract store's d16(a6) offsets; the stick's idle value; the console keys' mask; a pass's
+; counted cycles with the trigger up and held; CONSOL's latch value; then the return address's
+; two bytes, and A after a pass). When the coming pass is idle (the counter 1-$7F, the stick at
+; its idle value, no console key, and no trigger edge: up, or held with the last one held), k
+; passes at once: at most the counter, and at most the passes whose counted cycles fit in a3 -
+; a5 (guest time real time had reached at the last wait), so never ahead of real time. The
+; stores and the registers as k passes leave them, with the VBI masked: X the last trigger
+; before the last pass. No 6502 flag is live here (hle.py checks), so the CCR is free; d0-d5 are
+; kept.
+rt_hle_skip_title:
+	move.l	a3,d7
+	sub.l	a5,d7
+	bgt.s	.go
+	rts
+.go:	movem.l	d0-d2,-(a7)
+	move.w	(a0),d6
+	moveq	#0,d0
+	move.b	(a6,d6.w),d0		; the counter
+	beq.w	.out
+	bmi.w	.out			; 1-$7F: no pass of the k steps
+	move.w	6(a0),d6
+	move.b	(a6,d6.w),d1
+	cmp.b	11(a0),d1		; the stick
+	bne.w	.out
+	move.b	rt_in_consol,d1
+	and.b	13(a0),d1
+	cmp.b	13(a0),d1		; no console key
+	bne.w	.out
+	move.w	2(a0),d6
+	move.b	(a6,d6.w),d1		; the trigger
+	move.w	14(a0),d2		; up
+	tst.b	d1
+	bne.s	.n
+	move.w	4(a0),d6
+	tst.b	(a6,d6.w)
+	bne.w	.out			; pressed now, up before: an edge
+	move.w	16(a0),d2		; held
+.n:	cmpi.l	#$10000,d7
+	bcs.s	.k
+	move.l	#$ffff,d7
+.k:	divu.w	d2,d7			; the passes real time has reached
+	cmp.w	d0,d7
+	bls.s	.m
+	move.w	d0,d7
+.m:	tst.w	d7
+	beq.w	.out
+	move.w	#$4000,rt_intena
+	move.w	4(a0),d6
+	move.b	(a6,d6.w),7(a7)		; X: the last trigger, for one pass
+	cmpi.w	#1,d7
+	beq.s	.x
+	move.b	d1,7(a7)		; more: the trigger, which the first stored
+.x:	move.b	d1,(a6,d6.w)		; the last trigger
+	move.w	(a0),d6
+	sub.b	d7,(a6,d6.w)		; the counter
+	move.w	8(a0),d6
+	move.b	11(a0),(a6,d6.w)	; the stick's value into the attract store
+	move.b	19(a0),rt_latch_consol
+	move.b	20(a0),-1(a4)		; the return address the pass's last JSR pushed
+	move.b	21(a0),-2(a4)
+	move.b	23(a0),3(a7)		; A
+	mulu.w	d2,d7
+	adda.l	d7,a5
+	move.w	#$c000,rt_intena
+.out:	movem.l	(a7)+,d0-d2
 	rts
 
 ; The waits (T16 point 3), called when a5 reaches the limit in a3: a5's count into guest time with

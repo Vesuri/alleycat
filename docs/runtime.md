@@ -248,7 +248,11 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   that do not read `$41` natively and leaves the turn that does to the translated code;
   `rt_hle_pace_room` the rooms' DEX/BPL loop, `rt_hle_pace_fishbowl` the fishbowl's DEX/BNE
   loop. The waits `rt_hle_wait_alley`, `_room`, `_title` and `_fishbowl` are cold calls from the
-  hooks, taken when `a5` reaches `a3`.
+  hooks, taken when `a5` reaches `a3`. At the title's hook `rt_hle_skip_title` runs first: when
+  the coming pass is idle it runs k passes at once, k at most the attract counter and at most
+  the passes that fit in `a3` − `a5`, the guest time real time had reached at the last wait
+  ([translator design](translator-design.md) T16), so that idle polling costs main code
+  nothing and the skip never runs ahead of real time.
 - **The wait** folds, then: behind by more than one NTSC frame, the lag past one frame is
   dropped (O10), and `a3` becomes the lag / K, the count at which guest time can next be
   ahead; guest time ahead of real time spins until real time reaches it. The spin is the wait
@@ -1236,8 +1240,9 @@ on its own gdb port, and then `tools/amiga_input_check.py`:
    gives the alley's passes and `$66BA` calls a frame over its alley frames, play to pause; the
    keys run's `rate` line gives the target's over the real time's NTSC frames. The alley must
    drop no cycles (the load under 100%), the passes come within 5% and the `$66BA` calls within
-   15%. MEASURED over 204 frames on both: 21.34 passes a frame against 20.84 (+2.4%), 0.98
-   `$66BA` calls against 1.08 (−9.9%). The calls follow where in a frame the delay loop reads
+   15%. MEASURED over 204 frames on both: 21.34 passes a frame against 20.84 (+2.4%), 0.83
+   `$66BA` calls against 1.08 (−23.5%), which fails (0.98 before AmigaXDev's FS-UAE and Unicorn
+   rebuilds of 2026-12-08 and 09; the same 0.83 with the title's skip off). The calls follow where in a frame the delay loop reads
    VCOUNT `$41`, and the target's VCOUNT phase is not the Atari's (T16 point 4; INFERRED as the
    cause). The plant scales the passes by 1.1 and fails.
 
@@ -1269,28 +1274,31 @@ found on the target. Their courses are the target's own:
 `tools/amiga_tape_search.sh OUTDIR FIRST LAST UNTIL [JOBS]` runs seeds FIRST to LAST, 12 at once
 by default, each `tools/atari800/random_tape.py SEED UNTIL` with the room, message, life and
 title-again states armed, and prints the states each reaches after play, a runtime stop or a hang.
-MEASURED on this build, seeds 1 to 24 with UNTIL 3000, 3 at once: 1 reaches a room (room 4, seed
-6), 5 game over and the title again (seeds 1, 7, 9, 12 and 18).
+MEASURED on this build, seeds 1 to 60 with UNTIL 3000, 3 at once: 2 reach a room (seed 44 room 4
+and Oops!, seed 47 rooms 4 and 5, the fishbowl), 3 game over and the title again (seeds 36, 57
+and 59); none of seeds 1 to 24 reaches either.
 
 `make test-route` (`tools/amiga_route.sh`) runs the route's tapes at once, each to its last state
 plus 30 vertical blanks and the quit, and `tools/amiga_route_check.py` (which holds the table)
 judges each:
 
 1. Its states reached, then the quit with return code 0; a runtime stop or a hang is the
-   program's failure. MEASURED: seed 6: room 4 and Oops!, at the 737th and 2,423rd vertical
-   blanks; seed 1: a life lost, game over and the title again, at the 722nd, 1,840th and
-   1,960th; seed 18: the same, at the 982nd, 2,915th and 3,049th.
+   program's failure. MEASURED: seed 44: room 4 and Oops!, at the 1,470th and 1,888th vertical
+   blanks; seed 57: a life lost, game over and the title again, at the 1,116th, 2,890th and
+   3,022nd; seed 36: the same, at the 2,067th, 3,242nd and 3,390th.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
    real time) and the cycles dropped, which must be none. MEASURED: no cycle dropped on any
-   tape; ahead at 87.9–90.1% of the alley's waits, 92.4% of the rooms' and 3.6% of the title's,
-   so the title runs close to its frame on this setup.
+   tape; ahead at 88.4–89.1% of the alley's waits, 92.1% of the rooms' and 2.2–2.3% of the
+   title's: the title's skip runs its idle passes only up to real time, so its waits find guest
+   time at real time. Seed 59 dropped 296 cycles in the alley and seed 47 23,411 in its first 8
+   fishbowl frames, so neither is in the route.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the rooms 16.63 (seed 6, room 4, 1,668 frames), the alley
-   18.73–20.00; the reference's
+   beside the reference's. MEASURED: the rooms 16.35 (seed 44, room 4, 400 frames), the alley
+   18.42–19.21; the reference's
    rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make budget`). The rooms'
    work differs by room and by what happens in them, so these are not a matched workload and
-   carry no tolerance; the alley's matched figure is `make test-input`'s. No seed of this
-   build's reaches the fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a
+   carry no tolerance; the alley's matched figure is `make test-input`'s. The route has no
+   fishbowl (seed 47's drops cycles there, 16.16 passes a frame over its 8 frames). MEASURED in two runs played by hand into it (2026-12-08, not a
    check): 20.1 and 21.0 passes a frame of guest time, against the reference's 19.7 (15–23 a
    frame); on this setup the fishbowl does not keep up: 18.3 million cycles dropped over 2,210
    frames (guest time 72% of real time), and with FS-UAE's CPU at its maximum speed 51%, so

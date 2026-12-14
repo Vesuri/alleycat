@@ -22,7 +22,19 @@ The pacing rows of T16 (O10):
   `LDX $8674,Y` from the game speed): the range lowers to `rt_hle_pace_fishbowl`, which takes a
   turn's cycles in d7 and runs X turns (256 for 0), and leaves X 0, Z set and N clear, and a5 as
   the loop does. The wait runs at the exit.
-- `pace_title`, a hook at the title's pass head: the wait.
+- `pace_title`, a hook at the title's pass head: the skip of its idle passes, then the wait.
+  The title's loop polls (STRIG0, STICK0, the console keys) and takes an attract step every 81
+  passes, when `DEC $9913` goes negative. Before the hook's wait check, `rt_hle_skip_title`
+  (a0 the row's parameters, `{lab}_skip`) runs k idle passes at once when the coming pass is
+  idle (the counter 1-$7F, no trigger edge, the stick centred, no console key): the counter
+  less k, the stores a pass makes (the last trigger, the stick's value into `$4D`, CONSOL's
+  latch, the second JSR's return address on the stack), A and X as the last pass leaves them,
+  and a5 k passes' counted cycles. k is at most the counter, and at most the passes whose guest
+  time real time has already reached: a3 less a5 (the limit the last wait left), so a skip
+  never runs ahead of real time and the next pass reads the inputs as they are. The two idle
+  paths (the trigger up, or held since the last pass) are verified instruction by instruction
+  (TITLE_IDLE) and their counted cycles summed by the clock's rule; no 6502 flag may be live at
+  the hook, since the next pass sets them.
 
 The wait (`rt_hle_wait_<screen>`, T16 point 3) is called only when the clock reaches the limit
 the last wait left in a3: `cmpa.l a3,a5` / `bcc.w` to a cold call. At a leader the flags are in
@@ -51,6 +63,7 @@ class Service:
     turn: tuple[int, ...] = ()      # offsets of the instructions of one turn (their cycles)
     entry: str = ""                 # a whole range replaced by this entry
     wait: str = ""                  # the wait at the exit (or before `first` for a hook)
+    skip: str = ""                  # a hook's skip of idle passes (TITLE_IDLE), before the wait
 
 
 SERVICES = {
@@ -61,7 +74,8 @@ SERVICES = {
         turn=(1, 2, 3, 9, 10), wait="rt_hle_wait_alley"),
     "pace_room": Service(code=("TAX", "DEX", "BPL $1E41"), turn=(1, 2),
                          entry="rt_hle_pace_room", wait="rt_hle_wait_room"),
-    "pace_title": Service(code=("JSR $5777",), hook=True, wait="rt_hle_wait_title"),
+    "pace_title": Service(code=("JSR $5777",), hook=True, wait="rt_hle_wait_title",
+                          skip="rt_hle_skip_title"),
     "pace_fishbowl": Service(code=("DEX", "BNE $868D"), turn=(0, 1),
                              entry="rt_hle_pace_fishbowl", wait="rt_hle_wait_fishbowl"),
 }
@@ -69,7 +83,18 @@ SERVICES = {
 WAIT_ROW = {"rt_hle_wait_alley": 0, "rt_hle_wait_room": 1, "rt_hle_wait_title": 2,
             "rt_hle_wait_fishbowl": 3}
 ENTRIES = tuple(sorted({e for s in SERVICES.values()
-                        for e in (s.entry, s.wait, *(x[2] for x in s.subst)) if e}))
+                        for e in (s.entry, s.wait, s.skip, *(x[2] for x in s.subst)) if e}))
+
+# pace_title's idle passes, in the order they run from the hook: (text, branch taken). The
+# trigger up (STRIG0 not 0) branches over the edge test; held, TXA finds the last trigger held
+# too (else it is an edge, a start).
+_HEAD = (("JSR $5777", None), ("DEC $9913", None), ("BMI $577D", False), ("RTS", None),
+         ("LDX $9917", None), ("LDA $0284", None), ("STA $9917", None))
+_TAIL = (("LDA $0278", None), ("CMP #$0F", None), ("BNE $5767", False), ("STA $4D", None),
+         ("JSR $7486", None), ("LDA #$08", None), ("STA $D01F", None), ("LDA $D01F", None),
+         ("AND #$07", None), ("RTS", None), ("CMP #$07", None), ("BEQ $5726", True))
+TITLE_IDLE = {"up": _HEAD + (("BNE $5737", True),) + _TAIL,
+              "held": _HEAD + (("BNE $5737", False), ("TXA", None), ("BNE $574E", False)) + _TAIL}
 
 
 @dataclass
@@ -80,6 +105,7 @@ class Plan:
     # first -> (entry, d6, d7, exit); the other addresses of a replaced range -> skipped
     skipped: set[int] = field(default_factory=set)
     hooks: dict[int, str] = field(default_factory=dict)                   # addr -> wait entry
+    skips: dict[int, tuple[str, list[str]]] = field(default_factory=dict)  # addr -> entry, params
     ranges: list[tuple[int, int, str]] = field(default_factory=list)      # first, last, service
 
 
@@ -128,6 +154,12 @@ def plan(prog, n: str, rows: list[dict]) -> Plan:
             if first not in prog.leaders(n):
                 raise HleError(f"{where}: a hook needs a leader (the flags canonical)")
             out.hooks[first] = s.wait
+            if s.skip:
+                live = prog.tracked(n, first)
+                if live:
+                    raise HleError(f"{where}: flags {sorted(live)} are live at the hook, which "
+                                   f"the skip does not leave")
+                out.skips[first] = (s.skip, title_params(ins, first, where))
             continue
         last = image.addr(r["last"])
         if a - 1 != last:
@@ -155,3 +187,51 @@ def plan(prog, n: str, rows: list[dict]) -> Plan:
         out.hooks[ex] = s.wait
         out.ranges.append((first, last, r["service"]))
     return out
+
+
+def walk(ins, first: int, path, where: str) -> list:
+    """The instructions of one idle pass from `first`, checked against `path`: each its text,
+    a branch taken or not as the path says, JSR and RTS followed; the pass must end back at
+    `first`."""
+    pc, stack, out = first, [], []
+    for want, taken in path:
+        i = ins.get(pc)
+        if i is None or i.text() != want:
+            raise HleError(f"{where}: ${pc:04X} is {i.text() if i else 'not code'}, the idle "
+                           f"pass runs {want}")
+        out.append(i)
+        if i.mnem == "JSR":
+            stack.append(pc + 2)
+            pc = i.target
+        elif i.mnem == "RTS":
+            pc = stack.pop() + 1
+        elif taken is not None:
+            pc = i.target if taken else pc + i.size
+        else:
+            pc += i.size
+    if pc != first or stack:
+        raise HleError(f"{where}: the idle pass ends at ${pc:04X}, not back at ${first:04X}")
+    return out
+
+
+def title_params(ins, first: int, where: str) -> list[str]:
+    """rt_hle_skip_title's parameters (entries.s), from the verified idle passes: the guest
+    operands as d16(a6) offsets (a6 = guest + $8000), the stick's idle value (CMP), the console
+    keys' mask (AND, which CMP must equal: no key), both paths' counted cycles, CONSOL's latch
+    value, the second JSR's return address as it pushes it, and A as the pass leaves it."""
+    up = walk(ins, first, TITLE_IDLE["up"], where)
+    held = walk(ins, first, TITLE_IDLE["held"], where)
+    by = {i.text(): i for i in up}
+    if by["AND #$07"].operand != by["CMP #$07"].operand:
+        raise HleError(f"{where}: the console poll's mask and idle value differ")
+    off = [by[k].operand - 0x8000 for k in ("DEC $9913", "LDA $0284", "LDX $9917",
+                                            "LDA $0278", "STA $4D")]
+    cyc = [sum(base(i.mnem, i.mode) for i in p) for p in (up, held)]
+    ret = by["JSR $7486"].addr + 2
+    return [f"\tdc.w\t{', '.join(str(v) for v in off)}\t; counter, trigger, last, stick, $4D",
+            f"\tdc.w\t${by['CMP #$0F'].operand:02x}, ${by['AND #$07'].operand:02x}"
+            f"\t\t; the stick's idle value, the console keys' mask",
+            f"\tdc.w\t{cyc[0]}, {cyc[1]}\t\t; a pass's counted cycles: the trigger up, held",
+            f"\tdc.w\t${by['LDA #$08'].operand:02x}\t\t; CONSOL's latch",
+            f"\tdc.b\t${ret >> 8:02x}, ${ret & 0xFF:02x}\t\t; the return address pushed",
+            f"\tdc.w\t${by['CMP #$07'].operand:02x}\t\t; A after the pass"]

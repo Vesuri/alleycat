@@ -34,13 +34,13 @@ import sys
 
 FRAME = 29868           # guest cycles an NTSC frame (T16)
 
-# NAME SEED STATES: found by tools/amiga_tape_search.sh OUTDIR 1 24 3000 on the build of the
+# NAME SEED STATES: found by tools/amiga_tape_search.sh OUTDIR 1 60 3000 on the build of the
 # commit that set them (FS-UAE's deterministic mode, the search's states armed); each run ends
 # 30 vertical blanks after its last state
 ROUTE = [
-    ("r6", 6, ["play", "room-4", "oops"]),
-    ("r1", 1, ["play", "life-lost", "game-over", "title-again"]),
-    ("r18", 18, ["play", "life-lost", "game-over", "title-again"]),
+    ("r44", 44, ["play", "room-4", "oops"]),
+    ("r57", 57, ["play", "life-lost", "game-over", "title-again"]),
+    ("r36", 36, ["play", "life-lost", "game-over", "title-again"]),
 ]
 
 ROWS = ("alley", "room", "title", "fishbowl")   # the report's rows (clock.cpp kPaceRows)

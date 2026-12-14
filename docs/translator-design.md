@@ -594,7 +594,8 @@ models, which the row's range must hold, and its entries. At the range's first i
 `jsr rt_hle_<service>`; callers stay generated. A service may instead replace one access in the
 range by its own entry (`pace_alley`). A row may also be a **hook**: a call before the first instruction's own
 lowering, which replaces no code (`last` empty). The owner authorized the pacing rows of T16
-(O10): `pace_alley`, `pace_room`, the hook `pace_title` and `pace_fishbowl`.
+(O10): `pace_alley`, `pace_room`, the hook `pace_title` (with its skip of idle passes, T16) and
+`pace_fishbowl`.
 
 ### T16 Pacing and the timing surfaces (decided)
 
@@ -670,7 +671,18 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      random-347's fishbowl). The X turns' cycles, X and the flags as the loop leaves them, then
      the wait. Without it the fishbowl was an unpaced screen and ran at the 68000's own speed.
    - `pace_title`, at `$5726`: a wait at the pass head that replaces no code. This needs a new
-     T15 form, a hook that runs before an instruction's own lowering.
+     T15 form, a hook that runs before an instruction's own lowering. Before the wait check the
+     hook skips the title's idle passes (O10, owner 2026-12-13): the loop polls STRIG0, STICK0
+     and the console keys and takes an attract step every 81 passes, and idle passes are 93% of
+     its main code at the original's 13,892 a second. When the coming pass is idle (the attract
+     counter `$9913` 1–`$7F`, no trigger edge, the stick centred, no console key),
+     `rt_hle_skip_title` runs k passes at once: the counter less k, a pass's stores (`$9917`,
+     `$4D`, CONSOL's latch, the return address on the stack), A and X as the last pass leaves
+     them, and a5 k passes' counted cycles (73, or 77 with the trigger held; the translator
+     verifies both paths instruction by instruction and gives their sums, `hle.TITLE_IDLE`). k is
+     at most the counter and at most a3 − a5 over a pass's cycles: the passes whose guest time
+     real time had already reached at the last wait, so the skip never runs ahead of real time
+     and the next pass reads the inputs as they are. No 6502 flag is live at the hook.
    - **The wait** spins until real time reaches guest time. Real time is the VBI count plus
      VPOSR and VHPOSR's beam position. When guest time falls behind by more than one NTSC frame
      (the 68000 cannot keep up), the origin moves up, so the lag does not pile up into a later

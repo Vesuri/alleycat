@@ -589,9 +589,14 @@ class Program:
         the lines and the cold lines of the wait's call."""
         ck, pl = self.clock[n], self.hle[n]
         out, cold = [], []
+        if a in pl.skips:
+            entry, params = pl.skips[a]
+            out += [f"\tlea\t{lab}_skip(pc),a0", f"\tjsr\t{entry}"]
         if a in pl.hooks:
             out += ["\tcmpa.l\ta3,a5", f"\tbcc.w\t{lab}_wait", f"{lab}_back:"]
             cold += [f"{lab}_wait:", f"\tjsr\t{pl.hooks[a]}", f"\tbra.w\t{lab}_back"]
+        if a in pl.skips:
+            cold += ["\teven", f"{lab}_skip:"] + pl.skips[a][1]
         if a in ck.charge:
             out.append(f"\tlea\t{ck.charge[a]}(a5),a5")
         sub = pl.subst.get(a)

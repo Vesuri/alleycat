@@ -21,7 +21,16 @@ tests/pace_shim.cpp, RAM a guest RAM dump in the alley (the boot tape's `play` s
     a5 and C; the row counts one pass.
   - The hooks (`$5726`, and the alley's, rooms' and fishbowl's exits): from the hook's
     instruction to the next leader, with a3 above a5 the same registers and memory as without
-    the row, and no wait called; with a3 at or below a5, the wait called once.
+    the row, and no wait called; with a3 at or below a5, the wait called once. At `$5726` the
+    title's attract counter is 0 there, so that the skip runs no pass.
+  - `pace_title`'s skip (`rt_hle_skip_title`): the counter, the trigger, the last trigger, the
+    stick and the console keys at random around their idle values (every eighth case a trigger
+    edge, the rest idle), and a3 - a5 at random. The
+    row's program from `$5726` to its pass's call of `$5777` against k + 1 such calls of the
+    program without it, k the passes the skip should run (at most the counter, at most a3 - a5
+    over a pass's counted cycles, 0 unless the pass is idle): A, X, Y, S, a5 (a wait's fold
+    added back) and the 64 KB of memory, INTENA $C000 after; some cases must skip, some by
+    each bound. CONSOL's input is a byte of its own here (the inline model has it on its latch).
   - The wait entries themselves: d0, d1, d2-d4 and C kept, a5 0 after, a3 the limit
     rt_clock_wait returns, which got a5 and the row's number.
 - **The clock's C functions** against their definitions (LIB): `timeScale` exact against
@@ -62,10 +71,11 @@ from translator import chips, hle as H  # noqa: E402
 ENTRIES = REPO / "src/runtime/entries.s"
 CLOCK = REPO / "src/runtime/clock.cpp"
 DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_pace_fishbowl", "rt_hle_wait_alley",
-           "rt_hle_wait_room", "rt_hle_wait_title", "rt_hle_wait_fishbowl")
+           "rt_hle_wait_room", "rt_hle_wait_title", "rt_hle_wait_fishbowl", "rt_hle_skip_title")
 CALLS = ("rt_clock_alley", "rt_clock_wait", "rt_clock_spin")
 FRAME, LINE, POLY = 29868, 114, 131071
 PASSES = D.STATE + 0xC0
+CONSOL_IN = D.STATE + 0xE0      # rt_in_consol, apart from CONSOL's latch (the guest's $D01F)
 STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
 # clock.cpp's PaceStats (runtime.h), as pace_stats copies it: its per-row arrays kPaceRows long
 ROWS = len(H.WAIT_ROW)
@@ -74,6 +84,9 @@ ST_RATE_REAL = 4 * ROWS + 6
 ST_RATE_GUEST, ST_RATE_PASSES = ST_RATE_REAL + ROWS, ST_RATE_REAL + 2 * ROWS
 ST_WORDS = ST_RATE_REAL + 3 * ROWS + 1
 S = 0xF0
+# pace_title's idle pass (translator/hle.py TITLE_IDLE): the attract counter, the trigger
+# (STRIG0), the last trigger, the stick (STICK0)
+COUNTER, TRIG, LAST, STICK = 0x9913, 0x0284, 0x9917, 0x0278
 
 # --plant NAME: (where, old, new)
 PLANTS = {
@@ -88,6 +101,12 @@ PLANTS = {
                       "rt_passes+12,a0\t\t; a fishbowl pass (T16 point 7)\n\taddq.l\t#1,a0\n",
                       "rt_passes+12,a0\t\t; a fishbowl pass (T16 point 7)\n\taddq.l\t#2,a0\n"),
     "alley-turn": ("hle", None, None),
+    "skip-counter": ("asm", "\tcmp.w\td0,d7\n\tbls.s\t.m\n", "\tcmp.w\td0,d7\n\tbra.s\t.m\n"),
+    "skip-real": ("asm", "\tdivu.w\td2,d7\t\t\t; the passes real time has reached\n",
+                  "\tlsr.l\t#4,d7\n"),
+    "skip-x": ("asm", "\tcmpi.w\t#1,d7\n\tbeq.s\t.x\n", "\tcmpi.w\t#1,d7\n"),
+    "skip-edge": ("asm", "\tbne.w\t.out\t\t\t; pressed now, up before: an edge\n", ""),
+    "skip-cycles": ("hle", None, None),
 }
 
 
@@ -284,11 +303,20 @@ class Side:
         return other
 
     def run(self, entry: int, stops: set[int], regs: dict, mem: bytes, sr: int,
-            count: int = 200000) -> str | None:
+            count: int = 200000, hits: dict | None = None, consol: int = 7) -> str | None:
+        """hits: host addresses to stop at on their n-th arrival instead of their first."""
         c = self.c
         c.stubs = dict(self.base_stubs)
         for h in stops:
             c.stubs[h] = lambda core: True
+        for h, n in (hits or {}).items():
+            left = [n]
+
+            def arrive(core, left=left):
+                left[0] -= 1
+                return left[0] == 0
+            c.stubs[h] = arrive
+        c.e.write(CONSOL_IN, bytes([consol]))
         h66 = self.pg.host.get(("game", 0x66BA))
         if h66 is not None and h66 not in stops:
             c.stubs[h66] = lambda core: (self.calls.append(
@@ -454,12 +482,14 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
                 a3 = a5 - rng.randrange(0, a5) if due else a5 + 1 + rng.randrange(60000)
                 rg = regs(rng, rng.getrandbits(8), a5, a3)
                 sr = 0x2700 | rng.getrandbits(1) << 4
+                mem = bytearray(ram)
+                mem[COUNTER] = 0        # the title's skip runs no pass (its own cases, below)
                 out = []
                 for side in (hs, ps):
                     lib.set((0, 0), kal)
                     stops = {side.pg.host[g + (b,)] for b in leaders
                              if b != at and (g + (b,)) in side.pg.host}
-                    stop = side.run(side.pg.host[g + (at,)], stops, rg, ram, sr)
+                    stop = side.run(side.pg.host[g + (at,)], stops, rg, mem, sr)
                     out.append((stop, side.state(), list(side.waits)))
                 (s1, st1, w1), (s2, st2, w2) = out
                 name = f"hook ${at:04X} ({'due' if due else 'not due'})"
@@ -476,6 +506,7 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
                 if d:
                     ck.fail(f"{name}: " + "; ".join(d))
                 ck.count("hook cases")
+    title_skip(hs, ps, lib, ram, cases, rng, ck)
     # the wait entries
     for name in ("rt_hle_wait_alley", "rt_hle_wait_room", "rt_hle_wait_title",
                  "rt_hle_wait_fishbowl"):
@@ -516,6 +547,58 @@ def rows(hle_pg, plain_pg, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> 
             if d:
                 ck.fail(f"{name}: " + "; ".join(d))
             ck.count("wait entry cases")
+
+
+def title_skip(hs, ps, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> None:
+    """pace_title's skip against k + 1 translated passes (the docstring's cases)."""
+    g = ("game",)
+    ins = hs.pg.prog.cfgs["game"].insns
+    cyc = {k: sum(H.base(i.mnem, i.mode) for i in H.walk(ins, 0x5726, p, "test"))
+           for k, p in H.TITLE_IDLE.items()}
+    for k in range(cases):
+        v = rng.choice([0, 1, 2, 0x7F, 0x80, 0xFF] + [rng.randrange(1, 0x80)] * 6)
+        trig, last = rng.choice([1, 1, 0, rng.getrandbits(8)]), rng.choice([0, 1, 1])
+        stick = rng.choice([0x0F] * 5 + [0x0E, 0x07, rng.getrandbits(8)])
+        consol = rng.choice([7] * 5 + [6, 3, rng.getrandbits(8)])
+        a5 = rng.randrange(0, 60000)
+        d = rng.choice([0, -rng.randrange(1, 500), rng.randrange(1, 200),
+                        rng.randrange(1, 20000), rng.randrange(20000, 90000)])
+        if k % 8 == 0:      # a trigger edge (pressed, up before), all else idle: a start
+            v, trig, last, stick, consol = rng.randrange(1, 0x80), 0, 1, 0x0F, 7
+            d = rng.randrange(200, 20000)
+        a3 = (a5 + d) & 0xFFFFFFFF
+        idle = 1 <= v <= 0x7F and stick == 0x0F and consol & 7 == 7 and not (trig == 0 and last)
+        t = cyc["up" if trig else "held"]
+        want = min(v, min(d, 0xFFFF) // t) if idle and d > 0 else 0
+        mem = bytearray(ram)
+        mem[COUNTER], mem[TRIG], mem[LAST], mem[STICK] = v, trig, last, stick
+        rg = regs(rng, rng.getrandbits(8), a5, a3)
+        sr = 0x2700 | rng.getrandbits(1) << 4
+        hs.limit = 0xFFFFFF
+        lib.set((0, 0), k_of("kKTitle"))
+        s1 = hs.run(hs.pg.host[g + (0x5726,)], {hs.pg.host[g + (0x5777,)]}, rg, mem, sr,
+                    consol=consol)
+        st1, w1, intena = hs.state(), list(hs.waits), hs.c.read(D.INTENA, 2)
+        s2 = ps.run(ps.pg.host[g + (0x5726,)], set(), rg, mem, sr,
+                    hits={ps.pg.host[g + (0x5777,)]: want + 1}, consol=consol)
+        st2 = ps.state()
+        name = (f"pace_title skip counter=${v:02X} trigger=${trig:02X} last={last} "
+                f"stick=${stick:02X} consol=${consol:02X} a3-a5={d} (k={want})")
+        if s1 or s2:
+            ck.fail(f"{name}: stopped: row {s1}, loop {s2}")
+            continue
+        # a wait folds a5 into guest time: the row's a5 counts from 0 after it
+        st1["a5"] = (st1["a5"] + sum(w[0] for w in w1 if isinstance(w[0], int))) & 0xFFFFFFFF
+        bad = diff(st1, st2, ("A", "X", "Y", "a5", "S", "mem"))
+        if intena != b"\xc0\x00":
+            bad.append(f"INTENA ${intena.hex()} after")
+        if bad:
+            ck.fail(f"{name}: " + "; ".join(bad))
+        ck.count("title skip cases")
+        ck.count("title edge cases", trig == 0 and bool(last) and stick == 0x0F and consol == 7)
+        ck.count("title skips", bool(want))
+        ck.count("title skips to the counter", bool(want) and want == v)
+        ck.count("title skips to real time", bool(want) and want < v)
 
 
 def poly_bits() -> list[int]:
@@ -841,10 +924,14 @@ def main(argv=None) -> int:
         ctx = patched(H.SERVICES, "pace_alley",
                                  H.Service(code=s.code, subst=s.subst, turn=s.turn[:-1],
                                            wait=s.wait))
+    if a.plant == "skip-cycles":        # the held path counted as the trigger up
+        ctx = patched(H.TITLE_IDLE, "held", H.TITLE_IDLE["up"])
     text = runtime_text(a.plant)
     with ctx:
-        hle_pg = B.Program(a.capdir, a.tmp, hle=True, extra=text, defined=DEFINED, calls=CALLS)
-    plain_pg = B.Program(a.capdir, a.tmp, hle=False, extra=text, defined=DEFINED, calls=CALLS)
+        hle_pg = B.Program(a.capdir, a.tmp, hle=True, extra=text, defined=DEFINED, calls=CALLS,
+                           inline={"rt_in_consol": CONSOL_IN})
+    plain_pg = B.Program(a.capdir, a.tmp, hle=False, extra=text, defined=DEFINED, calls=CALLS,
+                         inline={"rt_in_consol": CONSOL_IN})
     ck = Check()
     for x in (0x560F, 0x1E44, 0x5726):
         print(f"pace: flags live at ${x:04X}: {' '.join(live(plain_pg, x)) or 'none'}")
@@ -855,6 +942,8 @@ def main(argv=None) -> int:
     n = ck.n
     print("pace: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items()) if k != "bad"))
     need = ("alley cases", "alley cases calling $66BA", "room cases", "hook cases",
+            "title skip cases", "title edge cases", "title skips", "title skips to the counter",
+            "title skips to real time",
             "wait entry cases", "scale cases", "random and vcount cases", "wsync cases", "pm write cases",
             "collision entry cases", "collision fold cases", "wait cases", "policy cases",
             "rate cases")
