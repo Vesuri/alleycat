@@ -5,7 +5,7 @@
 # $dumpdir/<state>.bin, a path relative to amiga/. Then it runs to the first return from the
 # game's frame wait ($7343, the RTS after RTCLOK+2 changed) and records the vertical blanks and
 # RTCLOK (ALLEYCAT_RUN). There it dumps the presenter's copper list on show, its planes and its
-# sprite blocks to $dumpdir/present-loading-copper.bin, -planes.bin and -sprites.bin, with their
+# sprite blocks to $dumpdir/present-loading-copper.bin, -planes.bin, -own.bin and -sprites.bin, with their
 # chip addresses (ALLEYCAT_PRESENT). From the title's first console poll ($748B) it breaks at each VBI
 # (rt_vbi_service) and dumps the guest memory to present-title-ram.bin; the title's copper list
 # and planes are dumped at the first VBI, from the sixth on, whose presenter converted nothing
@@ -26,17 +26,21 @@ define alleycat_state
 end
 
 # the presenter (runtime.h, present.cpp asserts the offsets): PresentTarget's listPlanesChip[3]
-# at 16, copperChip[3] at 40 and spritesChip[3] at 64 (8 blocks of 484 words each), the list's
-# planes 3 x kPresentPlane bytes (30,240); PresentStats' frames at 0, converted at 4, dlis at 10 and shown at 18; the list's DLI scanlines to
+# at 16 (each list's own planes, 3 x ownLines x 42 bytes), copperChip[3] at 40, spritesChip[3] at
+# 64 (8 blocks of 484 words each), planesChip at 76 (the converted planes, 3 x kPresentPlane
+# bytes, 30,240, which the lists show on the direct path, O19) and ownLines at 80; PresentStats' frames at 0, converted at 4, dlis at 10 and shown at 18; the list's DLI scanlines to
 # present-<name>-dlicount.bin and -dlilines.bin
 define alleycat_present
   set $shown = *(unsigned short *)((char *)&g_presentStats + 18)
   set $cop = *(unsigned int *)((char *)&g_present + 40 + 4 * $shown)
-  set $planes = *(unsigned int *)((char *)&g_present + 16 + 4 * $shown)
+  set $planes = *(unsigned int *)((char *)&g_present + 76)
+  set $own = *(unsigned int *)((char *)&g_present + 16 + 4 * $shown)
   set $spr = *(unsigned int *)((char *)&g_present + 64 + 4 * $shown)
-  printf "ALLEYCAT_PRESENT %s copper=%u planes=%u sprites=%u frames=%u converted=%u requests=%u dlis=%u vblanks=%u\n", $arg0, $cop, $planes, $spr, *(unsigned int *)&g_presentStats, *(unsigned int *)((char *)&g_presentStats + 4), *(unsigned short *)((char *)&g_presentStats + 10), *(unsigned int *)&g_dliCount + *(unsigned int *)&g_dliEvaluated, *(unsigned int *)&g_vbiCount
+  set $ownsize = 126 * *(unsigned short *)((char *)&g_present + 80)
+  printf "ALLEYCAT_PRESENT %s copper=%u planes=%u own=%u sprites=%u frames=%u converted=%u requests=%u dlis=%u vblanks=%u\n", $arg0, $cop, $planes, $own, $spr, *(unsigned int *)&g_presentStats, *(unsigned int *)((char *)&g_presentStats + 4), *(unsigned short *)((char *)&g_presentStats + 10), *(unsigned int *)&g_dliCount + *(unsigned int *)&g_dliEvaluated, *(unsigned int *)&g_vbiCount
   eval "dump binary memory %s/present-%s-copper.bin %u %u", $dumpdir, $arg0, $cop, $cop + 8192
   eval "dump binary memory %s/present-%s-planes.bin %u %u", $dumpdir, $arg0, $planes, $planes + 30240
+  eval "dump binary memory %s/present-%s-own.bin %u %u", $dumpdir, $arg0, $own, $own + $ownsize
   eval "dump binary memory %s/present-%s-sprites.bin %u %u", $dumpdir, $arg0, $spr, $spr + 7744
   # the list's DLI scanlines (present.cpp s_listDlis, s_listDli): its count, then 32 lines
   set $dl = (char *)&'(anonymous namespace)::s_listDli' + 32 * $shown

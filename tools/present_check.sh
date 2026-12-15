@@ -84,14 +84,20 @@ for t in $TAPES; do
 done
 
 # the checks against atari800, in order: present-loading and present-title, then each tape's pm
-# states; each present_diff.py followed by its run's dli_timing.py
-checks=$((2 + 2 * $(echo $TAPES | wc -w)))
+# states, each present_diff.py followed by its run's dli_timing.py; then on the copy path (O19,
+# the shim's PRESENT_COPY=1) present-loading and present-title, and the keys tape's pm-keys, whose
+# alley has HSCROL lines
+checks=$((4 + 2 * $(echo $TAPES | wc -w)))
 run_check() { # K LIB [options]: check K of 0 .. checks - 1
 	local k="$1" lib="$2" i=2 t tape rest
 	shift 2
 	case $k in
 	0) python3 tests/present_diff.py "$lib" "$ref" present-loading present-title --gen="$img" "$@"; return ;;
 	1) python3 tests/dli_timing.py "$lib" "$ref" --gen="$img" "$@"; return ;;
+	$((checks - 2))) PRESENT_COPY=1 python3 tests/present_diff.py "$lib" "$ref" present-loading \
+		present-title --gen="$img" "$@"; return ;;
+	$((checks - 1))) PRESENT_COPY=1 python3 tests/present_diff.py "$lib" "$out/ref-keys" pm-keys \
+		--gen="$img" "$@"; return ;;
 	esac
 	for t in $TAPES; do
 		tape="${t%%:*}"; rest="${t#*:}"
@@ -249,7 +255,11 @@ PY
 	fi
 }
 plant() { job "plant-$1" plant_run "$@"; }
+plant own-planes 's_own[in.line + r - kPresentFirst] = ++s_nown;' '(void)++s_nown;'
+plant own-switch '            s_switchAt[s_nswitch++] = (uint8_t)(s + kPresentFirst);' '            s_switchAt[s_nswitch++] = (uint8_t)(s + kPresentFirst + 1);'
+plant own-gen '        s_ownGen++;' '        (void)0;'
 plant list-planes '        stale[k] = 0;' '        s_planesStale[0][k] = s_planesStale[1][k] = s_planesStale[2][k] = 0;'
+plant copy-all '            s_own[s] = ++s_nown;' '            (void)0;'
 plant pm-snap 's_pmBase = s_pmSnap;' 's_pmBase = rt_guest + 0xA000;'
 plant pm-snap-marks 'marks[k >> 1] = 0xFF;' '(void)marks;'
 plant pm-live-marks 'p[k] = 0xFFFFFFFF;' 'p[k] = 0;'

@@ -48,7 +48,7 @@ import copper_decode  # noqa: E402
 import present_diff  # noqa: E402
 
 W, H = copper_decode.W, copper_decode.H
-RECORD = re.compile(r"^ALLEYCAT_PRESENT (\S+) copper=(\d+) planes=(\d+) sprites=(\d+) frames=(\d+) "
+RECORD = re.compile(r"^ALLEYCAT_PRESENT (\S+) copper=(\d+) planes=(\d+) own=(\d+) sprites=(\d+) frames=(\d+) "
                     r"converted=(\d+) requests=(\d+) dlis=(\d+) vblanks=(\d+)$")
 SABOTAGES = ("shift", "colour", "dli", "sprite")
 PYLIB = os.environ.get("AMIGA_PYLIB", os.path.expanduser("~/.local/share/amiga/pylib"))
@@ -58,12 +58,15 @@ TITLE_FRAMES = range(1313, 1361)
 def decode(amigadir, name, rec):
     cop = open(os.path.join(amigadir, f"present-{name}-copper.bin"), "rb").read()
     planes = open(os.path.join(amigadir, f"present-{name}-planes.bin"), "rb").read()
+    own = open(os.path.join(amigadir, f"present-{name}-own.bin"), "rb").read()
     sprites = open(os.path.join(amigadir, f"present-{name}-sprites.bin"), "rb").read()
-    cc, pc, sc = rec["copper"], rec["planes"], rec["sprites"]
+    cc, pc, oc, sc = rec["copper"], rec["planes"], rec["own"], rec["sprites"]
 
     def read(a, n):
         if pc <= a and a + n <= pc + len(planes):
             return planes[a - pc:a - pc + n]
+        if oc <= a and a + n <= oc + len(own):
+            return own[a - oc:a - oc + n]
         if sc <= a and a + n <= sc + len(sprites):
             return sprites[a - sc:a - sc + n]
         if cc <= a and a + n <= cc + len(cop):
@@ -289,7 +292,7 @@ def main():
         m = RECORD.match(ln.strip())
         if m:
             recs[m.group(1)] = {k: int(m.group(i + 2)) for i, k in enumerate(
-                ("copper", "planes", "sprites", "frames", "converted", "requests", "dlis", "vblanks"))}
+                ("copper", "planes", "own", "sprites", "frames", "converted", "requests", "dlis", "vblanks"))}
     if set(recs) != {"loading", "title"}:
         print(f"amiga_present_check: FAIL the probe recorded {sorted(recs)}, not loading and title")
         return 1

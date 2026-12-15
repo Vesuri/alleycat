@@ -365,21 +365,25 @@ class Tape:
         return True
 
     def dump_list(self, name: str, d: str) -> int:
-        """The copper list on show, its planes and sprite blocks to DIR/present-NAME-*.bin, and
+        """The copper list on show, the converted planes, its own planes and its sprite blocks
+        to DIR/present-NAME-*.bin, and
         the record; returns the list's index."""
         g = self.g
         stats = "((char *)&g_presentStats)"
         shown = g.value(f"*(unsigned short *)({stats} + 18)")
         cop = g.value(f"*(unsigned int *)((char *)&g_present + 40 + 4 * {shown})") & 0xFFFFFFFF
-        planes = g.value(f"*(unsigned int *)((char *)&g_present + 16 + 4 * {shown})") & 0xFFFFFFFF
+        planes = g.value("*(unsigned int *)((char *)&g_present + 76)") & 0xFFFFFFFF
+        own = g.value(f"*(unsigned int *)((char *)&g_present + 16 + 4 * {shown})") & 0xFFFFFFFF
         spr = g.value(f"*(unsigned int *)((char *)&g_present + 64 + 4 * {shown})") & 0xFFFFFFFF
+        own_size = 3 * 42 * (g.value("*(unsigned short *)((char *)&g_present + 80)") & 0xFFFF)
         rec = {k: g.value(e) & 0xFFFFFFFF for k, e in (
             ("frames", f"*(unsigned int *){stats}"), ("converted", f"*(unsigned int *)({stats} + 4)"),
             ("requests", f"*(unsigned short *)({stats} + 10)"),
             ("dlis", "(g_dliCount + g_dliEvaluated)"), ("vblanks", "g_vbiCount"))}
-        self.log(f"ALLEYCAT_PRESENT {name} copper={cop} planes={planes} sprites={spr} "
+        self.log(f"ALLEYCAT_PRESENT {name} copper={cop} planes={planes} own={own} sprites={spr} "
                  + " ".join(f"{k}={v}" for k, v in rec.items()))
-        for part, a, n in (("copper", cop, 8192), ("planes", planes, 30240), ("sprites", spr, 7744)):
+        for part, a, n in (("copper", cop, 8192), ("planes", planes, 30240), ("own", own, own_size),
+                           ("sprites", spr, 7744)):
             g.cmd(f"dump binary memory {d}/present-{name}-{part}.bin {a} {a + n}")
         return shown
 

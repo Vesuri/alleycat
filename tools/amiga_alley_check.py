@@ -68,7 +68,7 @@ def main():
         m = A.RECORD.match(ln.strip())
         if m:
             recs[m.group(1)] = {k: int(m.group(i + 2)) for i, k in enumerate(
-                ("copper", "planes", "sprites", "frames", "converted", "requests", "dlis", "vblanks"))}
+                ("copper", "planes", "own", "sprites", "frames", "converted", "requests", "dlis", "vblanks"))}
     if set(recs) != {"alley", "alley-video"}:
         print(f"amiga_alley_check: FAIL the tape recorded {sorted(recs)}, not alley and alley-video")
         return 1

@@ -51,11 +51,13 @@ A500's own checks and speed are item 25's.
       VBI through inline chip accesses, 14,300 cycles a field to 2,640 (the plan's 1,500 not
       reached: the rest is the C of about a hundred accesses; lower takes assembly, or the
       shadows whose values never change written once, if `make survey` shows the game never
-      writes them).
-      3. One set of planes on a screen without an HSCROL band (O19): the title converts into
-         the planes on show and copies none; the alley keeps each list's planes, copied by
-         `movem`. Checks: `make test-present`, `make test-amiga`. Expected: the title's 79,000
-         cycles a build of copies gone.
+      writes them). Step 3 done (O19): without fast memory the planes on show are the
+      converted ones, with each list's own only on the HSCROL lines (64 slots, so the A500's
+      chip memory fits); with fast memory the conversions write it and the lists copy, as
+      before (a conversion into chip memory dropped cycles on the 68030). `make profile`'s
+      title: `copyPlanes` gone, the presenter 78,100 cycles a field, 21 frames presented, 64
+      dropped, 31 attract steps (the window falls on another stretch of the title on each
+      build).
       4. The copper template (O14):
          - first T17's revision in [translator design](translator-design.md): the structure's
            key (DLIST, the display list's bytes, marked by stores as the screen's are, the
@@ -101,10 +103,15 @@ A500's own checks and speed are item 25's.
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
       test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
-    - `make test-route`'s alley drops 1,401 cycles once on the `a1200-030` setup, at the 3,404th
-      vertical blank, about 50 frames before the dog catches the cat walking against the bins
-      ([runtime](runtime.md), "Route"). What runs in that frame is not known yet. Accept: the
-      route with no cycle dropped.
+    - `make test-route`'s alley drops cycles on the `a1200-030` setup: 143 in one frame and
+      16,861 in one 25 frames later, after the first life lost, the cat back on the ground
+      ([runtime](runtime.md), "Route"); before O19's planes, 1,401 once on another course. What
+      runs in those frames is not known yet. Accept: the route with no cycle dropped.
+    - `make test-input`'s alley calls `$66BA` 0.87 and 0.85 times a frame (two runs of one
+      build) against the reference's 1.08, outside the 15% tolerance, with no cycle dropped;
+      1.04 before O19's planes. The calls follow the delay loop's VCOUNT phase, which follows
+      the load (INFERRED); not known whether a phase or a fidelity difference. Accept: within
+      the tolerance, or the check measuring what the original's pacing decides.
     - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
       vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
       about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after

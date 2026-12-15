@@ -5,6 +5,7 @@
 // Amiga's.
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "runtime.h"
@@ -17,7 +18,7 @@ extern "C" uint8_t rt_dirty[0x2000];
 extern "C" uint8_t rt_pm_dirty;
 alignas(4) uint8_t rt_dirty[0x2000];
 
-static uint8_t s_planes[3 * kPresentPlane];
+alignas(4) static uint8_t s_planes[3 * kPresentPlane];
 alignas(4) static uint8_t s_listPlanes[kPresentLists][3 * kPresentPlane];
 static uint16_t s_copper[kPresentLists][kPresentCopperWords];
 static uint16_t s_sprites[kPresentLists][kPresentSprites * kPresentSpriteWords];
@@ -29,13 +30,31 @@ void keepDone(uint16_t) {}
 
 extern "C" {
 // the stand-in chip addresses
-extern const uint32_t present_planes_chip[kPresentLists] = {0x40000, 0x48000, 0x50000};
+// the lists' own planes, and the planes the conversions write. The direct path (O19): the first
+// list's own in another 64K page than theirs (the copper sets the pointers' high words where they
+// change). The copy path (PRESENT_COPY=1 in the environment): own planes of every line, and the
+// converted planes at a fast-memory address, which no copper list may point at.
+uint32_t present_planes_chip[kPresentLists] = {0x4E000, 0x50000, 0x52000};
+uint32_t present_converted_chip = 0x58000;
+uint32_t present_own_plane = kPresentOwnPlane;
+uint32_t present_copy = 0;
 extern const uint32_t present_copper_chip[kPresentLists] = {0x10000, 0x14000, 0x18000};
 extern const uint32_t present_sprites_chip[kPresentLists] = {0x30000, 0x34000, 0x38000};
 
 void present_init()
 {
+    const char* copy = getenv("PRESENT_COPY");
+    present_copy = copy && copy[0] == '1';
+    g_present.ownLines = present_copy ? kPresentLines : kPresentOwnLines;
+    present_own_plane = (uint32_t)g_present.ownLines * kPresentBytes;
+    if (present_copy) {
+        const uint32_t own[kPresentLists] = {0x40000, 0x48000, 0x50000};
+        for (int i = 0; i < kPresentLists; i++)
+            present_planes_chip[i] = own[i];
+        present_converted_chip = 0x200000;
+    }
     g_present.planes = s_planes;
+    g_present.planesChip = present_converted_chip;
     for (int i = 0; i < kPresentLists; i++) {
         g_present.listPlanes[i] = s_listPlanes[i];
         g_present.listPlanesChip[i] = present_planes_chip[i];
@@ -171,6 +190,7 @@ void present_placed(uint32_t* out)
     out[2] = g_presentStats.placedFrames;
 }
 const uint8_t* present_planes(int list) { return s_listPlanes[list]; }
+const uint8_t* present_converted() { return s_planes; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }
 const uint16_t* present_sprites(int list) { return s_sprites[list]; }
 // frames, converted, changes, dlis, copper words of list 0 and 1, recoloured, unchanged, sprite

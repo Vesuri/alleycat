@@ -373,6 +373,11 @@ const uint16_t kPresentTopPal = 44, kPresentTopNtsc = 22;
 extern uint16_t g_presentTop;
 const int kPresentBytes = 42;
 const int kPresentPlane = kPresentLines * kPresentBytes;
+// A copper list's own planes on the direct path (O19): the slots of its frame's HSCROL lines, in
+// order, packed, at most this many (MEASURED: at most 48 on the reference frame states, the
+// alley's clotheslines); more is a stop. On the copy path they hold every slot.
+const int kPresentOwnLines = 64;
+const int kPresentOwnPlane = kPresentOwnLines * kPresentBytes;
 // The colours the copper sets: 0 COLBK, 1-4 COLPF0-3, 5 mode 2's foreground (the playfield's
 // COLOR00-05), then the sprites' (present.cpp's kColourReg): 6 COLPM0 and 7 COLPM1 (sprites 0
 // and 1), 8 COLPM2 and 9 COLPM3 (sprites 2 and 3), 10, 11, 13 and 14 the missiles' (sprites 4-7),
@@ -391,9 +396,13 @@ const int kPresentSprites = 8;
 const int kPresentSpriteWords = 2 + 2 * kPresentLines + 2;
 // Main code's HPOS and SIZE writes a frame holds (MEASURED: at most 104, random-121).
 const int kPresentPmWrites = 255;
-// Where the presenter writes: the planes it converts into (three of kPresentPlane bytes,
-// contiguous, any memory), each copper list's own planes (the same, which the list shows), the
-// copper lists and their sprites, with their chip addresses (the platform's).
+// Where the presenter writes (O19): the planes it converts into (three of kPresentPlane bytes,
+// contiguous); each copper list's own planes (three of ownLines x kPresentBytes); the copper
+// lists and their sprites, chip memory; with their chip addresses (the platform's). On the direct
+// path (ownLines kPresentOwnLines, a machine without fast memory) the converted planes are chip
+// memory and every list shows them but on its HSCROL lines, which its own planes hold. On the copy
+// path (ownLines kPresentLines, the converted planes in fast memory) a list shows only its own
+// planes, every slot in place, and planesChip is no chip address.
 struct PresentTarget {
     uint8_t* planes;
     uint8_t* listPlanes[kPresentLists];
@@ -402,6 +411,8 @@ struct PresentTarget {
     uint32_t copperChip[kPresentLists];
     uint16_t* sprites[kPresentLists];   // kPresentSprites blocks of kPresentSpriteWords each
     uint32_t spritesChip[kPresentLists];
+    uint32_t planesChip;
+    uint16_t ownLines;
 };
 extern PresentTarget g_present;
 // An HPOS or SIZE write by main code, taking effect from scanline `line`.

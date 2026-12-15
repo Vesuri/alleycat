@@ -596,10 +596,23 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   apart, and an Amiga frame that ended between them showed one player new and the other old.
   With no wait since, guest memory, which is newer (every PM page marked when the last build
   read the wait's). More is a stop.
-- **The display:** three lowres bitplanes, each copper list its own (the conversions write
-  planes of their own in any memory, and a list built takes the slots converted since its last
-  build, `copyPlanes`, before it shows, so the planes on show are never written: the scrolled
-  bytes and BPLCON1's delay change together, at the vertical blank), one 42-byte slot per Atari scanline 8–247 at Amiga
+- **The display:** three lowres bitplanes (O19). `displayAlloc` picks a path. **The direct
+  path**, where there is no fast memory off the chip bus (the A500, whose slow memory at
+  `$C00000` Exec lists as fast), or where the copy path's chip memory does not fit: the
+  conversions write planes in chip memory, every list shows them, and a conversion changes them
+  on show, as the Atari shows a stored byte at its line's next fetch, but on the frame's HSCROL
+  lines: there the copper points the planes at the list's own (`kPresentOwnLines`, 64 slots,
+  the HSCROL lines' slots packed in order; more is a stop), which take the slots converted
+  since that list last took them, or every one after a walk that moved them (`copyPlanes`),
+  before it shows, so they are never written on show: the scrolled bytes and BPLCON1's delay
+  change together, at the vertical blank. The pointers change at the WAIT of the lines where
+  the HSCROL slots begin and end, before the line's other MOVEs (their high words only where
+  they differ). **The copy path**, with fast memory: the conversions write fast memory, and
+  each list shows only its own planes, every slot in place (`PresentTarget.ownLines` 240), which
+  take the slots converted since that list last took them. On the 68030 a conversion into chip
+  memory costs more than the copies: `make test-input`'s four tapes on the `a1200-030` setup
+  dropped 1,944–4,522 cycles each with the planes in chip memory, and none with them in fast
+  memory or with the copy path (MEASURED, 2026-12-14). One 42-byte slot per Atari scanline 8–247 at Amiga
   line top + s − 8 (the top 44 on PAL; 22 on NTSC, whose frame's last line, 262, does not show:
   every reference frame state shows nothing on scanlines 8–30, and sprite DMA has its control
   words by line 20) covering frame x 24–359 (atari800's frame holds 0 outside it, MEASURED), a
@@ -802,6 +815,12 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    the playfield over a player changed to the background, marked alone, shows the player and
    equals a fresh build, as does the same change built into another list and the frame then
    recoloured into the first, its planes and sprites (at least one frame a run that has one).
+   On the direct path the copper list shows the converted planes, and its own on the HSCROL
+   lines; on the copy path (the shim's `PRESENT_COPY=1`: present-loading, present-title and
+   pm-keys, whose alley has HSCROL lines) only its own. On a frame with an HSCROL line a screen
+   byte changed and built into another list, then the frame recoloured into the first, equals
+   the recoloured frame presented from scratch, and so does the frame with HSCROL set on the
+   line above an HSCROL line.
    The pacing waits' PM memory: after a wait, the sprites show PM memory as the wait found it,
    the stores since left out; with no wait since the last build, guest memory; the changes
    between two waits, and the stores left out once a build reads guest memory again, rebuild
@@ -870,10 +889,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
-6. Fifty-seven plants, each of which must fail: the kept screen bytes not read, and not marked
+6. Sixty-seven plants, each of which must fail: the kept screen bytes not read, and not marked
    again where memory differs, a screen store's keep of lines not yet fetched, a byte's unkept
    line not found (`presentScreenShown`); a list's planes left stale by another list's
-   copy, the waits' PM memory not read, its changes not marked, and the stores left out not
+   copy, no own planes on the HSCROL lines, the pointers' change a line late, a walk that moves the own planes not counted, the copy path's
+   slots not every line's, the waits' PM memory not read, its changes not marked, and the stores left out not
    marked back on guest memory; mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour
    change taken for none, the bands split again only on a walk, a repeated colour band split
@@ -1246,10 +1266,11 @@ on its own gdb port, and then `tools/amiga_input_check.py`:
    gives the alley's passes and `$66BA` calls a frame over its alley frames, play to pause; the
    keys run's `rate` line gives the target's over the real time's NTSC frames. The alley must
    drop no cycles (the load under 100%), the passes come within 5% and the `$66BA` calls within
-   15%. MEASURED over 204 frames on both: 21.76 passes a frame against 20.84 (+4.4%), 1.04
-   `$66BA` calls against 1.08 (−4.0%); 0.83 (−23.5%, a fail) on the builds between the shared
-   FS-UAE and Unicorn rebuilds of 2026-12-08 and 09 and the OS VBI's inline accesses. The
-   calls follow where in a frame the delay loop reads
+   15%. MEASURED over 204 frames on both, two runs of one build: no cycle dropped, 21.31 and
+   21.53 passes a frame against 20.84 (+2.3%, +3.3%), 0.87 and 0.85 `$66BA` calls against 1.08
+   (−19.4%, −21.2%), a fail (item 25); 1.04 (−4.0%) on the build before O19's planes, 0.83 on
+   the builds between the shared FS-UAE and Unicorn rebuilds of 2026-12-08 and 09 and the OS
+   VBI's inline accesses. The calls follow where in a frame the delay loop reads
    VCOUNT `$41`, and the target's VCOUNT phase is not the Atari's (T16 point 4; INFERRED as the
    cause). The plant scales the passes by 1.1 and fails.
 
@@ -1292,17 +1313,18 @@ guest's memory between frames does not change the course).
 
 1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
    program's failure, a goal missed with neither the driver's, its record saying where.
-   MEASURED: room 1, Oops!, a life lost, game over and the title again at the 1,397th, 2,072nd,
-   3,456th, 4,923rd and 5,053rd vertical blanks; 252 seconds.
+   MEASURED: room 4, Oops!, a life lost, game over and the title again at the 557th, 828th,
+   2,191st, 4,293rd and 4,428th vertical blanks.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
-   real time) and the cycles dropped, which must be none. MEASURED: ahead at 86.2% of the
-   alley's waits, 93.5% of the rooms' and 2.2% of the title's: the title's skip runs its idle
+   real time) and the cycles dropped, which must be none. MEASURED: ahead at 88.7% of the
+   alley's waits, 93.5% of the rooms' and 2.5% of the title's: the title's skip runs its idle
    passes only up to real time, so its waits find guest time at real time. The alley dropped
-   1,401 cycles once, at the 3,404th vertical blank, the cat walking against the bins at x 44
-   about 50 frames before the dog caught it, and nowhere else (the driver logs the alley's
-   dropped cycles at every frame), so the speed verdict fails: item 25.
+   143 cycles in one frame and 16,861 in another 25 frames later, the driver's 2,065th and
+   2,090th, after the first life lost, the cat back on the ground walking at x 193–209, and
+   nowhere else (the driver logs the alley's dropped cycles at every frame), so the speed
+   verdict fails: item 25.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the alley 19.84 over 3,979 frames, room 1 17.47 over 650;
+   beside the reference's. MEASURED: the alley 20.59 over 3,764 frames, room 4 17.13 over 254;
    the reference's rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
    budget`). The rooms' work differs by room and by what happens in them, so these are not a
    matched workload and carry no tolerance; the alley's matched figure is `make test-input`'s.

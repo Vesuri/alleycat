@@ -30,6 +30,12 @@ and missiles as GTIA drew them, with the objects on each colour clock):
    fifth player the missiles as one class; under a double-width player's half the objects GTIA
    draws under it that the presenter clears, pm_compare). A copper line may
    hold no more than MOVE_BUDGET MOVEs after its WAIT in the display.
+   On the direct path the copper list shows the converted planes, and its own on the HSCROL
+   lines; on the copy path (the shim's PRESENT_COPY=1) only its own (O19). On a frame
+   with an HSCROL line a screen byte changed and built into another list,
+   then the frame recoloured into the first, equals the recoloured frame presented from scratch,
+   and so does the frame with HSCROL set on the line above an HSCROL line, which moves those
+   below in the own planes (own_planes_check).
 5. The marks (T9): a second frame with no marks converts nothing and builds nothing; a marked
    screen byte or glyph converts again the slots that show it, and the frame equals one
    presented from scratch.
@@ -346,6 +352,7 @@ class Lib:
         L.present_init()
         L.present_frame.restype = ctypes.c_char_p
         L.present_planes.restype = ctypes.POINTER(ctypes.c_uint8)
+        L.present_converted.restype = ctypes.POINTER(ctypes.c_uint8)
         L.present_copper.restype = ctypes.POINTER(ctypes.c_uint16)
         L.present_marked.restype = ctypes.c_uint8
         L.present_sprites.restype = ctypes.POINTER(ctypes.c_uint16)
@@ -353,6 +360,9 @@ class Lib:
         self.planes_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_planes_chip"))
         self.copper_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_copper_chip"))
         self.sprites_chip = list((ctypes.c_uint32 * 3).in_dll(L, "present_sprites_chip"))
+        self.converted_chip = ctypes.c_uint32.in_dll(L, "present_converted_chip").value
+        self.own_plane = ctypes.c_uint32.in_dll(L, "present_own_plane").value
+        self.copy = bool(ctypes.c_uint32.in_dll(L, "present_copy").value)
 
     def present(self, ram, inp, mark_all, list_=0):
         buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(ram)
@@ -393,17 +403,30 @@ class Lib:
         return res
 
     def reader(self, list_=0):
-        planes = bytes(self.L.present_planes(list_)[0:3 * PLANE])
+        planes = bytes(self.L.present_planes(list_)[0:3 * self.own_plane])
+        conv = bytes(self.L.present_converted()[0:3 * PLANE])
         cop = words_bytes(self.L.present_copper(list_), 4096)
         spr = words_bytes(self.L.present_sprites(list_), 8 * SPRITE_WORDS)
         pc, cc, sc = self.planes_chip[list_], self.copper_chip[list_], self.sprites_chip[list_]
 
         def read(a, n):
-            for base, mem in ((pc, planes), (cc, cop), (sc, spr)):
+            for base, mem in ((pc, planes), (self.converted_chip, conv), (cc, cop), (sc, spr)):
                 if base <= a and a + n <= base + len(mem):
                     return mem[a - base:a - base + n]
             raise copper_decode.DecodeError(f"a read of ${a:06X} outside the presenter's memory")
         return read, cc
+
+    def shown_planes(self, list_=0):
+        """Each address list_'s copper list points BPL1PT at, in order (after each MOVE of
+        BPL1PTL, with the last BPL1PTH)."""
+        cop = self.L.present_copper(list_)
+        hi, out = 0, []
+        for i in range(0, self.stats()[4], 2):
+            if cop[i] == 0x00E0:
+                hi = cop[i + 1]
+            elif cop[i] == 0x00E2:
+                out.append(hi << 16 | cop[i + 1])
+        return out
 
     def decode(self, list_=0):
         read, start = self.reader(list_)
@@ -528,6 +551,7 @@ def main():
     masked, unmasked = [0], [0]
     snapped = [0]
     vscrolled = [0]
+    owned = [0]
     trace = (dli_trace.load(refdir), dli_trace.writes(refdir)[0], dli_trace.starts(refdir))
     state_inputs.gen = dli_gen.from_args(argv)
     for state in args[2:]:
@@ -545,6 +569,22 @@ def main():
             failures.append(f"{state}: the presenter stopped: {why}")
             continue
         st = lib.stats()
+        # O19: on the direct path the converted planes on show, the list's own on the HSCROL
+        # lines; on the copy path only the list's own
+        scrolled = has_hscrol(ram, inp.top)
+        own = lib.planes_chip[0]
+        pts = lib.shown_planes(0)
+        n_own = sum(own <= a < own + lib.own_plane for a in pts)
+        n_conv = sum(lib.converted_chip <= a < lib.converted_chip + PLANE for a in pts)
+        if lib.copy:
+            bad_pts = n_conv or n_own != len(pts) or not n_own
+        else:
+            bad_pts = n_own + n_conv != len(pts) or not n_conv or bool(n_own) != scrolled
+        if bad_pts:
+            failures.append(f"{state}: the copper list points the planes at "
+                            f"{[f'${a:06X}' for a in pts]}: {n_conv} into the converted planes, "
+                            f"{n_own} into its own, with{'' if scrolled else ' no'} HSCROL line"
+                            f"{' (the copy path)' if lib.copy else ''}")
         _, _, coper, _ = lib.decode()
         bad_b, bad_c, n, rows = compare(lib, ref, None, pal, state)
         total += n
@@ -701,6 +741,11 @@ def main():
                 failures.append(f"{state}: mark ${a:04X} converted nothing")
             # back to the frame's own memory
             lib.present(bytes(mram), inp, True)
+        if scrolled:
+            own_planes_check(lib, state, ram, inp, failures)
+            owned[0] += 1
+            n = 8 * sum(1 for _, ir, _ in dl_ins(ram, inp.top) if ir & 15 and ir & 0x10)
+            print(f"present: {state}: {n} HSCROL scanlines")
         snapped[0] += snap_check(lib, state, ram, inp, failures)
         if any(f[1] & 0x20 and f[1] & 15 >= 2 for f in trace[0][frame].fetches):
             vscrol_check(lib, state, ram, inp, failures)
@@ -716,6 +761,8 @@ def main():
           f"DLIs' colours alone (every DLI's, the last DLI's writes')")
     if main_recoloured[0]:
         print(f"present: {main_recoloured[0]} frames recoloured by main code's colour writes alone")
+    print(f"present: {owned[0]} frames with an HSCROL line: a change built into another list, "
+          f"then the frame recoloured")
     if args[2:] and not dli_recoloured[0]:
         failures.append("no frame was recoloured by its DLIs' colours alone")
     if args[2:]:
@@ -748,6 +795,30 @@ def main():
         return 1
     print(f"present: ok ({total} pixels, {nstates} frames)")
     return 0
+
+
+def hscrol_ins(ram, top):
+    """The addresses of the display list's mode-line instructions with HSCROL (bit 4 on modes
+    2-15), walked from DLIST to its jump."""
+    dl = top[0x42] | top[0x43] << 8
+    out = []
+    for _ in range(240):
+        a, ins = dl, ram[dl]
+        dl = (dl & 0xFC00) | ((dl + 1) & 0x3FF)
+        mode = ins & 15
+        if mode == 1:
+            break
+        if mode == 0:
+            continue
+        if ins & 0x10:
+            out.append(a)
+        if ins & 0x40:
+            dl = (dl & 0xFC00) | ((dl + 2) & 0x3FF)
+    return out
+
+
+def has_hscrol(ram, top):
+    return bool(hscrol_ins(ram, top))
 
 
 def mode_line_of(ram, top, s):
@@ -835,8 +906,8 @@ def unmask_check(lib, state, ram, inp, recs, failures):
             failures.append(f"{state}: with the playfield over the player at row {y}, x {x} "
                             f"changed, the player does not show there")
         # the same change built into another list, then the frame recoloured into the first:
-        # it converts nothing, but takes the planes the other list's build converted (each list
-        # has its own), and its sprites, masked against the planes before the change, must be
+        # it converts nothing, but shows the planes the other list's build converted (its own,
+        # copied, on a frame with an HSCROL line), and its sprites, masked against the planes before the change, must be
         # masked again
         lib.present(ram, inp, True, 0)
         lib.L.present_memory(buf, 0)
@@ -861,6 +932,73 @@ def unmask_check(lib, state, ram, inp, recs, failures):
         lib.present(ram, inp, True)
         return True
     return False
+
+
+def dl_ins(ram, top):
+    """The display list's instructions from DLIST to its jump: (address, IR, LMS address or
+    None) for each mode line and blank line."""
+    dl = top[0x42] | top[0x43] << 8
+    out = []
+    for _ in range(240):
+        a, ins = dl, ram[dl]
+        dl = (dl & 0xFC00) | ((dl + 1) & 0x3FF)
+        mode = ins & 15
+        if mode == 1:
+            break
+        ms = None
+        if mode and ins & 0x40:
+            ms = ram[dl] | ram[(dl & 0xFC00) | ((dl + 1) & 0x3FF)] << 8
+            dl = (dl & 0xFC00) | ((dl + 2) & 0x3FF)
+        out.append((a, ins, ms))
+    return out
+
+
+def own_planes_check(lib, state, ram, inp, failures):
+    """A frame with an HSCROL line, whose lists show planes of their own there (O19). A screen
+    byte of the first HSCROL line (one with LMS) changed and marked, built into list 1, then the
+    frame recoloured into list 0, which converts nothing: list 0 must take the slots list 1's
+    build converted, and equal the recoloured frame presented from scratch. Then HSCROL set on
+    the mode line (2 or 4, with LMS) just above an HSCROL line with LMS: the HSCROL lines below
+    move in the own planes with their bytes unchanged, and the frame built into the same list
+    must equal the frame presented from scratch."""
+    ins = dl_ins(ram, inp.top)
+    first = next(((a, ir, ms) for a, ir, ms in ins if ir & 15 and ir & 0x10), None)
+    if first and first[2] is not None:
+        a = first[2] + 5
+        mram = bytearray(ram)
+        mram[a] ^= 0x05
+        lib.present(ram, inp, True, 0)
+        lib.present(ram, inp, True, 1)
+        buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(mram))
+        lib.L.present_memory(buf, 0)
+        lib.L.present_mark(a)
+        rinp = inp.recoloured()
+        why = lib.run(inp, 1) or lib.run(rinp, 0)
+        got = lib.decode(0)
+        why = why or lib.present(bytes(mram), rinp, True, 0)
+        if why:
+            failures.append(f"{state}: own planes, ${a:04X} changed in another list: {why}")
+        elif got[0] != lib.decode(0)[0]:
+            failures.append(f"{state}: with ${a:04X} changed in another list, the recoloured "
+                            f"frame's planes differ from those presented from scratch")
+    for (a0, ir0, ms0), (a1, ir1, ms1) in zip(ins, ins[1:]):
+        if ir0 & 15 in (2, 4) and not ir0 & 0x10 and ms0 is not None and \
+                ir1 & 15 and ir1 & 0x10 and ms1 is not None:
+            lib.present(ram, inp, True, 0)
+            dram = bytearray(ram)
+            dram[a0] |= 0x10
+            buf = (ctypes.c_uint8 * 0x10000).from_buffer_copy(bytes(dram))
+            lib.L.present_memory(buf, 0)
+            why = lib.run(inp, 0)
+            got = lib.decode(0)
+            why = why or lib.present(bytes(dram), inp, True, 0)
+            if why:
+                failures.append(f"{state}: own planes, HSCROL set at ${a0:04X}: {why}")
+            elif got[0] != lib.decode(0)[0]:
+                failures.append(f"{state}: with HSCROL set at ${a0:04X}, the frame differs "
+                                f"from one presented from scratch")
+            break
+    lib.present(ram, inp, True)
 
 
 def vscrol_check(lib, state, ram, inp, failures):

@@ -21,8 +21,13 @@
 //   the line after the later DLI's.
 // - One slot of three bitplanes per Atari scanline 8-247, 42 bytes a plane (Atari pixels
 //   24-359): slot n is Amiga line 44 + n, so the copper sets the plane pointers once and the
-//   modulo is 0. The conversions write planes of their own; each copper list has its planes,
-//   which take the slots converted since its last build before it shows (copyPlanes). A normal line's 40 bytes are bytes 1-40.
+//   modulo is 0. A normal line's 40 bytes are bytes 1-40. On the direct path (O19, no fast
+//   memory) every list shows the planes the conversions write, which a conversion changes on
+//   show, as the Atari shows a stored byte at its line's next fetch, but on the frame's HSCROL
+//   lines: there its copper points the planes at its own, the HSCROL lines' slots packed in
+//   order (s_own), which take the slots converted since that list last took them before it
+//   shows (copyPlanes), so the scrolled bytes and BPLCON1's delay change together. On the copy
+//   path the conversions write fast memory and every slot is a list's own, in place.
 // - HSCROL (modes 2 and 4 at normal width, ANTIC's 48 bytes a line): byte b holds character
 //   b + 3 - HSCROL / 4, and BPLCON1 delays the line by 2 x (HSCROL % 4) pixels, a copper MOVE
 //   where it changes. The playfield shows within the normal width (frame x 32-351, as atari800
@@ -85,10 +90,13 @@ extern "C" uint8_t rt_chip_latch[0x50] __attribute__((aligned(2)));
 
 PresentTarget g_present = {};
 uint16_t g_presentTop = kPresentTopPal;
-// amiga/boot.gdb reads the lists' planes, copper and sprites at these offsets (32-bit pointers)
+// amiga/boot.gdb and tools/a500_tape.py read the lists' own planes, copper and sprites and the
+// converted planes at these offsets (32-bit pointers), and the own planes' lines
 static_assert(sizeof(void*) != 4 || (offsetof(PresentTarget, listPlanesChip) == 16 &&
                                      offsetof(PresentTarget, copperChip) == 40 &&
-                                     offsetof(PresentTarget, spritesChip) == 64),
+                                     offsetof(PresentTarget, spritesChip) == 64 &&
+                                     offsetof(PresentTarget, planesChip) == 76 &&
+                                     offsetof(PresentTarget, ownLines) == 80),
               "PresentTarget's layout, as amiga/boot.gdb reads it");
 PresentInput g_presentIn[2] = {};
 PresentInput* rt_present_cur = &g_presentIn[0];
@@ -1105,6 +1113,14 @@ inline uint16_t charBase(uint8_t mode, uint8_t chbase)
 {
     return mode <= 4 ? (uint16_t)((chbase & 0xFC) << 8) : (uint16_t)((chbase & 0xFE) << 8);
 }
+
+// The last walk's HSCROL slots (O19): each slot's index in the lists' own planes plus 1, 0 for
+// none, their count, and a count of the changes of them (a list's own planes hold another walk's slots
+// while its s_listOwnGen is another).
+uint8_t s_own[kPresentLines];
+uint8_t s_nown = 0;
+uint16_t s_ownGen = 1;
+uint16_t s_listOwnGen[kPresentLists];
 
 // The planes' writes so far, counted: a list's sprites masked against the planes (maskSprites)
 // hold while it is the same.
@@ -2136,7 +2152,7 @@ void maskSprites()
 // ---- the copper list ----------------------------------------------------------------------
 // Room is checked before each line's instructions: a WAIT (two at line 255), BPLCON1, the sprite
 // moves, the DLI request, and the colours.
-const int kLineWords = 4 + 2 + 2 * kPresentSprites + 2 + 2 * kPresentColours;
+const int kLineWords = 4 + 12 + 2 + 2 * kPresentSprites + 2 + 2 * kPresentColours;
 uint16_t* s_cop;
 uint16_t* s_copEnd;
 int s_copLine;          // the Amiga line the last WAIT waited for, -1 before any
@@ -2272,8 +2288,26 @@ __attribute__((noinline)) void setColours(int line, const uint8_t* regs, uint16_
         recordChange(line);
 }
 
+// The planes' pointers: the list's (s_ptList) at its top and at the lines where the HSCROL
+// slots begin and end (s_switchAt), and their high words as the list sets them.
+int s_ptList;
+uint16_t s_ptHigh[3];
+uint8_t s_switchAt[kPresentLines];
+uint8_t s_nswitch = 0;
+
+// Plane p's row of slot `slot` as list s_ptList shows it: its own planes' on an HSCROL slot,
+// else the converted planes'.
+inline uint32_t planeAt(int slot, int p)
+{
+    return s_own[slot]
+               ? g_present.listPlanesChip[s_ptList] + (uint32_t)p * g_present.ownLines * kPresentBytes +
+                     (uint32_t)(s_own[slot] - 1) * kPresentBytes
+               : g_present.planesChip + (uint32_t)p * kPresentPlane + (uint32_t)slot * kPresentBytes;
+}
+
 // The copper list: the display's set-up, the sprites' pointers, the top's colours, and down the
-// display, at each line in order: BPLCON1 where it changes, the sprites' moves from it, the
+// display, at each line in order: the planes' pointers where the HSCROL slots begin and end,
+// BPLCON1 where it changes, the sprites' moves from it, the
 // colours of the bands from it, and at a DLI's scanline the copper interrupt.
 const char* emitCopper(int list, bool on)
 {
@@ -2300,10 +2334,12 @@ const char* emitCopper(int list, bool on)
     MOVE(kBplcon3, 0x0C20);
     MOVE(kBpl1mod, 0);
     MOVE(kBpl2mod, 0);
+    s_ptList = list;
     for (int p = 0; p < 3; p++) {
-        uint32_t a = g_present.listPlanesChip[list] + (uint32_t)p * kPresentPlane;
+        uint32_t a = planeAt(0, p);
         MOVE(kBpl1pth + 4 * p, a >> 16);
         MOVE(kBpl1pth + 4 * p + 2, a);
+        s_ptHigh[p] = (uint16_t)(a >> 16);
     }
     for (int sp = 0; sp < kPresentSprites; sp++) {
         uint32_t a = g_present.spritesChip[list] + (uint32_t)(sp * kPresentSpriteWords * 2);
@@ -2320,13 +2356,16 @@ const char* emitCopper(int list, bool on)
     const Band* ce = s_colBand + s_ncolBand;
     // Each kind's next line: a delay change, a sprite's move, a colour change, a DLI. Each pass
     // takes the lowest and what is due there (at least one thing, so the passes end).
-    uint8_t req = 0, j = 0, dk = 0;
+    uint8_t req = 0, j = 0, dk = 0, sk = 0;
+    int nr = s_nswitch ? s_switchAt[0] : kLast;
     int nd = s_ndelay ? s_delayAt[0] : kLast;
     int np = s_npos ? s_pos[0].line : kLast;
     int nb = cb < ce ? cb->line : kLast;
     int nq = s_sigReq ? s_dliAt[0] : kLast;
     for (;;) {
         int s = nd < np ? nd : np;
+        if (nr < s)
+            s = nr;
         if (nb < s)
             s = nb;
         if (nq < s)
@@ -2335,6 +2374,19 @@ const char* emitCopper(int list, bool on)
             break;
         if (s_cop + kLineWords > s_copEnd)
             return "the presenter: the copper list is full";
+        if (nr == s) {          // into or out of the own planes: first, before the line's fetch
+            waitLine(s);
+            for (int p = 0; p < 3; p++) {
+                uint32_t a = planeAt(s - kPresentFirst, p);
+                if ((uint16_t)(a >> 16) != s_ptHigh[p]) {
+                    MOVE(kBpl1pth + 4 * p, a >> 16);
+                    s_ptHigh[p] = (uint16_t)(a >> 16);
+                }
+                MOVE(kBpl1pth + 4 * p + 2, a);
+            }
+            sk++;
+            nr = sk < s_nswitch ? s_switchAt[sk] : kLast;
+        }
         if (nd == s) {
             waitLine(s);
             MOVE(kBplcon1, s_delay[s - kPresentFirst]);
@@ -2735,6 +2787,16 @@ inline Part partOf(uint8_t ir, const uint8_t* regs)
 const char* walkKeys()
 {
     delayBegin();
+    uint8_t was[kPresentLines];
+    for (int s = 0; s < kPresentLines; s++) {
+        was[s] = s_own[s];
+        s_own[s] = 0;
+    }
+    s_nown = 0;
+    bool all = g_present.ownLines == kPresentLines;   // the copy path: every slot, in place
+    if (all)
+        for (int s = 0; s < kPresentLines; s++)
+            s_own[s] = ++s_nown;
     Cursor cu;
     cu.begin(s_in->top, s_band, s_nband);
     int line = kPresentFirst;
@@ -2780,6 +2842,12 @@ const char* walkKeys()
         s_spans[s_nspans].bytes = in.bytes;
         s_nspans++;
         showLines(in.line, key, dirty, set[0], set[1] == set[0] ? 0 : set[1]);
+        if (key.scroll && !all)
+            for (int r = 0; r < in.h; r++) {
+                if (s_nown == g_present.ownLines)
+                    return "the presenter: more HSCROL scanlines than the lists' own planes hold";
+                s_own[in.line + r - kPresentFirst] = ++s_nown;
+            }
         for (int r = 0; r < in.h; r++) {
             uint8_t hs = key.p[r < key.split ? 0 : 1].hscrol;
             uint8_t d = (uint8_t)(2 * (hs & 3));
@@ -2794,6 +2862,16 @@ const char* walkKeys()
     }
     if (s_delayNext != kLast)
         return "the presenter: the walk's lines are not every scanline in order";
+    // where the planes' pointers change: the HSCROL slots' runs' first and next lines
+    s_nswitch = 0;
+    bool changed = false;
+    for (int s = 0; s < kPresentLines; s++) {
+        changed |= was[s] != s_own[s];
+        if (s && !s_own[s] != !s_own[s - 1])
+            s_switchAt[s_nswitch++] = (uint8_t)(s + kPresentFirst);
+    }
+    if (changed)
+        s_ownGen++;
     return 0;
 }
 
@@ -2914,32 +2992,34 @@ void copyBytes(uint8_t* dst, const uint8_t* src, uint32_t n)
         *(uint16_t*)d = *(const uint16_t*)s;
 }
 
-// List `list`'s planes made the converted planes: its stale slots, copied in runs.
+// List `list`'s own planes made the converted planes' own slots (its HSCROL slots, or every one
+// on the copy path): its stale slots, or every one when they hold another walk's, copied in runs
+// (consecutive slots are consecutive rows).
 void copyPlanes(int list)
 {
+    const uint32_t ownPlane = (uint32_t)g_present.ownLines * kPresentBytes;
     uint32_t* stale = s_planesStale[list];
     uint8_t* to = g_present.listPlanes[list];
     const uint8_t* from = g_present.planes;
+    bool all = s_listOwnGen[list] != s_ownGen;
     int s = 0;
     while (s < kPresentLines) {
-        if (!stale[s >> 5]) {
-            s = (s | 31) + 1;
-            continue;
-        }
-        if (!(stale[s >> 5] & (1UL << (s & 31)))) {
+        if (!s_own[s] || !(all || (stale[s >> 5] & (1UL << (s & 31))))) {
             s++;
             continue;
         }
         int e = s + 1;
-        while (e < kPresentLines && (stale[e >> 5] & (1UL << (e & 31))))
+        while (e < kPresentLines && s_own[e] && (all || (stale[e >> 5] & (1UL << (e & 31)))))
             e++;
         uint32_t off = (uint32_t)s * kPresentBytes, n = (uint32_t)(e - s) * kPresentBytes;
+        uint32_t at = (uint32_t)(s_own[s] - 1) * kPresentBytes;
         for (int p = 0; p < 3; p++)
-            copyBytes(to + p * kPresentPlane + off, from + p * kPresentPlane + off, n);
+            copyBytes(to + p * ownPlane + at, from + p * kPresentPlane + off, n);
         s = e;
     }
     for (int k = 0; k < (kPresentLines + 31) / 32; k++)
         stale[k] = 0;
+    s_listOwnGen[list] = s_ownGen;
 }
 
 }  // namespace
@@ -2984,9 +3064,9 @@ void presentConvert()
     if (s_abort)
         s_maskList = -1;
     maskSprites();
-    // the list built gets the planes as converted, before the platform shows it: the list
-    // the copper runs keeps its own
-    if (!s_abort && s_buildList >= 0)
+    // the list built gets its own slots as converted, before the platform shows it: the list
+    // the copper runs keeps its own (O19)
+    if (!s_abort && s_buildList >= 0 && s_nown)
         copyPlanes(s_buildList);
     s_buildList = -1;
 }
