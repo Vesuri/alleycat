@@ -110,26 +110,16 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED in the 20-field A500 window at play+60, there were 25 alley passes at `$55E3`,
-      16 VBIs served, 7 presentations dropped and 7 lists published late. The play-to-pause
-      keys capture ran 230 whole fields with 228 passes, 27 fields without a VBI, 103 dropped
-      presentations and 68 late publications. The joystick and steered fence-approach captures
-      use the same field accounting. Compare parent and candidate on the same inputs and
-      boundaries. Where RANDOM changes the work, compare like calls or builds and include the
-      workload counts. [Placement, sprite and plane costs](runtime.md#the-presenter)
-      [Profile scenes and ledger](amiga-build.md#profiles)
-
-      With the current short capture, `make feasibility` estimates 194.9% load at the
-      reference pass rate. DERIVED from that estimate, the budget gap is about 135,000
-      cycles per PAL field. The model prices the VCOUNT hook and wait setup per pass.
-      Remeasure these prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
-
       7. **Close the pass budget.** Recompute `make feasibility` with the new measured
-         runtime and the reference's pass counts. Price main code's keeps, RANDOM, timed
-         position writes and collision entries by calls per pass and cycles per call.
-         Shorten the common entries and, if they still leave insufficient room, the hot
-         generated blocks identified by the budget. Run the affected checks and verify
-         the title again after changes to shared paths. [Validation scope](checks.md)
+         runtime and the reference's pass counts. The phase calculation and regular delay
+         stride are cheaper, and the two hottest generated stores have guarded PM paths.
+         The report prices pacing, keeps, RANDOM, position writes and collision entries.
+         The keys capture still projects 247.7% load at the reference pass rate, with only
+         531 cycles per pass left after frame work. Reduce the per-field DLI and presenter
+         costs as well as the per-pass costs. Use the keys and fence captures to match the
+         keep, PM store and wait paths by workload, and use the reference-weighted instruction
+         report to rank further lowering work. Recheck the title for shared changes.
+         [Measurements](design.md#feasibility) [Validation scope](checks.md)
       8. **Accept the alley.** On the PAL A500, repeat the 20-field window and the
          play-to-pause cadence capture. Require a VBI per emulated field and every changed
          alley frame published on schedule, with no late or dropped presentations. The

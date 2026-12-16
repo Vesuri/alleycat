@@ -328,14 +328,15 @@ class Runner:
         a_, x, y, p = (rng.getrandbits(8) for _ in range(4))
         pick = rng.random()
         if self.aim is not None:                  # the stack-page pass: one edge, exactly
-            self.pm_pointers(n, a, mem, rng, (self.aim,), y, exact=True)
+            self.pm_pointers(n, a, mem, rng, (self.aim,), x, y, exact=True)
         elif pick < 0.33:                         # the block's pointer stores into PM (T9)
-            self.pm_pointers(n, a, mem, rng, (0xA300, 0xA7FF, 0xA700, 0xA6FF, None), y)
+            self.pm_pointers(n, a, mem, rng, (0xA300, 0xA7FF, 0xA700, 0xA6FF, None), x, y,
+                             patch_aims=(0xA2FF, 0xA300, 0xA5FF, 0xA600, 0xA7FF, 0xA800, None))
         elif pick < 0.5:                          # into the stack page and its edges (T10)
-            self.pm_pointers(n, a, mem, rng, (0x00FF, 0x0100, 0x01FF, 0x0200, 0x0180), y,
+            self.pm_pointers(n, a, mem, rng, (0x00FF, 0x0100, 0x01FF, 0x0200, 0x0180), x, y,
                              exact=True)
         elif pick < 0.67:                         # into the keep set's bytes (T17 point 4)
-            self.pm_pointers(n, a, mem, rng, tuple(f for f, _ in pg.prog.keep_ranges), y,
+            self.pm_pointers(n, a, mem, rng, tuple(f for f, _ in pg.prog.keep_ranges), x, y,
                              exact=True)
         targets = pg.dispatch_targets[n]
         if targets and rng.random() < 0.5:        # a depth-2 RTS that finds its table (T11)
@@ -347,22 +348,28 @@ class Runner:
             p = p & ~0x08 | (0x08 if ds == {1} else 0)
         return mem, (a_, x, y, s, p)
 
-    def pm_pointers(self, n: str, a: int, mem, rng, aims, y: int, exact: bool = False) -> None:
-        """Point the zero-page pointers of the block's indirect stores at one of aims (None: a
-        random byte of $A300-$A7FF): for (zp),Y less the state's Y (exact while the block keeps
-        Y) or, half the time unless exact, as it is (off by up to $FF), so the checked stores'
-        tests meet their ranges, the edges among them."""
+    def pm_pointers(self, n: str, a: int, mem, rng, aims, x: int, y: int, exact: bool = False,
+                    patch_aims=None) -> None:
+        """Point indirect and patched stores at the checks' range edges (None: a random PM byte).
+        An indexed aim subtracts the state's index, which is exact while the block keeps it.
+        Half the non-exact indirect samples use the base as drawn, off by up to $FF."""
         g = self.pg.prog.cfgs[n]
         while a in g.insns:
             i = g.insns[a]
-            if i.mnem == "STA" and i.mode in ("izy", "izx"):
-                t = rng.choice(aims)
+            patch = self.pg.prog.forms.operand.get((n, a))
+            if i.mnem == "STA" and (i.mode in ("izy", "izx") or patch):
+                t = rng.choice(patch_aims if patch and patch_aims else aims)
                 if t is None:
                     t = rng.randrange(0xA300, 0xA800)
-                if i.mode == "izy" and (exact or rng.random() < 0.5):
-                    t = (t - y) & 0xFFFF
-                zp = i.operand & 0xFF
-                mem[zp], mem[(zp + 1) & 0xFF] = t & 0xFF, t >> 8 & 0xFF
+                if patch:
+                    lo, hi = patch
+                    t -= x if i.mode == "abx" else y if i.mode == "aby" else 0
+                else:
+                    if i.mode == "izy" and (exact or rng.random() < 0.5):
+                        t -= y
+                    lo = i.operand & 0xFF
+                    hi = (lo + 1) & 0xFF
+                mem[lo], mem[hi] = t & 0xFF, t >> 8 & 0xFF
             nxt = a + i.size
             if i.mnem in K.ENDS or i.mnem == "JSR" or i.mnem in L.BRANCHES \
                     or nxt in self.pg.leaders[n]:

@@ -3,8 +3,8 @@ writes of `annotations/self-modifying.csv` (`make map`).
 
 - An operand patch: the patched instruction reads its operand bytes from guest memory at run
   time (translator/lower.py `Ctx.operand_bytes`), both bytes of the operand. Its address is then
-  a run-time value, so its access takes the checked path of T8 and its store a computed mark
-  (T9). The writers are plain stores.
+  a run-time value, checked before the access (T8), and its store takes a computed mark (T9).
+  The writers are plain stores.
 - An opcode write: each writer's store is followed by a compare with the opcode the translation
   was made from (`Ctx.opcode_check`); any other value is a loud code-write stop. A writer must
   be a constant-address store, so the compare knows its address.
@@ -21,6 +21,10 @@ from . import image
 from .decode import SIZE, decode
 
 RUNTIME_MODES = ("abs", "abx", "aby")
+
+
+def operand_word(lo: int, hi: int) -> bool:
+    return lo % 2 == 0 and hi == lo + 1
 
 
 class SmcError(Exception):

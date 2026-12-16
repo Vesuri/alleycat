@@ -35,14 +35,17 @@ def costs():
     # The pass starts before the window. Its assembly hook can be the first frame in the stack.
     red.at.update({((0x200,), 0x200): 10, ((0x200, 0x300), 0x300): 100,
                    ((0x400, 0x500), 0x500): 20, ((0x400, 0x500, 0x600), 0x600): 30,
-                   ((0x400, 0x700), 0x700): 900,
+                   ((0x400, 0x700), 0x700): 900, ((0xA00, 0x800), 0x800): 200,
+                   ((0xA00, 0x810), 0x810): 160,
                    ((("irq", 0x900), 0x200, 0x300), 0x300): 1000})
-    red.nat.update({((0x200,), 0x200): 1, ((0x400, 0x500), 0x500): 1})
+    red.nat.update({((0x200,), 0x200): 1, ((0x400, 0x500), 0x500): 1,
+                    ((0xA00, 0x800), 0x800): 2, ((0xA00, 0x810), 0x810): 1})
     red.counts[0xA00] = 1
     meta = dict(base=0, prog=(0xA00, 0xB00), syms=[
         (0x200, "rt_hle_pace_alley", "entries.o"), (0x300, "rt_clock_alley", "clock.o"),
         (0x400, "rt_hle_wait_alley", "entries.o"), (0x500, "rt_clock_wait", "clock.o"),
         (0x600, "_Z7realNowv", "RealTime.o"), (0x700, "rt_clock_spin", "clock.o"),
+        (0x800, "rt_keep_ccr", "entries.o"), (0x810, "rt_pm_store_ccr", "entries.o"),
         (0x900, "rt_level3", "entries.o"), (0xA00, "g_560F", "program.o"),
     ])
     with tempfile.TemporaryDirectory() as td:
@@ -51,8 +54,9 @@ def costs():
             pickle.dump(dict(meta=meta, red=red.__dict__), out)
         _, ent, body = main_calls(path, alley_pacing=True)
         assert completed_alley_passes(path) == 0.5
-        assert ent == {"rt_hle_pace_alley": (0.5, 55), "rt_clock_wait": (0.5, 25)}
-        assert body == {"clock": 50}, body
+        assert ent == {"rt_hle_pace_alley": (0.5, 55), "rt_clock_wait": (0.5, 25),
+                       "rt_keep": (1, 100), "rt_pm_store": (0.5, 80)}
+        assert body == {"clock": 50, "other": 100, "collide": 80}, body
 
 
 def build_costs():

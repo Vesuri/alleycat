@@ -416,6 +416,7 @@ def for_the_frame(at: Attr, fr) -> bool:
 
 
 ALLEY_PACING = ("rt_hle_pace_alley", "rt_clock_wait")
+ENTRY_ALIASES = {"rt_keep_ccr": "rt_keep", "rt_pm_store_ccr": "rt_pm_store"}
 
 
 def main_calls(path: Path, alley_pacing: bool = False) -> tuple[dict, dict, dict]:
@@ -450,6 +451,7 @@ def main_calls(path: Path, alley_pacing: bool = False) -> tuple[dict, dict, dict
         if fr is None:
             continue
         name = at.func(fr)[0]
+        name = ENTRY_ALIASES.get(name, name)
         if pc == fr and st[-1] == fr:
             calls[name] += red.nat[(st, pc)]
         own = owner(at, st, pc)
@@ -965,6 +967,19 @@ def compare(a: Path, b: Path) -> int:
                 count = red.counts.get(pc, 0)
                 results.append(f"{red.inclusive()[pc] / count:,.0f} ({count} calls)" if count else "unreached")
             print(f"    {symbol:22} {results[0]:>20} {results[1]:>20}")
+        if hasattr(ra, "nat") and hasattr(rb, "nat"):
+            rates = [completed_alley_passes(p) for p in (a, b)]
+            if all(rates):
+                calls = [main_calls(p, alley_pacing=True)[1] for p in (a, b)]
+                print("  main code calls per completed pass × cycles per call (before, after)")
+                for name in (*ALLEY_PACING, "rt_keep", "rt_pm_store", "pokey_r_random",
+                             "gtia_w_hposp0", "gtia_w_hposp1", "gtia_r_p0pl", "gtia_r_p1pl",
+                             "gtia_w_hitclr"):
+                    prices = []
+                    for rate, sample in zip(rates, calls):
+                        n, c = sample.get(name, (0, 0))
+                        prices.append(f"{n / rate:.2f} × {c / n:,.0f}" if n else "unreached")
+                    print(f"    {name:22} {prices[0]:>20} {prices[1]:>20}")
         before, after = (getattr(r, "delay_samples", {}) for r in (ra, rb))
         if keys := before.keys() & after.keys():
             print("  rt_clock_alley cycles per call at matched turn counts (before, after)")

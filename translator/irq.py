@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import chips, flow
+from . import chips, flow, smc
 from .flags import split
 
 # The OS RAM the runtime's OS services write during an interrupt: the VBI (RTCLOK, ATRACT and
@@ -66,8 +66,11 @@ def touches(i, operand_bytes=None, opcode_check=None) -> list[tuple[str, int, in
     m, o = i.mode, i.operand
     out: list[tuple[str, int, int]] = []
     if operand_bytes:                               # T12: the operand read from the code
-        out += [("read", operand_bytes[1], operand_bytes[1]),
-                ("read", operand_bytes[0], operand_bytes[0])]
+        lo, hi = operand_bytes
+        if smc.operand_word(lo, hi):
+            out.append(("read", lo, hi))
+        else:
+            out += [("read", hi, hi), ("read", lo, lo)]
     if i.mnem == "JMP" and m == "ind":
         hi = (o & 0xFF00) | ((o + 1) & 0xFF)
         return [("read", hi, hi), ("read", o, o)]

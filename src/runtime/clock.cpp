@@ -28,6 +28,42 @@ namespace {
 const uint32_t kFrame = 29868;      // an NTSC frame: 262 lines of 114 machine cycles
 const uint32_t kLine = 114;
 const uint32_t kPoly17 = 131071;
+const uint16_t kLineReciprocal = ((1u << 22) + kLine - 1) / kLine;
+
+constexpr bool exactLineReciprocal()
+{
+    for (uint32_t phase = 0; phase < kFrame; phase++)
+        if ((phase * kLineReciprocal >> 22) != phase / kLine)
+            return false;
+    return true;
+}
+static_assert(exactLineReciprocal(), "a word product finds the guest line throughout its frame");
+
+uint32_t s_frameStart;
+
+uint16_t framePhase(uint32_t cycles)
+{
+    uint32_t phase = cycles - s_frameStart;
+    if (phase < kFrame && cycles >= s_frameStart)
+        return (uint16_t)phase;
+    // The high word's residue contributes at most 65,535 * 5,800. The
+    // quotient therefore fits DIVU's word even at the end of the cycle counter.
+    const uint16_t highWeight = 0x10000u % kFrame;
+    uint32_t reduced = mul16((uint16_t)(cycles >> 16), highWeight) + (uint16_t)cycles;
+#if defined(__mc68000__)
+    __asm__("divu.w %1,%0" : "+d"(reduced) : "d"((uint16_t)kFrame));
+    uint16_t result = (uint16_t)(reduced >> 16);
+#else
+    uint16_t result = (uint16_t)(reduced % kFrame);
+#endif
+    s_frameStart = cycles - result;
+    return result;
+}
+
+uint16_t lineOfPhase(uint16_t phase)
+{
+    return (uint16_t)(mul16(phase, kLineReciprocal) >> 22);
+}
 
 // K x 65536 per pacing row, MEASURED by make feasibility --clock (docs/translator-design.md
 // T16): alley, rooms, title, fishbowl; and "other", the screens without a row, until the first
@@ -103,7 +139,7 @@ bool clockPaced() { return s_vbisSinceWait < kPaced; }
 
 uint8_t clockVcount(GuestTime t)
 {
-    return (uint8_t)(div16(mod16(t.cyc, kFrame), kLine) >> 1);
+    return (uint8_t)(lineOfPhase(framePhase(t.cyc)) >> 1);
 }
 
 void polyInit()
@@ -208,8 +244,8 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
         presentPmVbi(reg, value);
         return;
     }
-    uint16_t f = mod16(guestTime(a5, 0).cyc, kFrame);
-    uint16_t line = div16(f, kLine);
+    uint16_t f = framePhase(guestTime(a5, 0).cyc);
+    uint16_t line = lineOfPhase(f);
     presentPmWrite(line, f - line * kLine, reg, value);
 }
 
@@ -217,8 +253,8 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
 // a5 as rt_present_pm's, with the VBI masked; the interrupts' only latch.
 extern "C" void rt_present_col(uint32_t a5, uint32_t regval)
 {
-    uint16_t f = mod16(guestTime(a5, 0).cyc, kFrame);
-    uint16_t line = div16(f, kLine);
+    uint16_t f = framePhase(guestTime(a5, 0).cyc);
+    uint16_t line = lineOfPhase(f);
     presentColWrite(line, f - line * kLine, (uint8_t)(regval >> 8), (uint8_t)regval);
 }
 
@@ -236,8 +272,8 @@ extern "C" void rt_sound_audc(uint32_t a5, uint32_t regval)
 // The scanline and cycle of guest time t in its NTSC frame.
 static void frameLine(GuestTime t, int& line, int& cycle)
 {
-    uint16_t f = mod16(t.cyc, kFrame);
-    uint16_t l = div16(f, kLine);
+    uint16_t f = framePhase(t.cyc);
+    uint16_t l = lineOfPhase(f);
     line = l;
     cycle = f - l * kLine;
 }
@@ -315,7 +351,20 @@ const uint8_t kAlleyVcount = 0x41;
 const uint16_t kVcountCycles = 2 * kLine;
 const uint16_t kAlleyHit = kAlleyVcount * kVcountCycles;
 const uint16_t kAlleyPast = kAlleyHit + kVcountCycles;
+const uint16_t kAlleyTurn = 12;     // translator/hle.py's base cycles per turn
+const uint32_t kAlleyStride = kAlleyTurn * kKAlley;
 static_assert(0x100000000ULL % kFrame < kAlleyHit, "cycle wrap does not truncate the hit interval");
+static_assert((kAlleyStride >> 16) >= 1 && (kAlleyStride >> 16) < kFrame / 255,
+              "the alley stride fits the interval search");
+
+struct AlleyOffsets {
+    uint32_t fixed[256];
+    constexpr AlleyOffsets() : fixed{} {
+        for (unsigned j = 0; j < 256; j++)
+            fixed[j] = j * kAlleyStride;
+    }
+};
+constexpr AlleyOffsets kAlleyOffsets;
 
 // Whole cycles advanced after j turns, including the carry from the initial fraction.
 // Keep the operands narrow at the call boundary so GCC emits word multiplies.
@@ -325,11 +374,21 @@ __attribute__((noinline)) uint32_t turnOffset(uint16_t cycles, uint16_t fraction
     return mul16(j, cycles) + ((mul16(j, fraction) + frac) >> 16);
 }
 
+template <bool Regular>
+uint32_t alleyOffset(GuestTime t, GuestTime step, uint16_t j)
+{
+    if constexpr (Regular)
+        return (kAlleyOffsets.fixed[j] + t.frac) >> 16;
+    else
+        return turnOffset((uint16_t)step.cyc, step.frac, t.frac, j);
+}
+
+template <bool Regular>
 uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
 {
     // T16: restrict the interval search to strides that fit one frame over
     // 255 advances and fit within the width of the VCOUNT interval.
-    if (!step.cyc || step.cyc >= kFrame / 255) {
+    if (!Regular && (!step.cyc || step.cyc >= kFrame / 255)) {
         for (uint16_t j = 0;; j++) {
             uint8_t v = clockVcount(t);
             if (v == kAlleyVcount || j == last)
@@ -338,10 +397,10 @@ uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
         }
     }
 
-    uint16_t phase = mod16(t.cyc, kFrame);
+    uint16_t phase = framePhase(t.cyc);
     if (phase >= kAlleyHit && phase < kAlleyPast)
         return kAlleyVcount;
-    uint32_t span = turnOffset((uint16_t)step.cyc, step.frac, t.frac, last);
+    uint32_t span = alleyOffset<Regular>(t, step, last);
     uint32_t end = t.cyc + span;
     uint32_t distance = phase < kAlleyHit ? kAlleyHit - phase : kFrame - phase + kAlleyHit;
     if (end < t.cyc) {
@@ -355,14 +414,14 @@ uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
         uint32_t remaining = (distance << 16) - t.frac;
         uint16_t stride = (uint16_t)((step.cyc << 8) | (step.frac >> 8));
         uint16_t j = div16(remaining >> 8, stride);
-        if (turnOffset((uint16_t)step.cyc, step.frac, t.frac, j) < distance)
+        if (alleyOffset<Regular>(t, step, j) < distance)
             j++;
         return (uint32_t)j << 8 | kAlleyVcount;
     }
     uint32_t endPhase = end < t.cyc ? end : phase + span;
     if (endPhase >= kFrame)
         endPhase -= kFrame;
-    return (uint32_t)last << 8 | div16(endPhase, kVcountCycles);
+    return (uint32_t)last << 8 | (lineOfPhase((uint16_t)endPhase) >> 1);
 }
 
 }  // namespace
@@ -374,8 +433,9 @@ extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_
 {
     uint16_t last = (uint8_t)(x - 1);
     GuestTime t = guestTime(a5, (uint16_t)d6);
-    GuestTime step = timeScale((int32_t)turn, g_k16);
-    uint32_t result = alleyTurn(t, step, last);
+    uint32_t result = turn == kAlleyTurn && g_k16 == kKAlley
+                          ? alleyTurn<true>(t, {kAlleyStride >> 16, (uint16_t)kAlleyStride}, last)
+                          : alleyTurn<false>(t, timeScale((int32_t)turn, g_k16), last);
     if ((result >> 8) == last)
         rt_passes[0]++;
     if ((uint8_t)result == kAlleyVcount)

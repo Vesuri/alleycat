@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import chips, image
+from . import chips, image, smc
 from .decode import BRANCHES, Insn
 from .flags import (HOME, TRACKED, Effect, FlagError, Mover, State, effects, survives)
 from .ir import FLAG_KINDS
@@ -288,9 +288,13 @@ class Body:
         m, o = i.mode, i.operand
         if ctx.operand_bytes:                  # T12: the operand read from guest memory
             lo, hi = ctx.operand_bytes
-            self.emit(f"move.b\t{guest(hi)},d7")
-            self.emit("rol.w\t#8,d7")
-            self.emit(f"move.b\t{guest(lo)},d7")
+            if smc.operand_word(lo, hi):
+                self.emit(f"move.w\t{guest(lo)},d7")
+                self.emit("ror.w\t#8,d7")
+            else:
+                self.emit(f"move.b\t{guest(hi)},d7")
+                self.emit("rol.w\t#8,d7")
+                self.emit(f"move.b\t{guest(lo)},d7")
             if m in ("abx", "aby"):
                 self.emit(f"add.w\t{INDEX[m]},d7")
             elif m != "abs":
@@ -462,28 +466,64 @@ class Body:
             self.emit(f"move.b\t{src},{op}")
             self.marks(k)
             return
+        self.checked_write(src, op)
+
+    def patched_pm_span(self, lo: int, hi: int) -> tuple[int, int] | None:
+        """Whole PM pages around the decoded base whose bytes cannot need a keep (T9, T12)."""
+        keep = self.ctx.keep
+        if not self.ctx.operand_bytes or not keep:
+            return None
+        first = self.i.operand & 0xFF00
+        last = first + 0xFF
+        if first < lo or last > hi or keep(first, last):
+            return None
+        while first - 0x100 >= lo and not keep(first - 0x100, first - 1):
+            first -= 0x100
+        while last + 0x100 <= hi and not keep(last + 1, last + 0x100):
+            last += 0x100
+        return first, last
+
+    def checked_write(self, src: str, op: str) -> None:
         # two tests on the way to RAM: below PM memory's start, and above the stack page. At or
         # above PM memory, out of line: the chips and ROM ($C000 on), PM memory (rt_pm_store
         # first, T9), and RAM after it. Below $0200, out of line: page zero is stored, page one
         # stops (T10).
+        i = self.i
         if len(PM_RANGES) != 1 or not PM_RANGES[0][1] < 0xC000:
             raise LowerError(f"${i.addr:04X}: the pointer store's test takes one PM range below "
                              f"$C000, not {PM_RANGES}")
         lo, hi = PM_RANGES[0]
         high, store, chip, back = self.local(), self.local(), self.local(), self.local()
         low = self.local()
-        self.emit(f"cmpi.w\t#{hx(lo)},d7")
-        self.emit(f"bcc.w\t{high}")
-        self.emit(f"cmpi.w\t#{hx(STACK_PAGE[1] + 1)},d7")
-        self.emit(f"bcs.w\t{low}")
-        self.at(store)
-        self.emit("eori.w\t#$8000,d7")
+        checks = [f"cmpi.w\t#{hx(lo)},d7", f"bcc.w\t{high}",
+                  f"cmpi.w\t#{hx(STACK_PAGE[1] + 1)},d7", f"bcs.w\t{low}"]
+        ram = ["eori.w\t#$8000,d7"]
         if self.ctx.keep:
-            self.emit(f"lea\t{op},a1")
-            self.emit(f"jsr\t{KEEP}")
+            ram += [f"lea\t{op},a1", f"jsr\t{KEEP}"]
             self.stats["keep"] += 1
+        span = self.patched_pm_span(lo, hi)
+        if span is None:
+            for ln in checks:
+                self.emit(ln)
+            self.at(store)
+            for ln in ram:
+                self.emit(ln)
+        else:
+            first, last = span
+            checked, write = self.local(), self.local()
+            self.emit("move.w\td7,d6")
+            self.emit(f"subi.w\t#{hx(first)},d6")
+            self.emit(f"cmpi.w\t#{hx(last - first + 1)},d6")
+            self.emit(f"bcc.w\t{checked}")
+            self.emit("move.w\td7,d6")
+            self.emit(f"jsr\t{PM_STORE}")
+            self.emit(ram[0])
+            self.at(write)
+            self.cold_path([f"{checked}:"] + ["\t" + ln for ln in checks] +
+                           [f"{store}:"] + ["\t" + ln for ln in ram] + [f"\tbra.w\t{write}"])
+            self.stats["patched PM fast path"] += 1
         self.emit(f"move.b\t{src},{op}")
-        self.marks(k)
+        self.marks("checked")
         self.at(back)
         self.cold_path([f"{high}:", "\tcmpi.w\t#$c000,d7", f"\tbcc.s\t{chip}",
                         f"\tcmpi.w\t#{hx(hi + 1)},d7", f"\tbcc.w\t{store}",

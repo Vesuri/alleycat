@@ -236,6 +236,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   which sets real time's frame, the presenter's top line and the sound's periods by it; the
   report's `display` line gives it.
 - **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
+  VCOUNT, timed writes and collisions reuse the most recently found frame boundary.
+  A timestamp outside that frame refreshes the boundary, and a word multiply and shift
+  give the exact line. [Timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)
 - **WSYNC**: guest time moves to the next line's start.
 - **RANDOM**: POKEY's 17-bit polynomial at the guest time, atari800's table and read
   ([donor changes](donor-changes.md)); `$FF` with SKCTL's low bits clear; AUDCTL's poly9 is a
@@ -258,10 +261,10 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 - **The alley delay** uses the guest clock's 16.16 stride to find the first turn in
   VCOUNT `$41`'s interval or the last turn of the pass. It keeps the clock's fractional
   precision and wrap and leaves the translated turn, including any `$66BA` call, at the
-  same guest time. MEASURED in `make profile`'s 20 A500 fields at play+60, a call of
-  `rt_clock_alley` covering 20 turns with no `$41` hit took 11,708 inclusive 68000 cycles
-  before and 2,354 after (nine and five calls). The fields' DLI and presenter work
-  differed. [Timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)
+  same guest time. The regular stride takes its advances from an exact table. MEASURED at
+  play+60 on the PAL A500, 20-turn `rt_clock_alley` calls with no `$41` hit took 2,367 and
+  1,444 inclusive cycles each (24 parent and 23 current calls). In the keys capture comparable
+  calls cost 2,358 and 1,456 cycles (224 and 173 calls). [Timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)
 - **The wait** folds and samples real time once. Behind by more than one NTSC frame, the lag
   past one frame is dropped (O10), and `a3` becomes the lag / K, the count at which guest time
   can next be ahead. Guest time ahead of real time spins until real time reaches it. The wait
@@ -277,6 +280,30 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
 - **The report** prints guest and real time, the waits, spins and dropped cycles per row, the
   `$66BA` calls, the real time at the last wait and whether a row waited in the last 4 VBIs,
   the unpaced VBIs and the RANDOM, VCOUNT and WSYNC counts.
+
+`tools/a500_profile.py compare` prices the main-code calls separately from the collision walk
+and other work billed per field. MEASURED in the PAL A500 keys-to-pause captures, before and
+after the phase and lowering changes:
+
+| Entry | Calls per completed pass before | Cycles per call before | Calls per completed pass after | Cycles per call after |
+|---|---:|---:|---:|---:|
+| Alley VCOUNT hook | 1.02 | 2,651 | 1.02 | 1,757 |
+| Wait setup | 0.14 | 6,341 | 0.13 | 6,738 |
+| Keep | 2.74 | 608 | 2.09 | 1,164 |
+| PM store | 1.18 | 1,465 | 1.42 | 1,478 |
+| RANDOM | 0.30 | 1,457 | 0.32 | 1,470 |
+| HPOSP0 | 0.10 | 2,029 | 0.10 | 1,774 |
+| HPOSP1 | 0.10 | 2,027 | 0.10 | 1,749 |
+| P0PL | 0.59 | 2,239 | 0.54 | 2,002 |
+| P1PL | 0.59 | 2,257 | 0.54 | 2,048 |
+| HITCLR | 0.30 | 1,946 | 0.27 | 1,678 |
+
+The 20-field play+60 capture went from 25 to 23 passes, 16 to 17 VBIs served, 7 to 8 dropped
+presentations and 7 to 6 late publications. The keys capture went from 228 passes in 230 fields
+to 176 in 240, with 27 and 18 fields without a VBI, 103 and 122 dropped presentations and 68 and
+77 late publications. In the 40-field fence captures both builds ran 30 passes, with 35 and
+23 VBIs served, 18 and 14 drops and 10 and 8 late publications. The windows had different
+display and collision work. [Profile scenes](amiga-build.md#profiles) [Budget](design.md#feasibility)
 - **The rates** (T16 point 7), the report's `rate` line: per row, sums over stretches of
   consecutive waits of that row with no other row's wait and no unpaced VBI between: the real
   time from the previous wait's start (its spin included), the guest time from the previous

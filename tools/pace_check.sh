@@ -112,10 +112,11 @@ PY
 }
 plant scale-high 'if (uh) {            // most' 'if (uh > 1) {            // most'
 plant vcount41 'kAlleyVcount = 0x41' 'kAlleyVcount = 0x42'
-plant alley-ceil 'if (turnOffset((uint16_t)step.cyc, step.frac, t.frac, j) < distance)' \
-	'if (turnOffset((uint16_t)step.cyc, step.frac, t.frac, j) <= distance)' --alley-clock-only
+plant alley-ceil 'if (alleyOffset<Regular>(t, step, j) < distance)' \
+	'if (alleyOffset<Regular>(t, step, j) <= distance)' --alley-clock-only
 plant alley-wrap 'distance = toWrap + kAlleyHit;' 'distance = kAlleyHit;' --alley-clock-only
-plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
+plant vcount-half 'lineOfPhase(framePhase(t.cyc)) >> 1);' 'lineOfPhase(framePhase(t.cyc)) >> 2);'
+plant phase-wrap 'phase < kFrame && cycles >= s_frameStart' 'phase < kFrame'
 plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
 plant random-reset 'return 0xFF;' 'return 0x00;'
 plant pm-line 'presentPmWrite(line, f - line * kLine' 'presentPmWrite(line + 1, f - line * kLine'

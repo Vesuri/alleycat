@@ -441,7 +441,13 @@ writes are MEASURED and classified ([static map](static-map.md),
 
 - **Operand patches:** `$1FA1`, `$3C28`, `$6FA6`, `$6FAB`, `$8AE9` and `$8BA6`.
   - The patched instruction reads its operand bytes from guest memory at run time, as a
-    little-endian pair assembled in d7. The code itself stays translated.
+    little-endian pair assembled in d7. Aligned pairs use one word read and a byte swap.
+    The code itself stays translated.
+  - A patched store whose decoded base lies in a whole PM page outside the keep set can
+    lower a guarded path for the contiguous PM pages outside that set. The test uses the
+    effective address after indexing and wrapping. A match calls `rt_pm_store` before the
+    store and sets the ordinary dirty mark after it. Other addresses take the checked store
+    with all its stack, chip, ROM, collision and keep checks.
   - The writers are plain stores.
   - `$1FA1` is patched before it first runs. `$8AE9` and `$8BA6` are patched only in the PAL
     runs.
@@ -743,6 +749,9 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
        at frame phase 8,632, outside the interval. If it comes before the next interval, the
        search measures to the interval after cycle zero. Other strides keep the turn-by-turn
        search. Both paths count the last turn and a `$41` hit independently.
+       The built-in alley timing uses a table of the exact 16.16 advances for up to 255 turns
+       at the row's 12 counted cycles and its normal K. The exact search also accepts other
+       strides and origins, including the whole-cycle wrap.
      - `pace_room` replaces `$1E40–$1E43` with `moveq #2,d6`, `moveq #4,d7`,
        `jsr rt_hle_pace_room`: TAX's and a turn's cycles. X ≤ `$80` runs X + 1 turns and
        leaves `$FF`, above it one turn; N and Z as the last DEX leaves them, the X bit kept.
@@ -762,7 +771,11 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
        ahead of real time (MEASURED: 3.5 times, on the boot). Where no wait has run for 4
        VBIs, the VBI sets guest time to real time; entering a paced screen, the first wait
        does. This is what an Atari's guest time is between VBIs.
-4. **VCOUNT** in main code: the guest time's line. Line = (time mod 29,868) / 114, and VCOUNT
+4. **VCOUNT** in main code: the guest time's line. The timing surfaces keep the most recently
+   found 29,868-cycle frame boundary. Subtraction gives the phase for a whole-cycle timestamp
+   in that frame. Any other timestamp, including a 32-bit wrap, updates the boundary with the
+   exact remainder. A word product by 36,793 and a shift by 22 gives the exact line for every
+   phase in the frame, proved over all 29,868 values at compile time. VCOUNT
    is the line / 2. A guest NTSC frame lasts one Amiga frame of real time, but guest time is
    paced only at the waits, so VCOUNT's phase against RTCLOK is not the Atari's. The delay
    loop's `$66BA` calls keep their rate a guest frame.

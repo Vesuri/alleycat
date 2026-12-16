@@ -615,21 +615,22 @@ def alley_clock(lib: Lib, ck: Check, stop_on_failure: bool = False) -> None:
     mask = (1 << 48) - 1
     hit = 0x41 * 2 * LINE << 16
     past = hit + (2 * LINE << 16)
-    strides = (0, 0xFFFF, 0x10000, 0x10001, 12 * k_of("kKAlley"), 100 << 16,
-               (117 << 16) - 1, 117 << 16, 229 << 16)
+    kal = k_of("kKAlley")
+    steps = [(s, 1) for s in (0, 0xFFFF, 0x10000, 0x10001, 12 * kal, 100 << 16,
+                             (117 << 16) - 1, 117 << 16, 229 << 16)] + [(kal, 12)]
     cases = []
-    for stride in strides:
+    for k16, turn in steps:
+        stride = turn * k16
         for x in (0, 1, 2, 20, 255):
             last = (x - 1) & 255
             for at in (hit, past, (FRAME << 16) + hit, (1 << 48) + hit):
                 for offset in (-1, 0, 1):
                     # The boundary just before, exactly at, or just after the last sample.
-                    cases.append((at - last * stride + offset, x, stride, 1))
+                    cases.append((at - last * stride + offset, x, k16, turn))
             for at in (hit, past, FRAME << 16, 1 << 48):
                 for offset in (-1, 0, 1):
-                    cases.append((at + offset, x, stride, 1))
+                    cases.append((at + offset, x, k16, turn))
     rng = random.Random(0x55FE)
-    kal = k_of("kKAlley")
     for _ in range(2048):
         k16 = rng.choice([kal, rng.randrange(1 << 18), rng.getrandbits(32)])
         cases.append((rng.getrandbits(48), rng.getrandbits(32), k16, rng.randrange(256)))
@@ -698,6 +699,11 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
     lib.set(skctl=0)
     if lib.l.pace_random_at(12345) != 0xFF:
         ck.fail("RANDOM with SKCTL's low bits clear is not $FF")
+    # These samples take the cached phase across the whole-cycle wrap and back.
+    for t in (0xFFFFFFFF, 0, 228, 0xFFFFFFFF, FRAME, FRAME - 1):
+        got = lib.l.pace_vcount_at(t)
+        if got != t % FRAME // (2 * LINE):
+            ck.fail(f"VCOUNT after a phase change at {t}: {got}")
     # WSYNC: the next line's start
     for _ in range(cases):
         g = (rng.getrandbits(32), rng.getrandbits(16))

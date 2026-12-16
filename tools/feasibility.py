@@ -45,7 +45,8 @@ work instructions times its screen's mean cycles per instruction.
   per pass, by the entry its row names) at its entry's MEASURED cost a call from main code in
   the profile (tools/a500_profile.py main_calls, without the work under it that is the
   frame's: the delivery's service, the collision walk, the DLIs' evaluation), else at the
-  INFERRED 60.
+  INFERRED 60. In the alley, keep and PM entries can be on either side of a generated
+  address check, so use the profile's calls per completed pass for them and the pacing entries.
 The runtime's cycles a field are fixed, so main code gets what they and the interrupts leave:
 the pass rate is the budget over the cycles a pass, at most 100%.
 """
@@ -124,8 +125,9 @@ class Tally:
         self.bus = collections.Counter()
         self.calls = 0
         self.entries = collections.Counter()  # entry -> main code's calls of it
+        self.sites = collections.Counter()    # (address, instruction) -> main code's cycles
 
-    def add(self, cls, n, taken, row):
+    def add(self, cls, n, taken, pc, row):
         cyc, tk, cb, tb, rt, text, entries = row
         if taken and text.split()[0] not in BRANCHES:
             raise CostError('%s taken %d times' % (text, taken))
@@ -135,6 +137,7 @@ class Tally:
         if cls in MAIN + INTR:
             self.calls += n * rt
         if cls in MAIN:
+            self.sites[pc, text] += (n - taken) * cyc + taken * tk
             for e in entries:
                 self.entries[e] += n
 
@@ -150,8 +153,8 @@ def tally(run, costs):
         if row is None or row[5] == 'stop':
             missing.append('%s %s $%04X (%d)' % (scr, cls, pc, n))
             continue
-        t[scr].add(cls, n, taken, row)
-        t['game'].add(cls, n, taken, row)
+        t[scr].add(cls, n, taken, pc, row)
+        t['game'].add(cls, n, taken, pc, row)
     if missing:
         raise CostError('%s: %d profiled addresses without a cycles row, e.g. %s' % (
             run.tape, len(missing), ', '.join(missing[:3])))
@@ -237,6 +240,7 @@ def report(runs, rows):
                     acc[1].bus[c] += t[scr].bus[c]
                 acc[1].calls += t[scr].calls
                 acc[1].entries.update(t[scr].entries)
+                acc[1].sites.update(t[scr].sites)
     hdr = ('%-10s %-7s %6s %6s %5s %7s %6s %7s %6s %8s %8s %7s %6s %6s %6s %6s' % (
         'tape', 'screen', 'frames', 'insns', 'cpi', 'main/f', 'intr/f', 'rt/f', 'pass/s',
         'per-pass', 'budget', 'transl', 'load', 'p95', 'max', 'bus'))
@@ -276,6 +280,14 @@ def report(runs, rows):
     print()
     print('%d profiled instructions are costed from boot rows (the mover in the frame of the '
           'split).' % boot)
+    if ('all', 'alley') in out:
+        alley = out[('all', 'alley')][0]
+        passes = alley['passes'] * alley['frames'] / GUEST_HZ
+        print()
+        print('## The alley’s hottest generated instructions')
+        print('Reference frequencies at the pass rate, using the emitted main path (cycles per pass).')
+        for (pc, op), cost in by[('all', 'alley')][1].sites.most_common(12):
+            print(f'  ${pc:04X}  {cost / passes:6.1f}  {op}')
     print()
     print('## The runtime estimate per 50 Hz frame, all tapes (INFERRED unit costs)')
     print()
@@ -362,6 +374,8 @@ def measured(out, prof):
     print("guest's VBI and the waits, less main code's runtime calls) with the VBI and IRQ code's")
     print("static cycles; a pass with main code's runtime calls at their entries' MEASURED cost a")
     print('call from main code, else INFERRED (60); all tapes.')
+    print('Alley pacing, keep and PM entry frequencies come from the profile; other frequencies')
+    print('come from the reference and generated main paths.')
     print()
     print('%-7s %-14s %8s %8s %8s %8s %7s %8s %8s %10s' % (
         'screen', 'profile', 'runtime', 'vbi+irq', 'rt/f', 'calls/p', 'load', 'per-pass',
@@ -389,7 +403,7 @@ def measured(out, prof):
             passed = a500_profile.completed_alley_passes(Path(path))
             if not passed or not ent.get('rt_hle_pace_alley', (0, 0))[0]:
                 raise CostError('--runtime alley: no completed passes or native delay calls in the profile')
-            for entry in a500_profile.ALLEY_PACING:
+            for entry in (*a500_profile.ALLEY_PACING, 'rt_keep', 'rt_pm_store'):
                 n, c = ent.get(entry, (0, 0))
                 cost[entry] = (n / passed, c / n if n else 0, bool(n))
         calls_p = sum(k * c for k, c, _ in cost.values())

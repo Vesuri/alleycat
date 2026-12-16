@@ -78,23 +78,29 @@ budget", `make budget`).
 | other (screen changes, bonus, love screen, Oops!) | 1,179 | 21.1 | — | 80.9% | 201.7% (205.2%) | 141.3%, 322.5% | 208.2% |
 | pause | 1,523 | 25.8 | — | 1.5% | 15.2% | | |
 
-**With the measured runtime** from the A500 title+120 and play+60 windows
-(`make profile`, then `RUNTIME=... make feasibility`). The load and pass budget use the
-reference's main-code pass counts, including the title's idle passes. The measured title
-throughput below includes the pacing hook's idle-pass skip.
+**With the measured runtime** from `make profile`'s PAL A500 scenes and `RUNTIME=... make
+feasibility`. The load and pass budget use the reference's main-code pass counts, including
+the title's idle passes. The model prices keeps and PM stores by their measured entry names
+and uses observed calls per pass for these entries in the alley, where checked stores can
+take either path. It also uses observed calls per pass for the VCOUNT hook and wait setup.
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title | 99,132 | presenter 46,665, DLIs 23,149, collisions 7,713, OS VBI 2,926 | 157.2% | 33% |
-| alley | 125,863 | presenter 74,195, DLIs 32,271, collisions 10,158, clock 1,582 | 194.9% | 10% |
+| title+120 | 101,443 | presenter 49,186, DLIs 23,736, collisions 7,733, OS VBI 2,922 | 164.2% | 30% |
+| alley, play+60 | 129,155 | presenter 70,027, DLIs 37,541, collisions 10,945, clock 1,463 | 205.1% | 7% |
+| alley, keys to pause | 130,452 | presenter 69,688, DLIs 40,674, collisions 9,469, clock 1,608 | 247.7% | 5% |
 
-The current 100-field title window ran 243 attract steps, 2.43 a field against the reference's
-2.86. It published 95 Copper lists, dropped one presentation and spun on two of its 555 waits.
+The current 100-field title window ran 237 attract steps, 2.37 a field against the reference's
+2.86. It published 99 Copper lists, dropped one presentation and spun on none of its 494 waits.
+The parent ran 243 steps, published 95 lists and dropped one presentation in its window.
 
-The alley estimate prices the native VCOUNT hook and wait setup by observed calls per pass.
-In the current 20-field play+60 window the 25 delay hooks cost 2,637 cycles each including
-their wrapper, and two wait setups cost 2,959 each. Waits per pass and DLI and presenter
-work differ between windows. [Alley plan](open-work.md)
+Repricing the parent with the same model gives 223.5% for play+60 and 245.1% for keys to
+pause. The current play+60 window made no PM-store calls. The keys capture covers those
+calls, and the model leaves 531 cycles per pass for an estimated 11,731 at the reference's
+18.7 passes per field. The translated main path accounts for 3,177 of those 11,731 cycles.
+The two hottest stores, `$6FA6` and `$6FAB`, go from 190 static cycles each to 174 and 162 on
+the emitted PM path, excluding runtime bodies. The highest per-field costs are the presenter
+and DLIs. [Alley plan](open-work.md)
 
 - **The translated code fits every screen but the screen changes.** Alone it takes 53.0% of
   the A500 in the alley, 58.2% in the rooms and 70.4% on the title. The heaviest alley and room frames come near
