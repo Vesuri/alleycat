@@ -866,8 +866,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   Plane pointers are fixed for a buffer while its own-plane layout holds. `splitBands` also feeds
   HPOS and SIZE to the PM segments and DMACTL, GRACTL, PMBASE and PRIOR to the sprite builder.
   Each of the three lists receives the template on its first build with the current layout.
-  When the planes are shared, a free buffer can copy the emitted instructions from another
-  buffer with this layout, copy its DLI schedule and set the sprite pointers to its own blocks.
+  A free buffer can copy the emitted instructions and DLI schedule from another buffer with
+  this layout. It rebases the sprite pointers and each list-owned plane pointer group to its
+  own DMA addresses. Shared planes keep the emitted pointers.
   Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
   The Copper's running list and its pending list retain their contents during a build.
   `COPPER_TEMPLATE_OFF` uses full emission with per-line suppression of equal values.
@@ -906,6 +907,20 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   cycles were 1,611,518 and 349,806, or 9,156 and 1,988 per copied three-plane row including
   the work to find the runs. Sprite work and the mix of Copper emissions differ, and the
   elapsed publication measurements include preempting VBI and DLI work. [Profile method](amiga-build.md#profiles)
+- **MEASURED with owned Copper templates on the PAL A500.** The parent and current builds used
+  `tools/a500_profile.sh title alley alley-keys alley-fence` and `a500_profile.py compare`.
+
+  | Capture | Fields | Passes | Full Copper emissions | Drops | Late publications |
+  |---|---:|---:|---:|---:|---:|
+  | Rightward play+60 | 20 → 20 | 23 → 30 | 3 → 0 | 8 → 8 | 6 → 8 |
+  | Keys to pause | 240 → 221 | 176 → 223 | 11 → 6 | 122 → 106 | 77 → 69 |
+  | Fence approach | 40 → 40 | 30 → 42 | 9 → 0 | 14 → 20 | 8 → 12 |
+
+  The short window served 17 and 20 VBIs and replayed 423 and 498 DLIs. The keys windows
+  each converted 272 slots. They replayed 4,929 and 4,539 DLIs and completed 78 and 71
+  recoloured builds whose Copper work averaged 50,991 and 42,654 cycles. The fence windows
+  served 23 and 40 VBIs and replayed 568 and 975 DLIs. The cadence and per-build averages
+  include these changes in workload. [Feasibility](design.md#feasibility)
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next

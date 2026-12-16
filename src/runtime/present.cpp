@@ -2879,6 +2879,7 @@ struct CopperTemplate {
     ColourSlot colour[kColourSlots];
     uint16_t pos[kMaxPos];
     uint16_t delay[kPresentLines];
+    uint16_t ownPlane[kPresentLines];       // first data word of each list-owned pointer group
     uint16_t positions[kMaxPos];
     uint16_t bands[kMaxBands + kPresentColWrites];
     uint16_t sources[kMaxBands + kPresentColWrites];
@@ -2886,7 +2887,7 @@ struct CopperTemplate {
     uint8_t delays[kPresentLines], dlis[kPresentLines];
     uint16_t ncolour, nband, care, top, ownGen, moves;
     uint16_t sprites;                       // the eight pairs of sprite pointer MOVEs
-    uint8_t npos, ndelay, ndli;
+    uint8_t npos, ndelay, ndli, nownPlane;
     bool irq, on, fifth, valid;
 };
 CopperTemplate s_template;
@@ -3115,6 +3116,22 @@ inline uint32_t planeAt(int slot, int p)
                : g_present.planesChip + (uint32_t)p * kPresentPlane + (uint32_t)slot * kPresentBytes;
 }
 
+inline void emitPlanePointers(int slot, bool first)
+{
+    if (s_recordTemplate && s_own[slot]) {
+        static_assert(kPresentLines <= 255, "at most one plane pointer group per line");
+        s_template.ownPlane[s_template.nownPlane++] = (uint16_t)(s_cop - s_copBase + 1);
+    }
+    for (int p = 0; p < 3; p++) {
+        uint32_t a = planeAt(slot, p);
+        if (first || s_recordTemplate || (uint16_t)(a >> 16) != s_ptHigh[p]) {
+            MOVE(kBpl1pth + 4 * p, a >> 16);
+            s_ptHigh[p] = (uint16_t)(a >> 16);
+        }
+        MOVE(kBpl1pth + 4 * p + 2, a);
+    }
+}
+
 // The copper list: the display's set-up, the sprites' pointers, the top's colours, and down the
 // display, at each line in order: the planes' pointers where the HSCROL slots begin and end,
 // BPLCON1 where it changes, the sprites' moves from it, the
@@ -3146,12 +3163,8 @@ const char* emitCopper(int list, bool on)
     MOVE(kBpl1mod, 0);
     MOVE(kBpl2mod, 0);
     s_ptList = list;
-    for (int p = 0; p < 3; p++) {
-        uint32_t a = planeAt(0, p);
-        MOVE(kBpl1pth + 4 * p, a >> 16);
-        MOVE(kBpl1pth + 4 * p + 2, a);
-        s_ptHigh[p] = (uint16_t)(a >> 16);
-    }
+    s_template.nownPlane = 0;
+    emitPlanePointers(0, true);
     if (s_recordTemplate)
         s_template.sprites = (uint16_t)(s_cop - s_copBase + 1);
     for (int sp = 0; sp < kPresentSprites; sp++) {
@@ -3197,14 +3210,7 @@ const char* emitCopper(int list, bool on)
             return "the presenter: the copper list is full";
         if (nr == s) {          // into or out of the own planes: first, before the line's fetch
             waitLine(s);
-            for (int p = 0; p < 3; p++) {
-                uint32_t a = planeAt(s - kPresentFirst, p);
-                if (s_recordTemplate || (uint16_t)(a >> 16) != s_ptHigh[p]) {
-                    MOVE(kBpl1pth + 4 * p, a >> 16);
-                    s_ptHigh[p] = (uint16_t)(a >> 16);
-                }
-                MOVE(kBpl1pth + 4 * p + 2, a);
-            }
+            emitPlanePointers(s - kPresentFirst, false);
             sk++;
             nr = sk < s_nswitch ? s_switchAt[sk] : kLast;
         }
@@ -3349,12 +3355,10 @@ __attribute__((noinline)) void patchCopper(int list)
     g_presentStats.steps = s_in->nsteps;
 }
 
-// When every list shows the shared planes, only the sprite pointers distinguish the list
-// addresses. Copy an emitted template into a free buffer and repoint it to that buffer's sprites.
-bool copyCopperTemplate(int list)
+// A recorded pointer group has both words of each address, even at a plane switch. Rebase
+// the copied list's own planes and sprites. The shared addresses stay as emitted.
+__attribute__((noinline)) bool copyCopperTemplate(int list)
 {
-    if (s_nown)
-        return false;
     int from = 0;
     while (from < kPresentLists && !s_templateReady[from])
         from++;
@@ -3367,6 +3371,15 @@ bool copyCopperTemplate(int list)
     EvenLong* dst = (EvenLong*)words;
     for (uint16_t k = n / 2; k; k--)
         *dst++ = *src++;
+    uint32_t delta = g_present.listPlanesChip[list] - g_present.listPlanesChip[from];
+    for (uint8_t k = 0; k < s_template.nownPlane; k++) {
+        uint16_t* plane = words + s_template.ownPlane[k];
+        for (int p = 0; p < 3; p++, plane += 4) {
+            uint32_t a = ((uint32_t)plane[0] << 16 | plane[2]) + delta;
+            plane[0] = (uint16_t)(a >> 16);
+            plane[2] = (uint16_t)a;
+        }
+    }
     uint16_t* sprite = words + s_template.sprites;
     uint32_t addr = g_present.spritesChip[list];
     for (int sp = 0; sp < kPresentSprites; sp++, sprite += 4, addr += kPresentSpriteWords * 2) {

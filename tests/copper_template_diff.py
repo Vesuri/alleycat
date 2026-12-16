@@ -31,6 +31,7 @@ PLANTS = {
     "record-key": ("if (was != now)\n                return false;",
                    "if (!was != !now)\n                return false;"),
     "copied-dlis": ("s_listDlis[list] = s_listDlis[from];", "(void)list;"),
+    "copied-planes": ("| plane[2]) + delta;", "| plane[2]); (void)delta;"),
     "position": ("words[t.pos[k]] = spritePosition(s_pos[k]);", "(void)words;"),
     "delay": ("words[t.delay[k]] = s_delay[t.delays[k] - kPresentFirst];", "(void)words;"),
     "dlist-mark": ("if (r.marked && !granulesDirty(r.addr >> 3, (uint16_t)(r.addr + r.n - 1) >> 3))",
@@ -77,7 +78,7 @@ def compare(t: Lib, f: Lib):
     top[0], top[0x1B], top[0x1D] = 0x52, 0x11, 2
     top[0x40], top[0x43], top[0x47], top[0x49] = 0x3A, 0x90, 0xA0, 0x50
     for epoch in range(26):
-        list_ = epoch % 3
+        list_ = (1, 2, 0)[epoch % 3]  # a copy from 2 to 0 crosses a 64K boundary downward
         frame = min(epoch, 24)    # the last input repeats with both identities unchanged
         top[0x17], top[0x18] = 0x34 + (frame % 8) * 2, 0x52
         top[0x1A] = 0x80 + (frame % 8) * 2

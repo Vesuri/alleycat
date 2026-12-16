@@ -86,21 +86,21 @@ take either path. It also uses observed calls per pass for the VCOUNT hook and w
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title+120 | 101,443 | presenter 49,186, DLIs 23,736, collisions 7,733, OS VBI 2,922 | 164.2% | 30% |
-| alley, play+60 | 129,155 | presenter 70,027, DLIs 37,541, collisions 10,945, clock 1,463 | 205.1% | 7% |
-| alley, keys to pause | 130,452 | presenter 69,688, DLIs 40,674, collisions 9,469, clock 1,608 | 247.7% | 5% |
+| title+120 | 102,581 | presenter 50,395, DLIs 23,792, collisions 8,376, OS VBI 2,918 | 165.6% | 28% |
+| alley, play+60 | 123,281 | presenter 53,206, DLIs 46,136, collisions 12,748, clock 1,801 | 219.2% | 9% |
+| alley, keys to pause | 128,409 | presenter 65,766, DLIs 40,708, collisions 11,573, clock 1,569 | 228.4% | 6% |
 
-The current 100-field title window ran 237 attract steps, 2.37 a field against the reference's
-2.86. It published 99 Copper lists, dropped one presentation and spun on none of its 494 waits.
-The parent ran 243 steps, published 95 lists and dropped one presentation in its window.
+The current 100-field title window ran 227 attract steps, 2.27 a field against the reference's
+2.86. It published 97 Copper lists, dropped two presentations and spun on none of its 426 waits.
+The parent ran 237 steps, published 99 lists and dropped one presentation in its window.
+Both builds repeated those counts in a second title+120 capture.
 
-Repricing the parent with the same model gives 223.5% for play+60 and 245.1% for keys to
-pause. The current play+60 window made no PM-store calls. The keys capture covers those
-calls, and the model leaves 531 cycles per pass for an estimated 11,731 at the reference's
-18.7 passes per field. The translated main path accounts for 3,177 of those 11,731 cycles.
-The two hottest stores, `$6FA6` and `$6FAB`, go from 190 static cycles each to 174 and 162 on
-the emitted PM path, excluding runtime bodies. The highest per-field costs are the presenter
-and DLIs. [Alley plan](open-work.md)
+The parent's keys window projected 247.7% load. Its play+60 window projected 205.1% with no
+PM-store calls in that window, against 1.10 calls per pass in the current one. The longer
+keys capture leaves 640 cycles per pass for an estimated 10,374 at the reference's 18.7 passes
+per field. The translated main path accounts for 3,177 cycles per pass. Its two hottest stores
+at `$6FA6` and `$6FAB` cost 174 and 162 static cycles on the emitted PM path, excluding runtime
+bodies. The highest per-field costs are the presenter and DLIs. [Alley plan](open-work.md)
 
 - **The translated code fits every screen but the screen changes.** Alone it takes 53.0% of
   the A500 in the alley, 58.2% in the rooms and 70.4% on the title. The heaviest alley and room frames come near

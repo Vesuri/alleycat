@@ -114,11 +114,14 @@ A500's own checks and speed are item 25's.
          runtime and the reference's pass counts. The phase calculation and regular delay
          stride are cheaper, and the two hottest generated stores have guarded PM paths.
          The report prices pacing, keeps, RANDOM, position writes and collision entries.
-         The keys capture still projects 247.7% load at the reference pass rate, with only
-         531 cycles per pass left after frame work. Reduce the per-field DLI and presenter
-         costs as well as the per-pass costs. Use the keys and fence captures to match the
-         keep, PM store and wait paths by workload, and use the reference-weighted instruction
-         report to rank further lowering work. Recheck the title for shared changes.
+         Free Copper buffers now reuse matching layouts with owned scrolling planes. The
+         keys capture still projects 228.4% load at the reference pass rate, with only 640
+         cycles per pass left after frame work. Reduce the per-field DLI and sprite costs
+         as well as the per-pass costs. MEASURED in the reference's NTSC keys tape from
+         play to pause, 1,988 of 3,884 writes into PM RAM repeat the byte already there.
+         Price a same-byte check for the PM paths and verify the collision walk and sprite
+         marks across an interrupt. Use the keys and fence captures to match keeps, PM stores
+         and waits by workload. Recheck the title for shared changes.
          [Measurements](design.md#feasibility) [Validation scope](checks.md)
       8. **Accept the alley.** On the PAL A500, repeat the 20-field window and the
          play-to-pause cadence capture. Require a VBI per emulated field and every changed

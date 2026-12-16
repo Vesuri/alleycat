@@ -1018,8 +1018,11 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    slot independent of whether its current value equals the one above it. It names its source,
    including both source bytes for mode 2's mixed colour, and its word in the list.
    The runtime sets up a list when that buffer is safe to write. It patches values in that same
-   buffer on later builds with the same structure. The Copper and COP1LC may own two distinct
-   buffers, and neither can be modified while it is owned. The DLI generators retain their own
+   buffer on later builds with the same structure. A matching template may also be copied
+   into a free buffer. Its sprite pointers and each group of list-owned plane pointers are
+   rebased to the destination's DMA addresses. Shared plane pointers and WAIT positions are
+   copied as emitted. The Copper and COP1LC may own two distinct buffers, and neither can be
+   modified while it is owned. The DLI generators retain their own
    stores and the read instants of point 4. HPOS and SIZE are shared with the collision walk.
    A cacheable handler can use a second lowering. Its indexed reads are either statically
    inside the kept ranges or checked against the same set before the read. Sound stores and
