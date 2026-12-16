@@ -11,7 +11,7 @@
 #             reference's cat passes $7F by itself at play+1140).
 # The four run at once, each on its own gdb port (DEBUG_PORT), from INPUT_PORT up: by default 400
 # above the FS-UAE helpers' default for amiga/ (2345 + its path's cksum mod 400), past every
-# project's default.
+# project's default. Deterministic FS-UAE timing keeps the pacing comparison repeatable.
 # Then the pacing (T16 point 7): the keys tape's alley, play to pause, on the reference with the
 # budget (refrun --budget, tools/atari800/ref_tapes.sh) against the keys run's `rate` line, by
 # tools/amiga_input_check.py.
@@ -36,6 +36,7 @@ tape() {   # name, port, a500_tape.py arguments after TAPE STOPS OUT
 	shift 4
 	mkdir -p "$t/$name"
 	( cd "$root/amiga" && DEBUG_PORT="$p" AMIGA_SETUP="$setup" FSUAE_RUN="$rel/$name/run" WARP=1 \
+		DETERMINISTIC="${DETERMINISTIC:-1}" \
 		JOY1_DEVICE=keyboard \
 		DRIVER="python3 -u ../tools/a500_tape.py $tp $stops $rel/$name/tape.txt $*" \
 		./diag_run.sh "${INPUT_SECONDS:-300}" ) > "$t/$name/diag.log" 2>&1

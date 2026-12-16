@@ -255,6 +255,13 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   the passes that fit in `a3` − `a5`, the guest time real time had reached at the last wait
   ([translator design](translator-design.md) T16), so that idle polling costs main code
   nothing and the skip never runs ahead of real time.
+- **The alley delay** uses the guest clock's 16.16 stride to find the first turn in
+  VCOUNT `$41`'s interval or the last turn of the pass. It keeps the clock's fractional
+  precision and wrap and leaves the translated turn, including any `$66BA` call, at the
+  same guest time. MEASURED in `make profile`'s 20 A500 fields at play+60, a call of
+  `rt_clock_alley` covering 20 turns with no `$41` hit took 11,708 inclusive 68000 cycles
+  before and 2,354 after (nine and five calls). The fields' DLI and presenter work
+  differed. [Timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)
 - **The wait** folds and samples real time once. Behind by more than one NTSC frame, the lag
   past one frame is dropped (O10), and `a3` becomes the lag / K, the count at which guest time
   can next be ahead. Guest time ahead of real time spins until real time reaches it. The wait
@@ -297,6 +304,9 @@ and 14.
    - `pace_alley` from `$55FB` to `$560F` over X and the clock at random, half of the cases
      shortly before VCOUNT `$41`: the `$66BA` calls with their X and clock, A, X, the clock, S
      and memory must be equal;
+   - the delay search against a separate turn-by-turn VCOUNT oracle over fractional
+     boundaries, frame and counter wrap, and strides inside and outside the fast path.
+     The oracle also checks the last-turn and hit counters, with rounding and wrap plants;
    - `pace_room` for every A: A, X and the clock;
    - `pace_fishbowl` for every X: A, X and the clock;
    - the three hooks to the next leader, due and not due; the wait entries: the registers and

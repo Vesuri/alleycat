@@ -196,6 +196,8 @@ class Profile(Reduction):
         self.at = collections.Counter()      # (stack, PC) -> cycles
         self.nat = collections.Counter()     # (stack, PC) -> executions
         self.delay_turns = collections.Counter()
+        self.delay_samples = {}              # (turns, hit $41) -> (calls, cycles)
+        self.delay_start = None
 
     def feed(self, trace, end_pc=None):
         import struct
@@ -261,9 +263,18 @@ class Profile(Reduction):
                 selfc[pc] += c
                 counts[pc] += 1
                 if (mark := marks.get(pc)) is not None:
-                    if mark.startswith("turns"):
+                    if mark == "delay_entry":
+                        self.delay_start = pos - c
+                    elif mark.startswith("turns"):
                         returned = u("<I", d, off - 68)[0]   # d0 at rt_clock_alley's RTS
-                        self.delay_turns[1 + (returned >> 8)] += 1
+                        turns = 1 + (returned >> 8)
+                        self.delay_turns[turns] += 1
+                        if self.delay_start is not None:
+                            # The assembly entry masks the interrupts for the whole C call.
+                            key = (turns, (returned & 255) == 0x41)
+                            calls, cycles = self.delay_samples.get(key, (0, 0))
+                            self.delay_samples[key] = calls + 1, cycles + pos - self.delay_start
+                            self.delay_start = None
                     else:
                         self.events.append((len(self.fields), mark))
                 stacks[stack] += c
@@ -405,7 +416,8 @@ def alley_marks(elf, by, base):
     marks = {name: base + by[symbol] for name, symbol in (
         ("vbi", "rt_vbi_service"), ("swap", "_Z11presentSwapv"), ("drop", "_Z14presentRestartv"),
         ("present", "rt_vbi_present"), ("built", "_Z14presentConvertv"),
-        ("passes", "g_55E3"), ("calls66ba", "g_5607"), ("delay_calls", "rt_hle_pace_alley"))}
+        ("passes", "g_55E3"), ("calls66ba", "g_5607"), ("delay_calls", "rt_hle_pace_alley"),
+        ("delay_entry", "rt_clock_alley"))}
     for symbol, event, pattern in (
         ("rt_vbi_present", "return", r"rts\s*$"),
         ("rt_clock_alley", "turns", r"rts\s*$"),
@@ -565,6 +577,15 @@ def drive(scene: str, out: Path) -> int:
             g.cmd("delete")
             g.cmd("monitor fields 1", timeout=60)
             v = g.value("g_vbiCount")
+            # The alignment field may have missed its VBI. Reach the scene's
+            # requested guest VBI at a field boundary before measuring it.
+            for _ in range(after):
+                if v >= v0 + after:
+                    break
+                g.cmd("monitor fields 1", timeout=60)
+                v = g.value("g_vbiCount")
+            if v != v0 + after and after:
+                raise ValueError(f"{scene}: cannot align to {state}+{after}, reached {state}+{v - v0}")
         t.log(f"start vblank={v} ({state}+{v - v0})")
         if not alley:
             g.cmd("delete")
@@ -738,6 +759,14 @@ def compare(a: Path, b: Path) -> int:
                 count = red.counts.get(pc, 0)
                 results.append(f"{red.inclusive()[pc] / count:,.0f} ({count} calls)" if count else "unreached")
             print(f"    {symbol:22} {results[0]:>20} {results[1]:>20}")
+        before, after = (getattr(r, "delay_samples", {}) for r in (ra, rb))
+        if keys := before.keys() & after.keys():
+            print("  rt_clock_alley cycles per call at matched turn counts (before, after)")
+            for turns, hit in sorted(keys):
+                n0, c0 = before[turns, hit]
+                n1, c1 = after[turns, hit]
+                print(f"    {turns:3} turns, {'hit $41' if hit else 'no hit ':7}  "
+                      f"{c0 / n0:>9,.1f} ({n0} calls), {c1 / n1:>9,.1f} ({n1} calls)")
     return 0
 
 

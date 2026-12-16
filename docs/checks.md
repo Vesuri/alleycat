@@ -75,7 +75,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 | `make test-pace` | 2.4 min | |
 | `make test-os` | 36 s | |
 | `make test-amiga` | 1.7 min | the build, the launch and quit runs, the title on the `a1200-060` setup (its control waits out a 40 s freeze), the boot to the title in warp, their controls, the joystick tape into the alley on the `a1200-030` setup, and the alley's frame against atari800's there |
-| `make test-input` | 2.2 min | four tapes on the a1200-030 setup at once, in warp (the keys tape's 1,624 vertical blanks the longest, about 110 s), and the reference's keys tape with the budget |
+| `make test-input` | 2.2 min | four tapes on the a1200-030 setup at once, in deterministic mode and warp (the keys tape's 1,624 vertical blanks the longest), and the reference's keys tape with the budget |
 | `make test-route` | 4.5 min | one steered run on the a1200-030 setup, in FS-UAE's deterministic mode and warp, through game over and back to the title |
 | `make test-whdload` | 35 s | three WHDLoad runs on the a1200-030 setup and one on the a1200-060 setup, in warp |
 | `make test-release-installer` | 1.5 min | eight Installer runs and two Workbench starts (70 s), then four plants (19 s), one at a time, in warp |

@@ -80,6 +80,7 @@ STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
 # clock.cpp's PaceStats (runtime.h), as pace_stats copies it: its per-row arrays kPaceRows long
 ROWS = len(H.WAIT_ROW)
 ST_SPINS, ST_DROPPED = ROWS, 2 * ROWS
+ST_66BA = 4 * ROWS
 ST_RATE_REAL = 4 * ROWS + 6
 ST_RATE_GUEST, ST_RATE_PASSES = ST_RATE_REAL + ROWS, ST_RATE_REAL + 2 * ROWS
 ST_WORDS = ST_RATE_REAL + 3 * ROWS + 1
@@ -609,6 +610,57 @@ def poly_bits() -> list[int]:
     return s
 
 
+def alley_clock(lib: Lib, ck: Check, stop_on_failure: bool = False) -> None:
+    """Compare the native jump to each individual VCOUNT sample at full guest precision."""
+    mask = (1 << 48) - 1
+    hit = 0x41 * 2 * LINE << 16
+    past = hit + (2 * LINE << 16)
+    strides = (0, 0xFFFF, 0x10000, 0x10001, 12 * k_of("kKAlley"), 100 << 16,
+               (117 << 16) - 1, 117 << 16, 229 << 16)
+    cases = []
+    for stride in strides:
+        for x in (0, 1, 2, 20, 255):
+            last = (x - 1) & 255
+            for at in (hit, past, (FRAME << 16) + hit, (1 << 48) + hit):
+                for offset in (-1, 0, 1):
+                    # The boundary just before, exactly at, or just after the last sample.
+                    cases.append((at - last * stride + offset, x, stride, 1))
+            for at in (hit, past, FRAME << 16, 1 << 48):
+                for offset in (-1, 0, 1):
+                    cases.append((at + offset, x, stride, 1))
+    rng = random.Random(0x55FE)
+    kal = k_of("kKAlley")
+    for _ in range(2048):
+        k16 = rng.choice([kal, rng.randrange(1 << 18), rng.getrandbits(32)])
+        cases.append((rng.getrandbits(48), rng.getrandbits(32), k16, rng.randrange(256)))
+    for t, x, k16, turn in cases:
+        # Include signed a5 - d6 and a fractional carry into the first read.
+        a5, d6 = rng.getrandbits(32), rng.getrandbits(16)
+        count = ((a5 - d6 + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
+        g = (t - count * k16) & mask
+        lib.set((g >> 16, g & 0xFFFF), k16)
+        first = t & mask
+        last = (x - 1) & 255
+        for j in range(last + 1):
+            sample = ((first + j * turn * k16) & mask) >> 16
+            v = sample % FRAME // (2 * LINE)
+            if v == 0x41:
+                break
+        passes, hits = lib.passes()[0], lib.stats()[ST_66BA]
+        result, stop = lib.call(4, a5, d6, x, turn)
+        deltas = (lib.passes()[0] - passes, lib.stats()[ST_66BA] - hits)
+        if stop or result != (j << 8 | v) or deltas != (j == last, v == 0x41):
+            ck.fail(f"alley clock at {first:012X}, X={x & 255}, step={turn * k16}: "
+                    f"{result >> 8}/{result & 255:02X} {deltas} {stop}, "
+                    f"want {j}/{v:02X} {(int(j == last), int(v == 0x41))}")
+            if stop_on_failure:
+                break
+        ck.count("alley clock cases")
+        ck.count("alley clock first hits", v == 0x41 and j == 0)
+        ck.count("alley clock later hits", v == 0x41 and j > 0)
+        ck.count("alley clock last misses", v != 0x41 and j == last)
+
+
 def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
     def check_scale(c, k16):
         p = c * k16
@@ -913,8 +965,19 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=16)
     ap.add_argument("--plant", choices=sorted(PLANTS))
     ap.add_argument("--expect-fail", action="store_true")
+    ap.add_argument("--alley-clock-only", action="store_true")
     ap.add_argument("--tmp", type=Path, default=REPO / "tmp/pace")
     a = ap.parse_args(argv)
+    if a.alley_clock_only:
+        ck = Check()
+        alley_clock(Lib(a.lib), ck, a.expect_fail)
+        for b in ck.bad:
+            print("MISMATCH " + b)
+        if a.expect_fail:
+            print("pace: ok, the plant fails (1 mismatch)" if ck.bad else "pace: FAIL the plant passed")
+            return int(not ck.bad)
+        print(f"pace: {'FAIL' if ck.bad else 'ok'} ({ck.n.get('alley clock cases', 0)} alley clock cases)")
+        return int(bool(ck.bad))
     bad = M.verify_tools()
     if bad:
         print("\n".join(f"pace: FAIL {b}" for b in bad))
@@ -944,12 +1007,14 @@ def main(argv=None) -> int:
     for x in (0x560F, 0x1E44, 0x5726):
         print(f"pace: flags live at ${x:04X}: {' '.join(live(plain_pg, x)) or 'none'}")
     rows(hle_pg, plain_pg, lib, ram, a.cases, rng, ck)
+    alley_clock(lib, ck)
     functions(lib, rng, ck, a.cases)
     for b in ck.bad:
         print("MISMATCH " + b)
     n = ck.n
     print("pace: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items()) if k != "bad"))
-    need = ("alley cases", "alley cases calling $66BA", "room cases", "hook cases",
+    need = ("alley cases", "alley cases calling $66BA", "alley clock first hits",
+            "alley clock later hits", "alley clock last misses", "room cases", "hook cases",
             "title skip cases", "title edge cases", "title skips", "title skips to the counter",
             "title skips to real time",
             "wait entry cases", "scale cases", "random and vcount cases", "wsync cases", "pm write cases",

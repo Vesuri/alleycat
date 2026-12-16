@@ -40,7 +40,8 @@ fi
 
 # diff NAME LIB [ARGS]: pace_diff.py, its last line
 diff_run() {
-	name="$1"; lib="$2"; shift 2
+	local name="$1" lib="$2"
+	shift 2
 	python3 tests/pace_diff.py "$img" "$lib" "$ram" --tmp "$out" "$@" > "$out/$name.log" 2>&1
 }
 if diff_run diff build/pace/libpace.dylib; then
@@ -91,6 +92,7 @@ done
 # plant NAME OLD NEW: clock.cpp with OLD (which must occur once) replaced by NEW must fail.
 plant() {
 	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib"
+	local name="$1"
 	if ! python3 - "$2" "$3" src/runtime/clock.cpp "$src" <<'PY'
 import sys
 old, new, src, dst = sys.argv[1:]
@@ -99,16 +101,20 @@ if s.count(old) != 1:
     sys.exit(f"the plant's text occurs {s.count(old)} times")
 open(dst, "w").write(s.replace(old, new))
 PY
-	then bad "plant $1: its text is not in clock.cpp once"; return; fi
-	build "$lib" "$src" || { bad "plant $1 does not build"; return; }
-	if diff_run "plant-$1" "$lib" --cases 40 --expect-fail; then
-		ok "plant $1 fails ($(tail -1 "$out/plant-$1.log" | sed 's/.*(//; s/)//'))"
+	then bad "plant $name: its text is not in clock.cpp once"; return; fi
+	shift 3
+	build "$lib" "$src" || { bad "plant $name does not build"; return; }
+	if diff_run "plant-$name" "$lib" --cases 40 --expect-fail "$@"; then
+		ok "plant $name fails ($(tail -1 "$out/plant-$name.log" | sed 's/.*(//; s/)//'))"
 	else
-		bad "plant $1 (see $out/plant-$1.log)"
+		bad "plant $name (see $out/plant-$name.log)"
 	fi
 }
 plant scale-high 'if (uh) {            // most' 'if (uh > 1) {            // most'
-plant vcount41 'if (v == 0x41) {' 'if (v == 0x42) {'
+plant vcount41 'kAlleyVcount = 0x41' 'kAlleyVcount = 0x42'
+plant alley-ceil 'if (turnOffset((uint16_t)step.cyc, step.frac, t.frac, j) < distance)' \
+	'if (turnOffset((uint16_t)step.cyc, step.frac, t.frac, j) <= distance)' --alley-clock-only
+plant alley-wrap 'distance = toWrap + kAlleyHit;' 'distance = kAlleyHit;' --alley-clock-only
 plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
 plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
 plant random-reset 'return 0xFF;' 'return 0x00;'

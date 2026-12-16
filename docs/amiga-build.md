@@ -145,6 +145,9 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   accepted frames whose presenter has yet to return are pending. The profile reports those
   boundaries separately. It also reports passes, `$66BA` calls, VCOUNT turns per completed
   delay call, waits, spins, dropped guest cycles and DLI, sprite and conversion workload.
+  The profile aligns the short window to its requested guest VBI even if an alignment
+  field missed delivery. The comparison groups complete `rt_clock_alley` calls by turn
+  count and whether they reach `$41`.
   `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the

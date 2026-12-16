@@ -716,6 +716,20 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
        and counts X down by them, and returns in `d7` the VCOUNT of the turn it stops at. The
        translated CMP, BNE, `$66BA` call and DEX/BNE then run that turn, so `$66BA` is called
        as the loop calls it, at the guest time of its turn.
+       The native search tests the first turn's scanline pair and finds the next half-open
+       interval for VCOUNT `$41`, guest cycles 14,820 through 15,047 of an NTSC frame.
+       A run of at most 256 samples with stride at least 1 and below 117 guest cycles spans
+       less than one NTSC frame, and a stride in that range cannot jump over the interval.
+       If the run reaches the start of the interval, the first turn in it is the ceiling of the
+       distance in 16.16 units divided by the stride. The upper eight fractional bits give a
+       word divisor. The divisor is at least 256 and the exact quotient is at most 255.
+       Truncating the divisor can therefore raise the ratio by less than one. Truncating
+       the numerator cannot take the quotient below the exact floor. Testing the estimated
+       turn at full precision resolves the rounding. Otherwise the last turn supplies
+       VCOUNT. The 32-bit whole-cycle wrap is
+       at frame phase 8,632, outside the interval. If it comes before the next interval, the
+       search measures to the interval after cycle zero. Other strides keep the turn-by-turn
+       search. Both paths count the last turn and a `$41` hit independently.
      - `pace_room` replaces `$1E40–$1E43` with `moveq #2,d6`, `moveq #4,d7`,
        `jsr rt_hle_pace_room`: TAX's and a turn's cycles. X ≤ `$80` runs X + 1 turns and
        leaves `$FF`, above it one turn; N and Z as the last DEX leaves them, the X bit kept.

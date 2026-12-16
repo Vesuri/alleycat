@@ -110,27 +110,21 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED in two identical 20-field A500 windows at play+60, there were 9 alley passes
-      at `$55E3`, 17 VBIs served, 6 presentations dropped and 6 lists published. Five
-      publications were late and one came from a build begun before the window. The
-      play-to-pause capture ran 233 whole fields with 121 passes, 25 fields without a VBI,
-      91 dropped presentations and 51 late publications. The joystick and steered
-      fence-approach captures use the same field accounting. Compare parent and candidate
-      on the same inputs and boundaries. Where RANDOM changes the work, compare like calls
-      or builds and include the workload counts. [Profile scenes and ledger](amiga-build.md#profiles)
+      MEASURED in the 20-field A500 window at play+60 with the interval search, there
+      were 5 alley passes at `$55E3`, 18 VBIs served, 8 presentations dropped and 7 lists
+      published late. In its parent's window there were 9 passes, 17 VBIs and 6 dropped
+      presentations. The windows replayed 451 and 431 DLIs respectively and made different
+      presenter builds. The parent build's keys capture ran 233 whole fields with 121 passes,
+      25 fields without a VBI, 91 dropped presentations and 51 late publications. The joystick
+      and steered fence-approach captures use the same field accounting. Compare parent and
+      candidate on the same inputs and boundaries. Where RANDOM changes the work, compare like
+      calls or builds and include the workload counts. [Profile scenes and ledger](amiga-build.md#profiles)
 
-      With the short capture, `make feasibility` estimates 351.9% load at the reference
-      pass rate. DERIVED from that estimate, the budget gap is about 357,000 cycles per PAL
-      field. The model prices the VCOUNT hook and wait setup per pass. Remeasure these
-      prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
+      With the current short capture, `make feasibility` estimates 238.3% load at the
+      reference pass rate. DERIVED from that estimate, the budget gap is about 196,000
+      cycles per PAL field. The model prices the VCOUNT hook and wait setup per pass.
+      Remeasure these prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
 
-      2. **Batch the alley delay's VCOUNT turns.** `rt_clock_alley` took 11,708 inclusive cycles
-         per call over nine calls of 20 turns each in the short capture. Use the guest clock
-         and the `$41` VCOUNT interval to jump to the first turn that reads it or to the last turn.
-         Keep fractional time, frame and counter wrap, the exact exit state and guest cycles,
-         and every translated `$66BA` call at the turn that reaches it. Judge the result by
-         cycles per delay call at matched turn counts and run `make test-pace` against the
-         translated loop.
       3. **Cut the alley DLI replay cost.** Measure `$76E3` separately at its workload of up
          to 25 DLIs per field. Use the replay's existing read checks and timed records to
          append display writes and their collision indexes together. Reduce the copies

@@ -309,27 +309,78 @@ extern "C" void rt_clock_vbi(uint32_t a5)
     }
 }
 
+namespace {
+
+const uint8_t kAlleyVcount = 0x41;
+const uint16_t kVcountCycles = 2 * kLine;
+const uint16_t kAlleyHit = kAlleyVcount * kVcountCycles;
+const uint16_t kAlleyPast = kAlleyHit + kVcountCycles;
+static_assert(0x100000000ULL % kFrame < kAlleyHit, "cycle wrap does not truncate the hit interval");
+
+// Whole cycles advanced after j turns, including the carry from the initial fraction.
+// Keep the operands narrow at the call boundary so GCC emits word multiplies.
+__attribute__((noinline)) uint32_t turnOffset(uint16_t cycles, uint16_t fraction,
+                                             uint16_t frac, uint16_t j)
+{
+    return mul16(j, cycles) + ((mul16(j, fraction) + frac) >> 16);
+}
+
+uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
+{
+    // T16: restrict the interval search to strides that fit one frame over
+    // 255 advances and fit within the width of the VCOUNT interval.
+    if (!step.cyc || step.cyc >= kFrame / 255) {
+        for (uint16_t j = 0;; j++) {
+            uint8_t v = clockVcount(t);
+            if (v == kAlleyVcount || j == last)
+                return (uint32_t)j << 8 | v;
+            t = timeAdd(t, step);
+        }
+    }
+
+    uint16_t phase = mod16(t.cyc, kFrame);
+    if (phase >= kAlleyHit && phase < kAlleyPast)
+        return kAlleyVcount;
+    uint32_t span = turnOffset((uint16_t)step.cyc, step.frac, t.frac, last);
+    uint32_t end = t.cyc + span;
+    uint32_t distance = phase < kAlleyHit ? kAlleyHit - phase : kFrame - phase + kAlleyHit;
+    if (end < t.cyc) {
+        uint32_t toWrap = 0u - t.cyc;
+        if (distance >= toWrap)
+            distance = toWrap + kAlleyHit;
+    }
+    if (distance <= span) {
+        // The divisor's top 16 bits keep the quotient at the exact floor
+        // or ceiling (T16). Test the turn with all 16 fractional bits.
+        uint32_t remaining = (distance << 16) - t.frac;
+        uint16_t stride = (uint16_t)((step.cyc << 8) | (step.frac >> 8));
+        uint16_t j = div16(remaining >> 8, stride);
+        if (turnOffset((uint16_t)step.cyc, step.frac, t.frac, j) < distance)
+            j++;
+        return (uint32_t)j << 8 | kAlleyVcount;
+    }
+    uint32_t endPhase = end < t.cyc ? end : phase + span;
+    if (endPhase >= kFrame)
+        endPhase -= kFrame;
+    return (uint32_t)last << 8 | div16(endPhase, kVcountCycles);
+}
+
+}  // namespace
+
 // pace_alley (translator/hle.py): the VCOUNT read at `a5 - d6`, X turns left counting this one
-// (0 for 256), a turn's counted cycles. Runs the turns that read anything but $41, up to the
-// last; returns the turns run in bits 8-16 and the VCOUNT of the turn it stops at in bits 0-7.
+// (0 for 256), a turn's counted cycles. Returns the turns run in bits 8-16 and the VCOUNT
+// of the turn it stops at in bits 0-7, leaving that turn to the translated code.
 extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_t turn)
 {
-    uint32_t turns = (x & 0xFF) ? (x & 0xFF) : 256;
+    uint16_t last = (uint8_t)(x - 1);
     GuestTime t = guestTime(a5, (uint16_t)d6);
     GuestTime step = timeScale((int32_t)turn, g_k16);
-    uint32_t j = 0;
-    for (;; j++) {
-        uint8_t v = clockVcount(t);
-        if (j == turns - 1)             // the pass's last turn
-            rt_passes[0]++;
-        if (v == 0x41) {
-            g_pace.calls66ba++;
-            return j << 8 | v;
-        }
-        if (j == turns - 1)
-            return j << 8 | v;
-        t = timeAdd(t, step);
-    }
+    uint32_t result = alleyTurn(t, step, last);
+    if ((result >> 8) == last)
+        rt_passes[0]++;
+    if ((uint8_t)result == kAlleyVcount)
+        g_pace.calls66ba++;
+    return result;
 }
 
 // The spin of a wait that found guest time ahead: 1 while real time has not reached g_spinTo.
