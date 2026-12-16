@@ -125,6 +125,18 @@ void present_dli_step(int at, int kind, int reg, int value, int cycles)
     presentDliStep((uint16_t)at, (uint8_t)kind, (uint8_t)reg, (uint8_t)value, (uint8_t)cycles);
 }
 void present_dli_end() { rt_present_dli(); }
+void present_dli_identity(uint32_t timing, uint32_t record)
+{
+    PresentInput& in = presentCollecting();
+    in.dliIdentity[in.dlis] = {timing, record};
+}
+int present_list_dlis(int list, uint8_t* out)
+{
+    const uint8_t* lines;
+    int n = presentListDlis(list, lines);
+    memcpy(out, lines, (size_t)n);
+    return n;
+}
 void present_dli_compact(const uint8_t* records, uint16_t n)
 {
     PresentInput& in = presentCollecting();

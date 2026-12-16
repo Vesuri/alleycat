@@ -229,7 +229,7 @@ for p in miss reads far-miss short-reach room nsteps copy latch regs at stores l
 done
 job dli-run case_run dli-run "rt_dli_run against dliEvalTo's replay path" tests/dli_run_diff.py
 for p in due line-clamp nmien handler handler-order top bound full stale-dli jump first count \
-		entry dlis shown counted; do
+		entry dlis shown counted timing record; do
 	job dli-run-$p case_plant dli-run-$p "rt_dli_run plant $p" tests/dli_run_diff.py --plant $p
 done
 
@@ -256,7 +256,7 @@ done
 
 job copper-template case_run copper-template "the Copper template against full emission" \
 	tests/copper_template_diff.py --tmp "$out"
-for p in offset mixed source compact-timing col-split split-gen position delay dlist-mark; do
+for p in offset mixed source compact-timing col-split col-layout split-gen position delay dlist-mark timing-key record-key copied-dlis; do
 	job copper-template-$p case_run "copper-template-$p" "Copper template plant $p fails" \
 		tests/copper_template_diff.py --tmp "$out" --plant "$p" --expect-fail
 done

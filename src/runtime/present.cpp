@@ -110,6 +110,8 @@ static_assert(offsetof(PresentInput, at) == 0x1962, "PI_AT");
 static_assert(offsetof(PresentInput, dlis) == 0x1964, "PI_DLIS");
 static_assert(offsetof(PresentInput, nnoted) == 0x1C6A, "PI_NNOTED");
 static_assert(offsetof(PresentInput, notedOver) == 0x1C6B, "PI_NOTEDOVER");
+static_assert(offsetof(PresentInput, dliIdentity) == 0x2480 && sizeof(PresentDliIdentity) == 8 &&
+                  offsetof(PresentDliIdentity, record) == 4, "PI_DLI_ID");
 static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 255, "PI_NOTED");
 static_assert(offsetof(PresentInput, dli) == 0xA0 && sizeof(PresentDli) == 6 &&
                   offsetof(PresentDli, n) == 2 && offsetof(PresentDli, x0) == 4,
@@ -519,6 +521,7 @@ uint16_t s_nkeep;
 // are equal, the frame presented's bands are the last frame built's
 uint32_t s_bandGen = 1, s_keepGen = 0;
 uint32_t s_bandLayoutGen = 1, s_bandDeltaBase;
+uint32_t s_bandSourceGen = 1;            // the bands' positions and sources, independent of values
 const uint8_t kStructure = 1, kColours = 2;
 #ifndef PLACE_CACHE_OFF
 const uint8_t kSpriteBands = 4;
@@ -549,18 +552,21 @@ inline bool structural(uint8_t r)
 // measurement; tests/place_cache_diff.py's reference).
 // The bands are a function of the walk, DMACTL and HSCROL at the top, and the DLIs' first
 // cycles and steps, wherever their slots; placeDlis alone writes them. A call whose walk, top
-// and DLIs are the last call's leaves the last call's bands (PlaceFrame): that call left each
-// DLI's steps in the cache at its slots, placed or found there. A call that places records its
+// and DLIs are the last call's leaves the last call's bands (PlaceFrame). The frame stores the
+// record identities and the cache stores the steps of untagged DLIs. A call that places records its
 // frame only when it places every DLI without a stop.
 static_assert(sizeof(PresentStep) == sizeof(Long), "a step is a long");
 struct DliPlaced {
     uint16_t walk, first, n, nb;                     // walk 0: empty
     uint8_t x0, dmactl, hscrol, dmactlOut, hscrolOut;
+    uint32_t timing;
 };
 struct PlaceFrame {
     uint16_t walk, nout;                             // walk 0: no call, or one that stopped
     uint8_t ndli, dmactl, hscrol;
+    bool tagged;                                    // compare tagged records by identity
     PresentDli dli[kPresentMaxDli];
+    uint32_t record[kPresentMaxDli];                 // a tagged record's raw values may be stale
     uint16_t source[kMaxBands];                      // the last frame's placed writes, in order
 };
 struct PlaceCache {
@@ -626,7 +632,7 @@ void newWalk()
 }
 
 bool samePlaced(const DliPlaced& c, const Long* cached, const PresentDli& d,
-                uint8_t dmactl, uint8_t hscrol, const Long* st)
+                uint8_t dmactl, uint8_t hscrol, const Long* st, bool knownTiming)
 {
 #if defined(PLACE_CACHE_OFF)
     (void)c;
@@ -635,11 +641,14 @@ bool samePlaced(const DliPlaced& c, const Long* cached, const PresentDli& d,
     (void)dmactl;
     (void)hscrol;
     (void)st;
+    (void)knownTiming;
     return false;
 #else
     if (c.walk != s_walk || c.first != d.first || c.n != d.n || c.x0 != d.x0 ||
         c.dmactl != dmactl || c.hscrol != hscrol)
         return false;
+    if (knownTiming)
+        return true;
     for (uint16_t i = d.n; i; i--)
         if (*cached++ != *st++)
             return false;
@@ -656,11 +665,9 @@ bool sameTiming(const DliPlaced& c, const PresentStep* was, const PresentDli& d,
     if (c.walk != s_walk || c.first != d.first || c.n != d.n || c.x0 != d.x0 ||
         c.dmactl != dmactl || c.hscrol != hscrol)
         return false;
-    const Long valueMask = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? 0x0000FF00 : 0x00FF0000;
     for (uint16_t i = d.n; i; i--, was++, now++) {
         Long diff = *(const Long*)was ^ *(const Long*)now;
-        if (diff && ((diff & ~valueMask) || now->writeReg() == kDmactl ||
-                     now->writeReg() == kHscrol))
+        if (presentTimingChanged(diff, *now))
             return false;
     }
     return true;
@@ -690,12 +697,30 @@ bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t d
     const PresentDli* d = in.dli;
     const PresentDli* e = f.dli;
     const PresentDli* last = d + ndli;
+    const PresentDliIdentity* id = in.dliIdentity;
+    const uint32_t* record = f.record;
     uint16_t lo = ndli ? d->first : 0, end = lo;
     for (; d != last; d++, e++) {
         if (*(const Long*)d != *(const Long*)e || d->x0 != e->x0 || d->first < end)
             return false;
         end = (uint16_t)(d->first + d->n);
+        if (f.tagged) {
+            uint32_t was = *record++, now = (id++)->record;
+            if (was != now)
+                return false;
+            if (!now) {
+                if (end > kPresentDliSteps)
+                    return false;
+                const Long* oldSteps = pc.step + d->first;
+                const Long* newSteps = (const Long*)(in.step + d->first);
+                for (uint16_t i = d->n; i; i--)
+                    if (*oldSteps++ != *newSteps++)
+                        return false;
+            }
+        }
     }
+    if (f.tagged)
+        return true;
     // Then the steps from the first DLI's slot to the last one's end, as one block: the last
     // call left each DLI's steps at its slots. A slot between two DLIs', which the last call did
     // not leave, can only make the frame differ.
@@ -714,7 +739,7 @@ bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t d
 bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmactl,
                   uint8_t hscrol, Band* out, uint8_t& delta)
 {
-    const PlaceFrame& f = pc.frame;
+    PlaceFrame& f = pc.frame;
     if (f.walk != s_walk || f.ndli != ndli || f.dmactl != dmactl || f.hscrol != hscrol)
         return false;
     uint16_t end = 0;
@@ -725,21 +750,24 @@ bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmac
             c.walk != s_walk || c.first != d.first || c.n != d.n || c.x0 != d.x0 ||
             c.dmactl != dmactl || c.hscrol != hscrol)
             return false;
-        const PresentStep* now = in.step + d.first;
-        Long* was = pc.step + d.first;
-        const Long valueMask = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? 0x0000FF00 : 0x00FF0000;
-        for (uint16_t i = d.n; i; i--, now++, was++) {
-            Long next = *(const Long*)now;
-            Long diff = *was ^ next;
-            if (!diff)
-                continue;
-            if ((diff & ~valueMask) || now->writeReg() == kDmactl || now->writeReg() == kHscrol) {
-                // Earlier palette values may already have been refreshed for this DLI.
-                c.walk = 0;
-                return false;
+        const PresentDliIdentity& id = in.dliIdentity[k];
+        if (!id.timing || id.timing != c.timing) {
+            const PresentStep* now = in.step + d.first;
+            Long* was = pc.step + d.first;
+            for (uint16_t i = d.n; i; i--, now++, was++) {
+                Long next = *(const Long*)now;
+                if (presentTimingChanged(*was ^ next, *now)) {
+                    // Earlier palette values may already have been refreshed for this DLI.
+                    c.walk = 0;
+                    return false;
+                }
+                if (*was != next)
+                    *was = next;
             }
-            *was = next;
+            c.timing = id.timing;
         }
+        f.record[k] = id.record;
+        f.tagged |= id.record != 0;
         end = (uint16_t)(d.first + d.n);
         dmactl = c.dmactlOut;
         hscrol = c.hscrolOut;
@@ -780,6 +808,11 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
 #ifndef PLACE_CACHE_OFF
     uint8_t delta = 0;
     if (refreshFrame(pc, in, ndli, dmactl, hscrol, out, delta)) {
+        if (!delta) {
+            g_presentStats.placedFrames++;
+            nout = f.nout;
+            return 0;
+        }
         if (out == s_band) {
             s_bandDeltaBase = s_bandGen;
             s_bandDelta = (uint8_t)(delta & (kStructure | kColours));
@@ -795,9 +828,11 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     if (out == s_band) {
         s_bandGen++;
         s_bandLayoutGen++;
+        s_bandSourceGen++;
         s_bandDeltaBase = 0;
     }
     f.walk = 0;
+    f.tagged = false;
     f.ndli = (uint8_t)ndli;
     f.dmactl = dmactl;
     f.hscrol = hscrol;
@@ -808,7 +843,9 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         DliPlaced& c = pc.dli[k];
         Band* b = pc.band + d.first;
         uint16_t* source = pc.source + d.first;
-        if (samePlaced(c, pc.step + d.first, d, dmactl, hscrol, (const Long*)st)) {
+        const PresentDliIdentity& id = in.dliIdentity[k];
+        bool knownTiming = id.timing && c.timing == id.timing;
+        if (samePlaced(c, pc.step + d.first, d, dmactl, hscrol, (const Long*)st, knownTiming)) {
             g_presentStats.placedKept++;
 #ifndef PLACE_CACHE_OFF
         } else if (sameTiming(c, (const PresentStep*)(pc.step + d.first), d, dmactl, hscrol, st)) {
@@ -875,6 +912,9 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
             c.hscrolOut = hscrol;
             c.walk = s_walk;
         }
+        c.timing = id.timing;
+        f.record[k] = id.record;
+        f.tagged |= id.record != 0;
         dmactl = c.dmactlOut;
         hscrol = c.hscrolOut;
         if (nout + c.nb > kMaxBands)
@@ -1860,22 +1900,57 @@ Band s_pmBand[kMaxBands];       // the frame's bands of those registers, in line
 uint16_t s_npmBand;
 Band s_hpBand[kMaxBands];       // its bands of HPOS and SIZE, in line order (pmSegments')
 uint16_t s_nhpBand;
+uint16_t s_hpSource[kMaxBands], s_pmSource[kMaxBands]; // indexes in s_band
 
 // The frame's bands split into the lists that read them: s_hpBand, s_pmBand and s_colBand,
 // each in line order (a band of a register no list reads in none), again only when
-// placeDlis changed their geometry or sprite values, the frame is walked, or main code wrote colours
-// in this frame or the last split's. s_colBand has main code's colour writes among the bands, a
-// band before main code's writes of its line. Counts, not pointer differences (a division by 3).
-uint32_t s_splitGen = 0;
+// placeDlis changed their positions or sources, or main code's writes changed lines or registers.
+// Sprite values can then be refreshed at their saved indexes. s_colBand has main code's colour
+// writes among the bands, a band before main code's writes of its line.
+uint32_t s_splitGen = 0, s_splitSourceGen;
 uint32_t s_splitSerial;
 uint16_t s_splitN;
 uint16_t s_splitCol;
+uint16_t s_mainColourKeys[kPresentColWrites];
+
+uint16_t mainColourKey(const PresentColWrite& w)
+{
+    return (uint16_t)(w.line << 8 | w.reg);
+}
+
+bool sameMainColourSlots(const PresentInput& in)
+{
+    if (in.ncol != s_splitCol)
+        return false;
+    for (uint16_t k = 0; k < in.ncol; k++)
+        if (mainColourKey(in.col[k]) != s_mainColourKeys[k])
+            return false;
+    return true;
+}
+
 void splitBands()
 {
     const PresentInput& in = *s_in;
-    if (s_splitGen == s_bandLayoutGen && s_splitN == s_nband && !in.ncol && !s_splitCol)
+    if (s_splitSourceGen == s_bandSourceGen && s_splitN == s_nband && sameMainColourSlots(in)) {
+        if (s_splitGen != s_bandLayoutGen) {
+            bool fifthChanged = false;
+            for (uint16_t k = 0; k < s_nhpBand; k++)
+                s_hpBand[k].value = s_band[s_hpSource[k]].value;
+            for (uint16_t k = 0; k < s_npmBand; k++) {
+                Band& b = s_pmBand[k];
+                uint8_t value = s_band[s_pmSource[k]].value;
+                if (b.reg == kPrior && ((b.value ^ value) & 0x10))
+                    fifthChanged = true;
+                b.value = value;
+            }
+            if (fifthChanged)
+                s_splitSerial++;
+            s_splitGen = s_bandLayoutGen;
+        }
         return;
+    }
     s_splitGen = s_bandLayoutGen;
+    s_splitSourceGen = s_bandSourceGen;
     s_splitSerial++;
     s_splitN = s_nband;
     s_splitCol = in.ncol;
@@ -1886,10 +1961,11 @@ void splitBands()
     Band* col = s_colBand;
     uint16_t band = 0, write = offsetof(PresentInput, col) + offsetof(PresentColWrite, value);
     const uint16_t* source = s_place[0].frame.source;
-    uint16_t nhp = 0, npm = 0, ncol = 0;
+    uint16_t nhp = 0, npm = 0, ncol = 0, nmain = 0;
     for (const Band* b = s_band, *e = s_band + s_nband;; b++, band++) {
         for (; w < we && (b == e || w->line < b->line); w++) {
             *col++ = {w->line, w->reg, w->value};
+            s_mainColourKeys[nmain++] = mainColourKey(*w);
             s_colSource[ncol] = write;
             write += sizeof(PresentColWrite);
             ncol++;
@@ -1906,12 +1982,12 @@ void splitBands()
                 continue;
         } else if (r < kPmRegs) {
             *hp++ = *b;
-            nhp++;
+            s_hpSource[nhp++] = band;
             continue;
         } else if (r != kDmactl && r != kGractl && r != kPmbase)
             continue;
         *pm++ = *b;
-        npm++;
+        s_pmSource[npm++] = band;
     }
     s_nhpBand = nhp;
     s_npmBand = npm;
@@ -2751,9 +2827,13 @@ uint16_t* s_copBase;
 #ifndef COPPER_TEMPLATE_OFF
 bool s_templateReady[kPresentLists];
 
-uint16_t colourBandKey(const Band& b)
+inline uint8_t colourSource(int16_t source);
+
+uint16_t colourBandKey(uint16_t k)
 {
-    return (uint16_t)(b.line << 8 | b.reg | (b.reg == kPrior ? (b.value & 0x10) << 3 : 0));
+    const Band& b = s_colBand[k];
+    int fifth = b.reg == kPrior ? (colourSource(s_colSource[k]) & 0x10) << 3 : 0;
+    return (uint16_t)(b.line << 8 | b.reg | fifth);
 }
 
 uint16_t positionKey(const Pos& p) { return (uint16_t)(p.line << 8 | p.sprite); }
@@ -3127,7 +3207,7 @@ bool templateMatches(bool on)
         return false;
     if (t.splitSerial != s_splitSerial) {
         for (uint16_t k = 0; k < t.nband; k++)
-            if (t.bands[k] != colourBandKey(s_colBand[k]) || t.sources[k] != s_colSource[k])
+            if (t.bands[k] != colourBandKey(k) || t.sources[k] != s_colSource[k])
                 return false;
         t.splitSerial = s_splitSerial;
     }
@@ -3158,7 +3238,7 @@ void keepTemplate(bool on)
     t.fifth = s_in->top[kPrior] & 0x10;
     t.splitSerial = s_splitSerial;
     for (uint16_t k = 0; k < t.nband; k++) {
-        t.bands[k] = colourBandKey(s_colBand[k]);
+        t.bands[k] = colourBandKey(k);
         t.sources[k] = s_colSource[k];
     }
     for (uint8_t k = 0; k < t.npos; k++)
@@ -3225,6 +3305,9 @@ bool copyCopperTemplate(int list)
         sprite[2] = (uint16_t)addr;
     }
     g_presentStats.copperWords[list] = n;
+    for (uint8_t k = 0; k < s_listDlis[from] && k < kPresentMaxDli; k++)
+        s_listDli[list][k] = s_listDli[from][k];
+    s_listDlis[list] = s_listDlis[from];
     return true;
 }
 #endif
@@ -3312,6 +3395,7 @@ void presentDliBegin(uint8_t x0)
     c.shown = 1;
     if (c.dlis >= kPresentMaxDli)
         return;
+    c.dliIdentity[c.dlis] = {};
     PresentDli& d = c.dli[c.dlis];
     d.first = c.nsteps;
     d.n = 0;
@@ -3772,7 +3856,7 @@ const char* build(int list)
         return 0;
     }
     s_sigValid = false;
-    s_splitGen = 0;     // a walked frame splits its bands anew
+    s_splitGen = 0;     // refresh the walked frame's sprite bands
     s_sigOver = false;
     s_nranges = 0;
     s_rangesOver = false;

@@ -55,18 +55,19 @@ LATCH, ENTRY, PI, GUEST = 0x20000, 0x21000, 0x22000, 0x30000
 CODE, STACK = 0x1000, 0x1F000
 # the cells and tables rt_dli_run reads (tests/dli_run_diff.py): rt_guest and rt_present_cur hold
 # GUEST and PI; the counters; dlieval.cpp's rt_dli_state and rt_dli_cache
-P_GUEST, P_CUR, C_REPLAYED, C_EVALUATED, STATE, CACHE = 0x24000, 0x24004, 0x24008, 0x2400C, 0x24100, 0x40000
-ENCODE, MAP = 0x24010, 0x51000      # rt_dli_encode's stub (an rts); the memory mapped
-RANDOM = 0x24014                    # rt_dli_random's stub (an rts)
+P_GUEST, P_CUR, C_REPLAYED, C_EVALUATED, STATE, CACHE = 0x25000, 0x25004, 0x25008, 0x2500C, 0x25100, 0x40000
+ENCODE, MAP = 0x25010, 0x51000      # rt_dli_encode's stub (an rts); the memory mapped
+RANDOM = 0x25014                    # rt_dli_random's stub (an rts)
 # present.cpp's PresentInput and dlieval.cpp's CacheEntry (their static_asserts hold the offsets)
 SIZE = 0x1C6C + 2 * 255
 GUARD = 256                 # bytes after the input, compared too: nothing else written
 O_REGS, O_STEP, O_NSTEPS, O_AT = 0x50, 0x160, 0x1960, 0x1962
 O_NNOTED, O_NOTEDOVER, O_NOTED, NOTED, STEPS = 0x1C6A, 0x1C6B, 0x1C6C, 255, 1536
-E_SIZE, E_CODEMAX, E_LATER = 2166, 1610, 14
+E_SIZE, E_CODEMAX, E_LATER = 2174, 1610, 14
 E_NREADS, E_NSTORES, E_NSTEPS, E_NWRITES, E_NNOTED, E_AT = 4, 5, 6, 7, 8, 10
 E_RP, E_RV, E_SP, E_SV, E_STEP, E_WRITE, E_NOTED, E_CODE = 12, 140, 172, 204, 212, 404, 500, 548
 E_SK = E_CODE + E_CODEMAX
+E_TIMING = E_SK + 8
 KINDS = {1: lambda r, v: r, 2: lambda r, v: r & v, 3: lambda r, v: r | v, 4: lambda r, v: r ^ v}
 LOG, STORES, CSTEPS = 32, 8, 48
 
@@ -219,7 +220,8 @@ def make_entry(rng: random.Random, mem: bytearray, empty: bool, enc: Encoder,
                differ_p: float = 0.3, max_steps: int = CSTEPS) -> tuple:
     """A random CacheEntry over guest memory mem: its bytes, what it replays (the model's), and
     whether one read differs."""
-    e = bytearray(rng.getrandbits(8) for _ in range(E_SIZE))
+    e = bytearray(rng.getrandbits(8) for _ in range(E_TIMING))
+    e.extend(e[:8])                     # distinct timing and record identities
     nst = 0 if empty else rng.choice((0, 0, 1, rng.randrange(STORES + 1)))
     nr = 0 if empty else min(rng.choice((1, rng.randrange(LOG + 1), LOG)), LOG - nst)
     ns = 0 if empty else min(rng.choice((1, rng.randrange(CSTEPS + 1), CSTEPS)), max_steps)

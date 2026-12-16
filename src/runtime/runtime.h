@@ -439,11 +439,19 @@ struct PresentStep {
     bool compact() const { return kind & kStepCompact; }
     uint8_t writeReg() const { return compact() ? (uint8_t)(cycles & 0x7F) : reg; }
 };
+inline bool presentTimingChanged(uint32_t diff, const PresentStep& step)
+{
+    const uint32_t valueMask = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? 0x0000FF00 : 0x00FF0000;
+    return diff && ((diff & ~valueMask) || step.writeReg() == 0x40 || step.writeReg() == 0x44);
+}
 const int kPresentPokeLimit = 32;  // translator/emit.py bounds each generated store stream
 // A DLI's steps, and the machine cycle of its scanline its first step starts at.
 struct PresentDli {
     uint16_t first, n;
     uint8_t x0;
+};
+struct PresentDliIdentity {
+    uint32_t timing, record;   // zero when the replay cache cannot identify the steps
 };
 // The A500's DLIs start at a nominal cycle: the NMI at cycle 14 of the DLI's scanline, its 7
 // cycles and the OS's dispatch (BIT NMIST, BPL, JMP (VDSLST)), 11 (docs/runtime.md, "The DLIs").
@@ -483,6 +491,7 @@ struct PresentInput {
     uint8_t colPast;
     int16_t colAt[kPresentColRegs];
     PresentColWrite col[kPresentColWrites];
+    PresentDliIdentity dliIdentity[kPresentMaxDli];
 };
 extern PresentInput g_presentIn[2];
 // The frame being collected's input: entries.s's dli_record appends its steps there, at the

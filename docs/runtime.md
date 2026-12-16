@@ -829,16 +829,35 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   the sprites in use. Its palette slots name byte offsets in the frame input, from the top
   registers, placed DLI writes or main code's colour writes, including both sources for mode
   2's mixed colour. Equal values still have slots, so their next change can use the same list.
-  Stable DLI placement with palette changes can keep the previous band split. SPRxPOS and
-  BPLCON1 have slots at their respective moves. Plane pointers are fixed for a buffer while
-  its own-plane layout holds. `splitBands` also feeds
+  `placeDlis` can keep a replayed DLI's source slots when its timing identity matches, and
+  keep the values when its record identity matches too. For the same source slots and main
+  code write lines and registers, `splitBands` keeps the colour merge and updates the sprite
+  values from their saved indexes. SPRxPOS and BPLCON1 have slots at their respective moves.
+  Plane pointers are fixed for a buffer while its own-plane layout holds. `splitBands` also feeds
   HPOS and SIZE to the PM segments and DMACTL, GRACTL, PMBASE and PRIOR to the sprite builder.
   Each of the three lists receives the template on its first build with the current layout.
   When the planes are shared, a free buffer can copy the emitted instructions from another
-  buffer with this layout and set the sprite pointers to its own blocks.
+  buffer with this layout, copy its DLI schedule and set the sprite pointers to its own blocks.
   Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
   The Copper's running list and its pending list retain their contents during a build.
   `COPPER_TEMPLATE_OFF` uses full emission with per-line suppression of equal values.
+- **MEASURED on the PAL A500** with `tools/a500_profile.sh title alley alley-keys`, parent
+  and current builds. Cycles per completed call from `a500_profile.py compare`:
+
+  | Capture and frame class | `placeDlis`, parent / current | `buildCopper`, parent / current | Builds, parent / current |
+  |---|---:|---:|---:|
+  | play+60, unchanged | 14,310 / 8,559 | — | 4 / 6 |
+  | play+60, recoloured | 14,296 / 8,549 | 31,475 / 80,465 | 7 / 6 |
+  | keys, unchanged | 13,683 / 8,339 | — | 21 / 33 |
+  | keys, recoloured | 23,551 / 8,821 | 82,437 / 49,263 | 56 / 71 |
+  | keys, rebuilt | 232,250 / 241,277 | 140,287 / 140,530 | 3 / 3 |
+
+  The short windows replayed 475 and 468 DLIs, and emitted zero and two full Copper lists
+  alongside seven and four patches. The keys windows covered 250 and 237 fields, replayed
+  4,467 and 4,674 DLIs, converted 272 slots each, and emitted 18 and 12 full lists alongside
+  41 and 62 patches. The `buildCopper` averages include these different mixes of patch and
+  emission work. The keys windows' 4,401 warm replays paired by DLI index and step count took
+  644 and 693 cycles each. [Alley cadence](open-work.md)
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next

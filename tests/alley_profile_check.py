@@ -55,7 +55,24 @@ def costs():
         assert body == {"clock": 50}, body
 
 
+def build_costs():
+    red = Profile()
+    red.build_probes = (0x100, {0x110: "recoloured", 0x120: "rebuilt"}, {0x130}, {0x200}, {0x300})
+    red.sample_build(0x100, (0x100,), 4, 0)
+    red.sample_build(0x200, (0x100, 0x200), 8, 0)
+    red.sample_build(0x210, (0x100, 0x200, 0x210), 12, 0)
+    red.sample_build(0x900, (0x900,), 100, 0x2000)
+    red.sample_build(0x300, (0x100, 0x300), 16, 0)
+    red.sample_build(0x110, (0x100,), 4, 0)
+    red.sample_build(0x120, (0x100,), 4, 0)  # both paths increment the published-frame counter
+    red.sample_build(0x130, (0x100,), 4, 0)
+    red.sample_build(0x100, (0x100,), 4, 0)
+    red.sample_build(0x200, (0x100, 0x200), 8, 0)  # this build is still in flight
+    assert red.build_samples == {"recoloured": [1, 1, 20, 1, 16]}, red.build_samples
+
+
 if __name__ == "__main__":
     cadence()
     costs()
-    print("alley-profile: ok (field boundaries and pacing cost attribution)")
+    build_costs()
+    print("alley-profile: ok (field boundaries, pacing and presenter cost attribution)")

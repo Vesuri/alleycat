@@ -110,31 +110,20 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED in the 20-field A500 window at play+60, there were 27 alley passes at `$55E3`,
-      19 VBIs served, 8 presentations dropped and 7 lists published late. The parent window
-      had 25 passes, 17 VBIs, 8 drops and 6 late lists. The windows replayed 475 and 416 DLIs
-      respectively and built different frames. The [collision costs](runtime.md#collisions)
-      include the play-to-pause keys capture. It ran 250 whole fields with 176 passes,
-      47 fields without a VBI, 125 dropped presentations and 58 late publications.
-      The joystick and steered fence-approach captures use the same field accounting. Compare
-      parent and candidate on the same inputs and boundaries. Where RANDOM changes the work,
-      compare like calls or builds and include the workload counts.
+      MEASURED in the 20-field A500 window at play+60, there were 30 alley passes at `$55E3`,
+      18 VBIs served, 6 presentations dropped and 6 lists published late. The play-to-pause
+      keys capture ran 237 whole fields with 206 passes, 26 fields without a VBI, 104 dropped
+      presentations and 73 late publications. The joystick and steered fence-approach captures
+      use the same field accounting. Compare parent and candidate on the same inputs and
+      boundaries. Where RANDOM changes the work, compare like calls or builds and include the
+      workload counts. [Placement and Copper costs](runtime.md#the-presenter)
       [Profile scenes and ledger](amiga-build.md#profiles)
 
-      With the current short capture, `make feasibility` estimates 209.3% load at the
-      reference pass rate. DERIVED from that estimate, the budget gap is about 155,000
+      With the current short capture, `make feasibility` estimates 206.3% load at the
+      reference pass rate. DERIVED from that estimate, the budget gap is about 151,000
       cycles per PAL field. The model prices the VCOUNT hook and wait setup per pass.
       Remeasure these prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
 
-      5. **Reuse the alley's Copper layout.** Compare `placeDlis` and `buildCopper` for
-         matched unchanged, recoloured and rebuilt frames. Give stable replay records a
-         timing identity so placement can keep its source slots without comparing every
-         step. Reuse the split for main-code writes at matching lines and registers.
-         Patch the free list's palette, sprite positions and scroll delays where the
-         layout still matches. Invalidate it when a changed DMACTL, HSCROL or other
-         structural input affects placement or the Copper layout. Check the Copper output
-         against full emission and the alley's decoded frame and video against the
-         existing oracles.
       6. **Bound the sprite and plane work on moving frames.** Price `buildSprites`,
          `presentConvert` and the HSCROL copies on rightward play and the fence approach.
          Carry the PM marks per object from the store to the free sprite buffer so a

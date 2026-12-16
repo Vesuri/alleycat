@@ -1024,6 +1024,7 @@ PI_NOTEDOVER	equ	$1c6b
 PI_NOTED	equ	$1c6c
 PI_NOTEDMAX	equ	255
 PI_DLI		equ	$a0		; PresentDli: first.w, n.w, x0.b (6 bytes)
+PI_DLI_ID	equ	$2480		; timing.l, record.l per DLI
 PI_TOPTAKEN	equ	$1965
 PI_SHOWN	equ	$1969
 PI_X0		equ	32		; kPresentDliX0
@@ -1139,20 +1140,23 @@ CE_RP		equ	12
 CE_RV		equ	140
 CE_NOTED	equ	500
 CE_CODE		equ	548+4		; the code's entry, after its miss (dlicode.h)
+CE_TIMING	equ	2166
+CE_RECORD	equ	2170
 ; The replay itself, expanded in rt_dli_replay and in rt_dli_run's loop: REPLAY E,MISS with the
 ; entry in address register E, a0 rt_chip_latch, a1 the input and d2 its steps (PI_NSTEPS). The
 ; entry's code (dlicode.h) compares the reads and the room: on a miss REPLAY branches to MISS
 ; with nothing changed. Else the code has appended the steps, written the registers, set the
 ; cycles and made the stores. It appends the noted steps or returns positive for overflow, which
-; appends only the noted steps that fit here. d0, d1,
-; a2 and a3 changed; d2 (the first appended step's index), d3 and a0 kept.
+; appends only the noted steps that fit here. d0, d1 and a2 changed;
+; d2 (the first appended step's index), d3, a0 and a3 kept.
 REPLAY	macro
 	jsr	CE_CODE(\1)
 	beq.w	\2
 	bmi.s	.done\@
+	move.l	a3,-(a7)
 	moveq	#0,d1
 	move.b	CE_NNOTED(\1),d1
-	beq.s	.done\@
+	beq.s	.restore\@
 	lea	CE_NOTED(\1),a3
 	moveq	#0,d0
 	move.b	PI_NNOTED(a1),d0
@@ -1169,12 +1173,13 @@ REPLAY	macro
 	add.w	d2,d0
 	move.w	d0,(a2)+
 	dbra	d1,.n\@
-	bra.s	.done\@
+	bra.s	.restore\@
 .over\@:	move.b	#1,PI_NOTEDOVER(a1)	; the list full, the rest over
 	move.b	#PI_NOTEDMAX,PI_NNOTED(a1)
 	sub.w	#PI_NOTEDMAX,d0
 	sub.w	d0,d1			; the noted steps that fit
 	bne.s	.copy\@
+.restore\@:	movea.l	(a7)+,a3
 .done\@:
 	endm
 rt_dli_replay:
@@ -1235,7 +1240,7 @@ DR_HANDLER	equ	2
 DR_LABEL	equ	4
 DR_BOUND	equ	8
 DR_LINE		equ	10
-CE_SIZE		equ	2166
+CE_SIZE		equ	2174
 rt_dli_run:
 	movem.l	d2-d7/a2-a6,-(a7)
 	movem.l	48(a7),d6-d7		; line, cycle (after the return and 11 registers)
@@ -1253,10 +1258,14 @@ rt_dli_run:
 	move.b	PI_DLIS(a1),d3
 	move.w	d3,d0
 	add.w	d0,d0
-	add.w	d3,d0
-	add.w	d0,d0			; dlis * 6
+	add.w	d0,d0
+	add.w	d0,d0
+	lea	PI_DLI_ID(a1),a3
+	adda.w	d0,a3			; dlis * 8
+	sub.w	d3,d0
+	sub.w	d3,d0
 	lea	PI_DLI(a1),a4
-	adda.w	d0,a4			; the input's next PresentDli
+	adda.w	d0,a4			; dlis * 6, the input's next PresentDli
 	; d6.b the last line due: the access's, or the one before when the access is before the
 	; DLI's start (at most 255: a DLI's line is a byte)
 	moveq	#PI_X0,d0
@@ -1297,6 +1306,8 @@ rt_dli_run:
 	move.w	PI_NSTEPS(a1),d0
 	sub.w	d2,d0
 	move.w	d0,2(a4)
+	move.l	CE_TIMING(a6),(a3)+
+	move.l	CE_RECORD(a6),(a3)+
 	addq.b	#1,d3
 	addq.l	#6,a4
 .next:	addq.b	#1,d4
@@ -1311,28 +1322,26 @@ rt_dli_run:
 	beq.w	.out
 	tst.b	PI_TOPTAKEN(a1)
 	beq.w	.out
-	lea	rt_chip_latch,a2
-	lea	PI_REGS(a1),a3
-	move.l	$12(a2),d0
-	cmp.l	$12(a3),d0
+	move.l	$12(a0),d0
+	cmp.l	PI_REGS+$12(a1),d0
 	bne.w	.out
-	move.l	$16(a2),d0
-	cmp.l	$16(a3),d0
+	move.l	$16(a0),d0
+	cmp.l	PI_REGS+$16(a1),d0
 	bne.w	.out
-	move.l	$1a(a2),d0
-	cmp.l	$1a(a3),d0
+	move.l	$1a(a0),d0
+	cmp.l	PI_REGS+$1a(a1),d0
 	bne.w	.out
-	move.w	$40(a2),d0
-	cmp.w	$40(a3),d0
+	move.w	$40(a0),d0
+	cmp.w	PI_REGS+$40(a1),d0
 	bne.w	.out
-	move.w	$44(a2),d0
-	cmp.w	$44(a3),d0
+	move.w	$44(a0),d0
+	cmp.w	PI_REGS+$44(a1),d0
 	bne.w	.out
-	move.b	$47(a2),d0
-	cmp.b	$47(a3),d0
+	move.b	$47(a0),d0
+	cmp.b	PI_REGS+$47(a1),d0
 	bne.w	.out
-	move.b	$49(a2),d0
-	cmp.b	$49(a3),d0
+	move.b	$49(a0),d0
+	cmp.b	PI_REGS+$49(a1),d0
 	bne.w	.out
 	move.l	DR_LABEL(a5),d5
 	beq.w	.out

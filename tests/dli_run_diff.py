@@ -46,6 +46,7 @@ import dli_replay_diff as R  # noqa: E402
 
 N_DLI, X0, JUMP = 32, 32, (list(range(0x12, 0x1E)) + [0x40, 0x41, 0x44, 0x45, 0x47, 0x49])
 O_DLI, O_TOPTAKEN, O_SHOWN, O_DLIS = 0xA0, 0x1965, 0x1969, 0x1964
+O_IDENTITY, INPUT_SIZE = 0x2480, 0x2580
 LABEL = 0x00FC0000          # the frame's handler label (never run: only compared)
 
 PLANTS = {
@@ -59,7 +60,10 @@ PLANTS = {
     "bound": ("\ttst.w\tDR_BOUND(a5)\n\tbeq.w\t.out\n", "\ttst.w\tDR_BOUND(a5)\n\tnop\n\tnop\n"),
     "full": ("\tcmp.b\t#PI_MAXDLI,d3\n", "\tcmp.b\t#PI_MAXDLI+1,d3\n"),
     "stale-dli": ("\taddq.l\t#6,a4\n", "\tnop\n"),
-    "jump": ("\tmove.b\t$49(a2),d0\n\tcmp.b\t$49(a3),d0\n", "\tmove.b\t$48(a2),d0\n\tcmp.b\t$48(a3),d0\n"),
+    "jump": ("\tmove.b\t$49(a0),d0\n\tcmp.b\tPI_REGS+$49(a1),d0\n",
+             "\tmove.b\t$48(a0),d0\n\tcmp.b\tPI_REGS+$48(a1),d0\n"),
+    "timing": ("\tmove.l\tCE_TIMING(a6),(a3)+\n", "\tclr.l\t(a3)+\n"),
+    "record": ("\tmove.l\tCE_RECORD(a6),(a3)+\n", "\tclr.l\t(a3)+\n"),
     "first": ("\tmove.w\td2,(a4)\n", "\tmove.w\tPI_AT(a1),(a4)\n"),
     "count": ("\tsub.w\td2,d0\n\tmove.w\td0,2(a4)\n", "\tsub.w\td2,d0\n\taddq.w\t#1,d0\n\tmove.w\td0,2(a4)\n"),
     "entry": ("\tlea\tCE_SIZE(a6),a6\n", "\tlea\tCE_SIZE+4(a6),a6\n"),
@@ -132,6 +136,8 @@ def model(st: bytearray, cache: list, inp: bytearray, latch: bytearray, mem: byt
             why = "miss"
             break
         R.w16(inp, d + 2, R.r16(inp, R.O_NSTEPS) - first)
+        identity = O_IDENTITY + 8 * dlis
+        inp[identity:identity + 8] = e[R.E_TIMING:R.E_TIMING + 8]
         inp[O_DLIS] = dlis + 1
         replayed += 1
         k += 1
@@ -171,6 +177,7 @@ def main(argv=None) -> int:
         mem = bytearray(rng.getrandbits(8) for _ in range(0x10000))
         latch = bytearray(rng.getrandbits(8) for _ in range(0x50))
         inp = bytearray(rng.getrandbits(8) for _ in range(R.SIZE))
+        inp.extend(b"\xA5" * (INPUT_SIZE - len(inp)))
         R.w16(inp, R.O_NSTEPS, rng.choice((0, rng.randrange(R.STEPS // 2), rng.randrange(R.STEPS))))
         inp[R.O_NNOTED] = rng.choice((0, rng.randrange(R.NOTED)))
         inp[R.O_NOTEDOVER] = 0

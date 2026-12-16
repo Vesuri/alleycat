@@ -987,11 +987,17 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
 6. **The Copper template (O14).** DLIST and its fetched bytes, the walk's DMA and scrolling,
    DLI lines and paths, and sprite MOVE destinations define the structure. A DLI placement
    distinguishes kinds, registers and cycle counts from values. DMACTL and HSCROL values also
-   key the timing as the DMA model reads them. The placed write retains its source, including
-   for multiple writes to one register and line. This preserves the ordering between DLIs and
-   main code's timed writes. The Copper program has a value slot for each dynamic MOVE,
-   independent of whether the current value is equal to the one above it. Each slot names its
-   source, including both source bytes for mode 2's mixed colour, and its word in the list.
+   key the timing as the DMA model reads them. A replay entry keeps a timing identity on a
+   value-only refill, and a record identity when every step byte is unchanged. A frame carries
+   them only for an entire DLI without a jump prefix. With the same walk, step slots, first
+   cycle and entry DMACTL and HSCROL, a timing match reuses the source slots. A frame whose
+   records all match also keeps the placed values. Untagged records use the step comparisons.
+   A placed write retains its source even if another write uses the same line and register.
+   The Copper program keeps the merge of DLI bands and main-code writes while their source
+   slots, lines and registers match. Sprite values can update without changing that merge.
+   A change to PRIOR's fifth-player bit changes the palette binding. Each dynamic MOVE has a
+   slot independent of whether its current value equals the one above it. It names its source,
+   including both source bytes for mode 2's mixed colour, and its word in the list.
    The runtime sets up a list when that buffer is safe to write. It patches values in that same
    buffer on later builds with the same structure. The Copper and COP1LC may own two distinct
    buffers, and neither can be modified while it is owned. The DLI generators retain their own

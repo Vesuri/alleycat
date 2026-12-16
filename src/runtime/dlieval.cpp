@@ -92,10 +92,12 @@ struct CacheEntry {
     uint8_t noted[kDliCacheSteps];      // indexes from the first step
     uint8_t code[kDliCode];             // even: 68000 code
     uint8_t sk[kDliStores];             // each store's kind (dlicode.h)
+    PresentDliIdentity identity;        // timing survives value-only refills
 };
 static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nnoted) == 8 &&
                   offsetof(CacheEntry, rp) == 12 && offsetof(CacheEntry, rv) == 140 &&
-                  offsetof(CacheEntry, noted) == 500 && offsetof(CacheEntry, code) == 548,
+                  offsetof(CacheEntry, noted) == 500 && offsetof(CacheEntry, code) == 548 &&
+                  offsetof(CacheEntry, identity) == 2166,
               "rt_dli_replay's offsets (entries.s CE_*)");
 static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
                   offsetof(PresentInput, step) == kDliCodeStep &&
@@ -106,6 +108,7 @@ static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
               "dlicode.h's PresentInput");
 LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
 const void* s_pokeLabel;
+uint32_t s_dliSequence;                 // never reuse a previously issued identity
 
 }  // namespace
 
@@ -123,7 +126,7 @@ static_assert(offsetof(DliState, n) == 1 && offsetof(DliState, handler) == 2 &&
                   offsetof(DliState, label) == 4 && offsetof(DliState, bound) == 8 &&
                   offsetof(DliState, line) == 10,
               "rt_dli_run's offsets (entries.s DR_*)");
-static_assert(sizeof(CacheEntry) == 2166, "rt_dli_run's CE_SIZE");
+static_assert(sizeof(CacheEntry) == 2174, "rt_dli_run's CE_SIZE");
 extern "C" {
 DliState rt_dli_state = {};
 CacheEntry rt_dli_cache[kPresentMaxDli];
@@ -179,6 +182,7 @@ __attribute__((noinline)) void runPokes(PresentInput& in, int line, int cycle)
         PresentDli& next = in.dli[in.dlis];
         next.first = nsteps;
         next.x0 = kPresentDliX0;
+        in.dliIdentity[in.dlis] = {};
         keepSwapTo(st.line[st.next++]);
     }
 }
@@ -207,8 +211,17 @@ bool fill(CacheEntry& e, int n, uint16_t first)
     // the registers the writes leave: each register once, at its last value
     uint8_t nw = 0, nn = 0;
     const PresentStep* st = &c.step[first];
+    bool sameRecord = e.label && e.identity.record && e.nsteps == ns;
+    bool sameTiming = sameRecord;
     for (int k = 0; k < ns; k++) {
-        e.step[k] = ((const uint32_t*)st)[k];
+        uint32_t word = ((const uint32_t*)st)[k];
+        uint32_t diff = e.step[k] ^ word;
+        if (diff) {
+            sameRecord = false;
+            if (sameTiming && presentTimingChanged(diff, st[k]))
+                sameTiming = false;
+        }
+        e.step[k] = word;
         if (presentNoted(st[k]))
             e.noted[nn++] = (uint8_t)k;
         if (st[k].kind != kStepWrite)
@@ -230,6 +243,10 @@ bool fill(CacheEntry& e, int n, uint16_t first)
     e.nwrites = nw;
     e.nnoted = nn;
     e.at = c.at;
+    if (!sameRecord) {
+        uint32_t record = s_dliSequence < 0xFFFFFFFFu ? ++s_dliSequence : 0;
+        e.identity = {sameTiming && record ? e.identity.timing : record, record};
+    }
     return true;
 }
 
@@ -471,10 +488,13 @@ static void evalTo(int line, int cycle)
             continue;
         }
         CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
+        uint16_t first = c.nsteps;
         if (e && e->label == label && replay(label, *e))
             g_dliReplayed++;
         else
             run(label, e);
+        if (e && e->label == label && c.dli[c.dlis].first == first)
+            c.dliIdentity[c.dlis] = e->identity;
         rt_present_dli();
         g_dliEvaluated++;
     }

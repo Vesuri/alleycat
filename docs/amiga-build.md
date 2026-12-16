@@ -154,7 +154,10 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   The collision rows give call counts and per-call costs for the scan, candidate selection and
   walk, and price the walk separately at a read and at the VBI. HITCLR uses self cycles because
   the clock tail-calls it. The collision read's inclusive cost includes DLI evaluation.
-  `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
+  The alley reports also group `placeDlis` and `buildCopper` cycles by completed unchanged,
+  recoloured and rebuilt presenter calls. The Copper patch and emission counts show which
+  path ran in the capture. `python3 tests/alley_profile_check.py` checks field ownership and
+  cycle attribution.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18

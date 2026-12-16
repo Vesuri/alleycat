@@ -201,6 +201,33 @@ class Profile(Reduction):
         self.replay_samples = {}             # (DLI index, steps or -1 on miss, encoded) -> (calls, cycles)
         self.replay_start = None
         self.replay_encoded = False
+        self.build_probes = None
+        self.build_active = None
+        self.build_samples = {}
+
+    def sample_build(self, pc, stack, cycles, mode):
+        start, kinds, returns, placement, copper = self.build_probes
+        if pc == start:
+            self.build_active = [mode, None, 0, 0, 0, 0]
+        sample = self.build_active
+        if sample is None or sample[0] != mode:
+            return
+        if pc in kinds and (sample[1] is None or kinds[pc] != "rebuilt"):
+            sample[1] = kinds[pc]
+        if pc in placement:
+            sample[2] += 1
+        if pc in copper:
+            sample[4] += 1
+        if any(frame in placement for frame in stack):
+            sample[3] += cycles
+        if any(frame in copper for frame in stack):
+            sample[5] += cycles
+        if pc in returns:
+            if sample[1] is not None:
+                row = self.build_samples.setdefault(sample[1], [0, 0, 0, 0, 0])
+                for i, n in enumerate([1, *sample[2:]]):
+                    row[i] += n
+            self.build_active = None
 
     def feed(self, trace, end_pc=None):
         import struct
@@ -265,6 +292,8 @@ class Profile(Reduction):
                     stack, sps = stack + (("irq", pc),), sps + (sp,)
                 selfc[pc] += c
                 counts[pc] += 1
+                if self.build_probes is not None and (self.build_active is not None or pc == self.build_probes[0]):
+                    self.sample_build(pc, stack, c, sr)
                 if (mark := marks.get(pc)) is not None:
                     if mark == "delay_entry":
                         self.delay_start = pos - c
@@ -460,6 +489,27 @@ def alley_marks(elf, by, base):
     return marks
 
 
+def build_probes(elf, by, base):
+    """Classify presentBuild by the counter it increments on a successful return."""
+    out = subprocess.check_output([OBJDUMP, "-d", "--disassemble=_Z12presentBuildi", str(elf)], text=True)
+    kinds, returns = {}, set()
+    categories = {"": "rebuilt", "+0x16": "unchanged", "+0x1e": "recoloured"}
+    for ln in out.splitlines():
+        if not (m := re.match(r"\s*([0-9a-f]+):\s+(?:[0-9a-f]{4}\s+)+(.+)", ln)):
+            continue
+        pc, insn = base + int(m[1], 16), m[2]
+        if insn == "rts":
+            returns.add(pc)
+        if add := re.match(r"addq\.l\s+#1,\w+ <g_presentStats(\+0x[0-9a-f]+)?>", insn):
+            if (offset := add[1] or "") in categories:
+                kinds[pc] = categories[offset]
+    placement = {base + a for n, a in by.items() if n.startswith("_ZN12_GLOBAL__N_1L9placeDlisE")}
+    copper = {base + a for n, a in by.items() if n.startswith("_ZN12_GLOBAL__N_1L11buildCopperE")}
+    if not returns or not placement or not copper or set(kinds.values()) != set(categories.values()):
+        raise ValueError(f"cannot locate the presenter build outcomes in {elf.name}")
+    return base + by["_Z12presentBuildi"], kinds, returns, placement, copper
+
+
 FIELD_COLUMNS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unchanged",
                  "pending", "published", "late", "carried", "passes", "calls66ba", "delay_calls")
 
@@ -625,6 +675,7 @@ def drive(scene: str, out: Path) -> int:
         red = Profile()
         if alley:
             red.marks = alley_marks(elf, by, base)
+            red.build_probes = build_probes(elf, by, base)
         if scene == "alley-keys":
             counts, v1 = capture_keys(g, t, v0, red, capture, base + by["g_72C2"], before)
         else:
@@ -750,6 +801,12 @@ def progress(red: Profile, m: dict) -> list[str]:
             end = min(pc for pc in at.values() if pc > start)
             cycles = sum(c for pc, c in red.self.items() if start <= pc < end)
             out.append(f"  collision HITCLR: {calls} calls, {cycles / calls:,.1f} self cycles each")
+        for kind, row in sorted(getattr(red, "build_samples", {}).items()):
+            builds, place_calls, place_cycles, copper_calls, copper_cycles = row
+            details = [f"{func} {cycles / calls:,.1f} cycles/call ({calls})" for func, calls, cycles in
+                       (("placeDlis", place_calls, place_cycles), ("buildCopper", copper_calls, copper_cycles))
+                       if calls]
+            out.append(f"  {kind}: {builds} complete builds, " + ", ".join(details))
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out
