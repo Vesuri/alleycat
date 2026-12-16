@@ -27,9 +27,10 @@ irq.log): the copper's requests, or where it requests none (handlers evaluated a
 generators, docs/translator-design.md T17) the list's DLI scanlines (present-<name>-dlilines.bin);
 a copper that requests any must request them all. The title's playfield comparison leaves out the A500's own players and
 missiles (the cat walks at the A500's pace); the decoded frame, sprites included, must equal the
-A500's real video instead: the screenshot of a one-field `monitor profile` FS-UAE takes right
-after the dumps (present-title-field.bin, read with AmigaXDev's amigaxdev.barto), which shows
-the field the dumped copper list and sprite blocks drew. Each low-resolution pixel is 2 x 2 in
+A500's real video instead. At the next vertical sync the probe dumps the list and sprite blocks
+the hardware has latched for that field (present-title-video-*). FS-UAE takes the screenshot
+of that field with a one-field `monitor profile` (present-title-field.bin, read with AmigaXDev's
+amigaxdev.barto). Each low-resolution pixel is 2 x 2 in
 it; the offset is the one that matches best, and then every pixel must match, at least 90% of
 the frame's, with sprite pixels among them. --sabotage applies one deliberate error to the
 A500's frame, which must fail.
@@ -293,8 +294,8 @@ def main():
         if m:
             recs[m.group(1)] = {k: int(m.group(i + 2)) for i, k in enumerate(
                 ("copper", "planes", "own", "sprites", "frames", "converted", "requests", "dlis", "vblanks"))}
-    if set(recs) != {"loading", "title"}:
-        print(f"amiga_present_check: FAIL the probe recorded {sorted(recs)}, not loading and title")
+    if set(recs) != {"loading", "title", "title-video"}:
+        print(f"amiga_present_check: FAIL the probe recorded {sorted(recs)}, expected loading, title and title-video")
         return 1
     pal = present_diff.palette()
     fails = 0
@@ -338,10 +339,6 @@ def main():
             rgb = [[v ^ 0x010 if v == rgb[100][100] else v for v in row] for row in rgb]
         if sab == "dli" and name == "title":
             coper = coper[1:]
-        if sab == "sprite" and name == "title":     # each sprite pixel one to the right
-            rgb = [[row[x - 1] if x and cover[y][x - 1] and not cover[y][x] else
-                    row[x + 1] if x + 1 < W and cover[y][x] and not cover[y][x - 1] else row[x]
-                    for x in range(W)] for y, row in enumerate(rgb)]
         n = bad = 0
         rows = set()
         for y in range(H):
@@ -378,8 +375,15 @@ def main():
             fails += 1
         if name == "title":
             try:
+                rgb, _, _, cover = decode(amigadir, "title-video", recs["title-video"])
+                if sab == "shift":
+                    rgb = [row[1:] + row[:1] for row in rgb]
+                if sab == "sprite":             # each sprite pixel one to the right
+                    rgb = [[row[x - 1] if x and cover[y][x - 1] and not cover[y][x] else
+                            row[x + 1] if x + 1 < W and cover[y][x] and not cover[y][x - 1] else row[x]
+                            for x in range(W)] for y, row in enumerate(rgb)]
                 vn, vbad, vspr, off = video(os.path.join(amigadir, "present-title-field.bin"), rgb, cover)
-            except (OSError, ValueError, AssertionError) as e:
+            except (OSError, ValueError, AssertionError, copper_decode.DecodeError) as e:
                 print(f"amiga_present_check: FAIL title: the real video: {e}")
                 fails += 1
                 continue

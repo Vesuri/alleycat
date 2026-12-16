@@ -172,7 +172,7 @@
 	xref	rt_dli_nmien
 	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
 	xref	rt_coll_dirty
-	xref	rt_pm_dirty
+	xref	rt_pm_rows,rt_pm_pending
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -1399,7 +1399,8 @@ antic_w_nmien:
 ; ---- the collision model's entries (collide.cpp; clock.cpp's rt_collide_*) ------------------
 ; T9: before a store that may hit PM memory, with the guest address in d6.w (the translator's
 ; pm_store). Keeps every register and the CCR. A store into $A300-$A7FF marks its page in
-; rt_coll_dirty (collide.cpp finds the page's rows again), and goes to C
+; rt_coll_dirty (collide.cpp finds the page's rows again) and its row in rt_pm_rows for the
+; presenter. rt_pm_pending carries the last mark across a VBI before the store lands. Goes to C
 ; (rt_collide_store) when a5 has reached rt_coll_next (the guest clock's next scanline), or in
 ; an interrupt handler, where C stops (never MEASURED: every PM store on the tapes is main
 ; code's). Otherwise, into a row ANTIC has fetched in this frame (at or before rt_coll_row), it
@@ -1418,22 +1419,28 @@ rt_pm_store_ccr:
 	bcs.w	.out
 	cmpi.w	#$a800,d6
 	bcc.w	.out
-	move.l	d0,-(a7)
+	movem.l	d0/a0,-(a7)
 	move.w	#$4000,rt_intena
 	move.w	d6,d0
 	lsr.w	#8,d0
 	bset	d0,rt_coll_dirty	; the page's bit, 3-7 for $A3-$A7: its rows are found again
-	bset	d0,rt_pm_dirty	; and the presenter's: the sprites built again (present.cpp)
-	move.b	g_inVbi,d0
-	or.b	g_inDli,d0
+	moveq	#0,d0
+	move.b	d6,d0			; the row
+	move.w	d0,rt_pm_pending
+	lsr.w	#3,d0
+	lea	rt_pm_rows,a0
+	bset	d6,0(a0,d0.w)
+	tst.b	g_inVbi
 	bne.w	.c			; in a handler: C stops
+	tst.b	g_inDli
+	bne.w	.c
 	cmpa.l	rt_coll_next,a5
 	bcc.w	.c
 	moveq	#0,d0
 	move.b	d6,d0			; the row
 	cmp.w	rt_coll_row,d0
 	bgt.w	.done			; not fetched yet in this frame
-	movem.l	d1/a0,-(a7)
+	move.l	d1,-(a7)
 	move.w	d6,d0
 	subi.w	#$a300,d0		; the index, $000-$4FF
 	lea	rt_coll_valid,a0
@@ -1460,9 +1467,9 @@ rt_pm_store_ccr:
 	ble.s	.hi
 	move.w	d1,rt_coll_khi
 .hi:	addq.l	#1,g_collideStats+8	; CollideStats.late (collide.cpp checks the offset)
-.kept:	movem.l	(a7)+,d1/a0
+.kept:	move.l	(a7)+,d1
 	bra.s	.done
-.c:	movem.l	d1/a0-a1,-(a7)
+.c:	movem.l	d1/a1,-(a7)
 	move.l	a4,rt_main_a4
 	moveq	#0,d0
 	move.w	d6,d0
@@ -1470,9 +1477,9 @@ rt_pm_store_ccr:
 	move.l	a5,-(a7)
 	jsr	rt_collide_store
 	addq.l	#8,a7
-	movem.l	(a7)+,d1/a0-a1
+	movem.l	(a7)+,d1/a1
 .done:	move.w	#$c000,rt_intena
-	move.l	(a7)+,d0
+	movem.l	(a7)+,d0/a0
 .out:	move.w	(a7)+,ccr
 	rts
 

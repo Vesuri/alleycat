@@ -9,7 +9,7 @@ the handler flags, the kept bytes and their list, the kept rows, guest memory; t
 entry once. Against the model:
 
 - outside $A300-$A7FF nothing changes; inside, the page's bit (3 + page - $A3) is set in
-  rt_coll_dirty and in rt_pm_dirty (the presenter's), whichever path the store takes;
+  rt_coll_dirty, and the row is marked and recorded as pending for the presenter;
 - in a handler, or with a5 at or past rt_coll_next, rt_collide_store is called once with a5 and
   the address, and the entry changes nothing itself;
 - else a row after rt_coll_row changes nothing; a byte kept already changes nothing; any other
@@ -43,7 +43,7 @@ VALID, SHADOW, LIST = 0x20000, 0x20800, 0x21000
 N, ROW, NEXT, KLO, KHI = 0x22000, 0x22002, 0x22004, 0x22008, 0x2200A
 INVBI, INDLI, STATS, GUESTP, INTENA, DIRTY = 0x2200C, 0x2200D, 0x22010, 0x22020, 0x22030, 0x22032
 MAINA4 = 0x22034
-PMDIRTY = 0x22038
+PMPENDING, PMROWS = 0x22038, 0x22040
 GUEST = 0x40000
 CODE, STACK = 0x1000, 0x1F000
 
@@ -51,7 +51,7 @@ PLANTS = {
     "row-ge": ("\tbgt.w\t.done\t\t\t; not fetched yet in this frame", "\tbge.w\t.done"),
     "kept-again": ("\tbne.s\t.kept\t\t\t; kept already", "\tnop"),
     "next-skip": ("\tcmpa.l\trt_coll_next,a5\n\tbcc.w\t.c\n", "\tcmpa.l\trt_coll_next,a5\n\tnop\n\tnop\n"),
-    "handler": ("\tor.b\tg_inDli,d0\n", "\tmoveq\t#0,d0\n"),
+    "handler": ("\ttst.b\tg_inDli\n\tbne.w\t.c\n", "\tnop\n"),
     "ccr": ("\tmove.w\t(a7)+,ccr\n\trts", "\taddq.l\t#2,a7\n\trts"),
     "klo": ("\tmove.w\td1,rt_coll_klo\n", "\tnop\n"),
     "khi": ("\tble.s\t.hi\n", "\tbra.s\t.hi\n"),
@@ -59,7 +59,8 @@ PLANTS = {
     "count": ("\taddq.l\t#1,g_collideStats+8", "\tnop"),
     "unmask": (".done:\tmove.w\t#$c000,rt_intena", ".done:\tnop"),
     "dirty": ("\tbset\td0,rt_coll_dirty", "\tnop"),
-    "pm-dirty": ("\tbset\td0,rt_pm_dirty", "\tnop"),
+    "pm-dirty": ("\tbset\td6,0(a0,d0.w)", "\tnop"),
+    "pm-pending": ("\tmove.w\td0,rt_pm_pending", "\tnop"),
 }
 
 
@@ -82,7 +83,8 @@ def program(plant: str | None, tmp: Path) -> tuple[bytes, dict]:
         ("rt_coll_n", N), ("rt_coll_row", ROW), ("rt_coll_next", NEXT), ("rt_coll_klo", KLO),
         ("rt_coll_khi", KHI), ("g_inVbi", INVBI), ("g_inDli", INDLI),
         ("g_collideStats", STATS), ("rt_guest", GUESTP), ("rt_intena", INTENA),
-        ("rt_coll_dirty", DIRTY), ("rt_main_a4", MAINA4), ("rt_pm_dirty", PMDIRTY)))
+        ("rt_coll_dirty", DIRTY), ("rt_main_a4", MAINA4),
+        ("rt_pm_rows", PMROWS), ("rt_pm_pending", PMPENDING)))
     src = (f"{head}\n\torg\t${CODE:x}\nstart:\tjsr\trt_pm_store\ndone:\tnop\n"
            f"{entry_text(plant)}rt_collide_store:\n\trts\n")
     code = M.assemble(src, tmp / "pm_store.bin")
@@ -195,8 +197,10 @@ def main(argv=None) -> int:
         c.write(INVBI, bytes([0xFF if vbi else 0, 0xFF if dli else 0]))
         w32(c, STATS + 8, late)
         c.write(DIRTY, bytes([dirty]))
-        pmdirty = rng.getrandbits(8)
-        c.write(PMDIRTY, bytes([pmdirty]))
+        pmrows = bytearray(rng.getrandbits(8) for _ in range(32))
+        pending = rng.choice((-1, rng.randrange(256)))
+        c.write(PMROWS, bytes(pmrows))
+        w16(c, PMPENDING, pending)
         w32(c, GUESTP, GUEST)
         w16(c, INTENA, 0x1234)
         for r, v in regs.items():
@@ -209,7 +213,9 @@ def main(argv=None) -> int:
         w_klo, w_khi, w_late, w_calls = klo, khi, late, []
         masked = 0xA300 <= addr < 0xA800
         w_dirty = dirty | (1 << ((addr >> 8) & 7)) if masked else dirty
-        w_pmdirty = pmdirty | (1 << ((addr >> 8) & 7)) if masked else pmdirty
+        if masked:
+            pending = addr & 0xFF
+            pmrows[pending >> 3] |= 1 << (pending & 7)
         if not masked:
             n["outside"] += 1
         elif vbi or dli or a5 >= nxt:
@@ -263,8 +269,10 @@ def main(argv=None) -> int:
             got.append("the count")
         if c.read(DIRTY, 1)[0] != w_dirty:
             got.append(f"rt_coll_dirty ${c.read(DIRTY, 1)[0]:02X}, want ${w_dirty:02X}")
-        if c.read(PMDIRTY, 1)[0] != w_pmdirty:
-            got.append(f"rt_pm_dirty ${c.read(PMDIRTY, 1)[0]:02X}, want ${w_pmdirty:02X}")
+        if c.read(PMROWS, 32) != bytes(pmrows):
+            got.append("rt_pm_rows")
+        if r16(c, PMPENDING, True) != pending:
+            got.append(f"rt_pm_pending {r16(c, PMPENDING, True)}, want {pending}")
         if bytes(c.read(GUEST + 0xA300, 0x500)) != bytes(guest):
             got.append("guest memory changed")
         if got and len(bad) < 8:

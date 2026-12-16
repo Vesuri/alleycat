@@ -321,7 +321,13 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
 - **PM stores and the collision model.** A store that may hit PM memory calls `rt_pm_store`
   first, with the address in `d6.w`, so the collision model keeps a byte that ANTIC has fetched
   already this frame ([runtime](runtime.md), "Collisions"). The call keeps every register and
-  the CCR, so no flag is saved for it.
+  the CCR, so no flag is saved for it. It marks the PM scanline for the presenter, counting
+  from the start of each page. The last such mark carries across a vertical blank because
+  that blank can come after the entry unmasks it and before the translated store lands.
+  A pacing wait can retire the carried mark once it has collected it. The presenter keeps
+  separate marks for the live bytes, the wait snapshot and each Copper buffer. A buffer's
+  marks are cleared after it builds its sprite rows. A change to how those rows are placed
+  or masked can require redrawing them even when their PM bytes match.
   - A constant or indexed store in PM memory always calls.
   - A pointer store's test on the way to RAM compares with `$A300`, PM memory's start, not
     `$C000`. Below it the store goes on as it did. At or above it, a cold path sends `$C000` on

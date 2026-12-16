@@ -195,7 +195,8 @@ extern "C" uint8_t rt_os_siov()
     for (uint16_t i = 0; i < 128; i++)
         guestWrite((uint16_t)(buffer + i), data[i]);
     collideMemory();            // the sector may land in PM memory: the collision model looks again
-    presentPmMemory();          // and the presenter builds its sprites again
+    if (buffer < 0xA800 && buffer + bytes > 0xA300)
+        presentPmMemory();      // only a sector that can change the presenter's PM rows
     // The command frame, the receive state and the status, as SIO leaves them.
     put(CDEVIC, device);
     put(CCOMND, command);

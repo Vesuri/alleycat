@@ -15,7 +15,6 @@ uint8_t rt_chip_latch[0x50];
 alignas(4) static uint8_t s_guest[0x10000];     // long-aligned, as AllocMem gives it (collide.cpp)
 uint8_t* rt_guest = s_guest;
 extern "C" uint8_t rt_dirty[0x2000];
-extern "C" uint8_t rt_pm_dirty;
 alignas(4) uint8_t rt_dirty[0x2000];
 
 alignas(4) static uint8_t s_planes[3 * kPresentPlane];
@@ -67,18 +66,33 @@ void present_init()
         g_present.spritesChip[i] = present_sprites_chip[i];
     }
 }
-// rt_pm_store's marks (entries.s), as main code's stores would leave them: a PM page whose bytes
-// changed, every page for a frame from scratch
+// rt_pm_store's row marks (entries.s) and a full invalidation for a frame from scratch.
 void present_memory(const uint8_t* ram, int markAll)
 {
-    for (int page = 3; page < 8; page++)
-        if (markAll || memcmp(s_guest + 0xA000 + 256 * page, ram + 0xA000 + 256 * page, 256))
-            rt_pm_dirty = (uint8_t)(rt_pm_dirty | (1 << page));
+    if (markAll)
+        presentPmMemory();
+    else if (memcmp(s_guest + 0xA300, ram + 0xA300, 0x500))
+        for (int a = 0xA300; a < 0xA800; a++)
+            if (s_guest[a] != ram[a]) {
+                uint8_t row = (uint8_t)a;
+                rt_pm_rows[row >> 3] |= (uint8_t)(1u << (row & 7));
+            }
     memcpy(s_guest, ram, sizeof s_guest);
     if (markAll)
         memset(rt_dirty, 0xFF, sizeof rt_dirty);
 }
 void present_mark(uint16_t a) { rt_dirty[a >> 3] = 0xFF; }
+// A fixture can deliver the VBI between the PM store's entry and its byte write.
+void present_pm_before_store(uint8_t row)
+{
+    rt_pm_pending = row;
+    rt_pm_rows[row >> 3] |= (uint8_t)(1u << (row & 7));
+}
+void present_pm_after_store(uint16_t a, uint8_t v)
+{
+    s_guest[a] = v;
+    present_mark(a);
+}
 // a pacing wait (clock.cpp's rt_clock_wait): PM memory as the pass left it
 void present_pm_wait() { presentPmWait(); }
 // main code's store into screen byte a at scanline `line` and `cycle` (keep.cpp's keepStore),

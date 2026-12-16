@@ -82,8 +82,8 @@ A500's own checks and speed are item 25's.
          The title made 74 attract steps and presented 34 frames, with 58 dropped.
          `presentBuild` took 55,945 cycles a field including 32,252 in `buildSprites`.
          `presentConvert` took another 39,369. The target remains under 10,000 cycles a field
-         for the title's build and DLIs, with no frame dropped. Steps 5 and 6 cover the sprite
-         and conversion work.
+         for the title's build and DLIs, with no frame dropped. The sprite row updates and
+         their measurements are in [runtime](runtime.md#the-presenter). Step 6 covers conversions.
          The 20-field alley profile at play+60 took 48,407 and 43,155 DLI cycles a field with
          these two builds, presenting 13 frames in both windows. The trial that ran all seven
          compact handlers on the A500 dropped all 19 presentations due in its alley window.
@@ -91,12 +91,6 @@ A500's own checks and speed are item 25's.
          presented 16 frames against 13, with 4 dropped on both builds. The DLI surface took
          52,647 cycles a field against 43,155. `rt_dli_run` took 2,933 cycles a call against
          3,356, by its own cycles.
-      5. The sprites by marked rows: `rt_pm_store` marks rows, each list rebuilds the sprite
-         rows marked since its last build and the control words only when the layout changes,
-         HPOS by slots; the waits' PM snapshot (`presentPmWait`, about 22,000 cycles a call)
-         copies only marked rows. Checks: `make test-present`, `make test-collide`, `make
-         test-amiga` (the A500's real video). Expected: `buildSprites` from 98,000 cycles a
-         build to the cat's redraw, about 5,000.
       6. The conversions: back from a wait's PM snapshot, only the PM bytes the snapshot and
          guest memory differ in marked, so that the screen bytes in PM memory are not; the mode 6
          and 7 loop in assembly from planar glyph tables (440 cycles a character's row today).

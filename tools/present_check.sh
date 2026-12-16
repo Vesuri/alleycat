@@ -115,17 +115,29 @@ run_check() { # K LIB [options]: check K of 0 .. checks - 1
 }
 
 # diff_run NAME LIB [--expect-fail]: the checks into OUTDIR/NAME.log. Without --expect-fail every
-# check runs, in parallel, and each must pass; with it they run in order until one finds the plant.
+# check runs, in parallel, and each must pass. For a plant, try the matching frame or timing
+# fixtures first, then the others if needed.
 diff_run() {
 	local name="$1" lib="$2" log="$out/$1.log" k=0 pids="" failed=0
 	shift 2
 	if [ $# -gt 0 ]; then
 		: > "$log"
-		# This plant changes only the copy path, which the last two fixtures exercise.
-		[ "$name" != plant-copy-all ] || k=$((checks - 2))
-		while [ $k -lt $checks ]; do
-			if run_check $k "$lib" "$@" >> "$log" 2>&1; then return 0; fi
-			k=$((k + 1))
+		case "$name" in
+			plant-copy-all)
+				for k in $((checks - 2)) $((checks - 1)); do
+					if run_check "$k" "$lib" "$@" >> "$log" 2>&1; then return 0; fi
+				done
+				return 1 ;;
+			plant-time-*) k=1 ;;
+		esac
+		local parity
+		for parity in "$k" $((1 - k)); do
+			for ((k = parity; k < checks - 2; k += 2)); do
+				if run_check "$k" "$lib" "$@" >> "$log" 2>&1; then return 0; fi
+			done
+		done
+		for k in $((checks - 2)) $((checks - 1)); do
+			if run_check "$k" "$lib" "$@" >> "$log" 2>&1; then return 0; fi
 		done
 		return 1
 	fi
@@ -270,8 +282,10 @@ plant own-gen '        s_ownGen++;' '        (void)0;'
 plant list-planes '        stale[k] = 0;' '        s_planesStale[0][k] = s_planesStale[1][k] = s_planesStale[2][k] = 0;'
 plant copy-all '            s_own[s] = ++s_nown;' '            (void)0;'
 plant pm-snap 's_pmBase = s_pmSnap;' 's_pmBase = rt_guest + 0xA000;'
-plant pm-snap-marks 'marks[k >> 1] = 0xFF;' '(void)marks;'
-plant pm-live-marks 'p[k] = 0xFFFFFFFF;' 'p[k] = 0;'
+plant pm-snap-marks 'marks[k >> 3] = 0xFF;' '(void)marks;'
+plant pm-live-marks 's_pmBase = rt_guest + 0xA000;' 's_pmBase = s_pmSnapped ? s_pmSnap : rt_guest + 0xA000;'
+plant pm-pending-row 'pmMark(rt_pm_rows, rt_pm_pending);' '(void)rt_pm_pending;'
+plant pm-list-rows 'pmMark(s_pmListRows[l], row);' 'pmMark(s_pmListRows[0], row);'
 plant snap-unused 'if (snap.in == s_in && snap.frame == s_in->frame' 'if (false && snap.in == s_in && snap.frame == s_in->frame'
 plant snap-remark 'rt_dirty[msAdd(key.ms, i) >> 3] = 0xFF;' '(void)0;'
 plant screen-fetch 'if (keepPos(s, kDrawCycle) > pos) {' 'if (keepPos(s, kDrawCycle) > pos + 65536) {'
@@ -312,7 +326,7 @@ plant pm-missile-drop 'put(t, (t & 1) ? 2 : 1, dh[n], dw[n]);' 'put(t, (t & 1) ?
 plant pm-half-p3 'if ((halves & 0x10) && (used & 0x08)) {' 'if (false) {'
 plant pm-half-missiles 'if (halves & 0x40) {' 'if (false) {'
 plant pm-kept-moves 's_npos = keep.npos;' 's_npos = 0;'
-plant pm-kept-dirty 'if (keep.valid && !(keep.pm & 0xF8) && nsig == keep.nsig &&' 'if (keep.valid && nsig == keep.nsig &&'
+plant pm-kept-dirty 'marked |= ((const Long*)dirty)[k];' 'marked &= ((const Long*)dirty)[k];'
 plant pm-main-cycle 'if (cycle >= kDrawCycle)
             line++;
         c.shown = 1;
@@ -345,7 +359,7 @@ plant col-sig 'bool colDiffers(const PresentInput& in)
 # PRIOR $18: the players under PF0 and PF1 (maskSprites); prior18 draws it as $11
 plant prior18 'if (c.prior == kPrior18) {' 'if (false) {'
 plant mask-x 'uint16_t f = pf01(line, k->h - 0x80 - delay);' 'uint16_t f = pf01(line, k->h - 0x81 - delay);'
-plant mask-keep '(!keep.masked || (keep.planeGen == s_planeGen && s_npend == 0))' '(true)'
+plant mask-keep '!keep.masked || (keep.planeGen == s_planeGen && s_npend == 0)' 'true'
 plant mask-gen 'keep.planeGen == s_planeGen && s_npend == 0' 's_npend == 0'
 # the DLIs' timing and placement
 plant time-wsync 'kWsyncCycle = 106' 'kWsyncCycle = 105'

@@ -569,8 +569,10 @@ void presentColWrite(int line, int cycle, uint8_t reg, uint8_t value);
 // An HPOS or SIZE write by the deferred VBI: the frame's top, if a DLI has taken it already
 // (else the latch is taken at the delivery's end).
 void presentPmVbi(uint8_t reg, uint8_t value);
-// The runtime wrote guest memory that may be PM memory (SIOV): every page's sprites built again
-// (rt_pm_dirty, which rt_pm_store marks for main code's stores)
+// PM stores mark their scanline and identify the last row marked before a store.
+extern "C" uint8_t rt_pm_rows[32];
+extern "C" int16_t rt_pm_pending;
+// The runtime wrote guest memory that may be PM memory (SIOV): check every PM row.
 void presentPmMemory();
 // A pacing wait (clock.cpp): PM memory as main code's pass left it, which the next build's
 // sprites read (its changes marked), so that a frame shows no redraw in part.

@@ -620,7 +620,7 @@ def main():
             failures.append(f"{state}: a frame without marks converted {conv1 - conv0} slots "
                             f"or built a list")
         # PM memory changed (the players' nonzero bytes of $A400-$A7FF, each to another nonzero
-        # byte, so that no object appears on a new line; marked by granule and by page): the
+        # byte, so that no object appears on a new line; marked by granule and PM row): the
         # sprites are built again, not kept, and equal those of the frame presented from
         # scratch. With the players' DMA on (DMACTL bit 3, GRACTL bit 1), a player in the
         # window and a changed byte on a line the sprites show, they must differ from the
@@ -1119,6 +1119,8 @@ def pm_wait_check(lib, state, ram, pram, inp, spr0, spr1):
     store(pram, ram)
     out += sprites("PM memory changed after a pacing wait, built", spr0)
     lib.L.present_pm_wait()
+    if any(not lib.L.present_marked(a) for a in range(0xA300, 0xA800) if ram[a] != pram[a]):
+        out.append(f"{state}: a snapshot change left its display granule clear")
     out += sprites("then another wait, nothing stored, built", spr1)
     store(ram, pram)
     out += sprites("then PM memory changed, built with no wait since", spr0)
@@ -1126,8 +1128,40 @@ def pm_wait_check(lib, state, ram, pram, inp, spr0, spr1):
     store(pram, ram)
     out += sprites("then a wait and PM memory changed, built", spr0)
     out += sprites("then built again with no wait since", spr1)
+    if state == "present-title":
+        out += pm_buffer_check(lib, state, ram, pram, inp, spr0, spr1)
     lib.present(ram, inp, True)
     return out
+
+
+def pm_buffer_check(lib, state, ram, pram, inp, spr0, spr1):
+    """A row marked before a VBI lands after it, and only a list selected to build changes."""
+    coloured = inp.recoloured()
+    for lst, frame in enumerate((inp, coloured, inp)):
+        why = lib.present(ram, frame, True, lst)
+        if why or lib.decode(lst)[3] != spr0:
+            return [f"{state}: cannot initialise PM list {lst}: {why or 'wrong sprites'}"]
+
+    y = next(y for y, (before, after) in enumerate(zip(spr0, spr1)) if before != after)
+    row = y + 8
+    lib.L.present_pm_before_store(row)
+    why = lib.run(inp)
+    if why or lib.decode()[3] != spr0:
+        return [f"{state}: the VBI before the PM write changed the sprites: {why or 'wrong rows'}"]
+    for a in range(0xA300 + row, 0xA800, 256):
+        if ram[a] != pram[a]:
+            lib.L.present_pm_after_store(a, pram[a])
+    expected = list(spr0)
+    expected[y] = spr1[y]
+    for lst, frame in ((0, inp), (2, coloured), (1, inp)):
+        before = {i: lib.reader(i)[0](lib.sprites_chip[i], 16 * SPRITE_WORDS)
+                  for i in range(3) if i != lst}
+        why = lib.run(frame, lst)
+        if why or lib.decode(lst)[3] != expected:
+            return [f"{state}: PM list {lst} lost the row written after the VBI: {why or 'wrong rows'}"]
+        if any(lib.reader(i)[0](lib.sprites_chip[i], len(data)) != data for i, data in before.items()):
+            return [f"{state}: PM list {lst}'s build wrote another list's sprite words"]
+    return []
 
 
 def mark_targets(ram, top):

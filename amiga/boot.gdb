@@ -13,6 +13,8 @@
 # two frames (by copper interrupt or evaluated, T17), and 4 latched in the input it was built from
 # (presentSwap's, the g_presentIn rt_present_cur is not: a swap after a late VBI may freeze fewer): every slot on show then comes from the memory
 # dumped at that VBI's start.
+# At the next vertical sync the hardware takes COP1LC. Dump that field's list for the video
+# comparison, as tools/a500_tape.py does for the alley.
 # Then on to the next stop (ALLEYCAT_END). A stop before game-entry records ALLEYCAT_STOP;
 # reaching neither state records ALLEYCAT_NOT_<STATE>.
 if $_isvoid($dumpdir)
@@ -103,8 +105,10 @@ if $pc == (long)&b_0706
         end
         if $done
           alleycat_present "title"
-          eval "monitor profile 1 \"\" \"%s/present-title-field.bin\"", $dumpdir
           delete
+          monitor fields 1
+          alleycat_present "title-video"
+          eval "monitor profile 1 \"\" \"%s/present-title-field.bin\"", $dumpdir
           break *stop_exit
           continue
         end
