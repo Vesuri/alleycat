@@ -963,8 +963,12 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    notes index the same input slots. Copper palette sources name byte offsets in the frame
    input, including for top registers and writes by main code. On the direct display path the
    runtime selects the compact entry for a handler whose proof rules out collision-register
-   writes. The handlers that write them use batched replay on the A500, with the same slot
-   binding. The full recorder and replay also serve the fast-memory path and cache diagnostics.
+   writes. Within one evaluation, consecutive due DLIs using the same compact entry share the
+   initial jump check and the final copy of jump registers from the latch. No main code runs
+   between those DLIs. Each runs with its own kept bytes, and the batch checks NMIEN, VDSLST,
+   the next DLI's start and the space for its records before including it. The handlers that
+   write collision registers use batched replay on the A500, with the same slot binding.
+   The full recorder and replay also serve the fast-memory path and cache diagnostics.
 
 ## IR and semantics
 

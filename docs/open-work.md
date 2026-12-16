@@ -76,13 +76,21 @@ A500's own checks and speed are item 25's.
          work fell from 26,355 to 20,029 cycles a field. `presentDliPokes` took 2,683 and 511
          cycles a call, and `buildCopper` took 23,795 and 15,964 cycles a call including its
          callees. The title made 41 and 63 attract steps and presented 22 and 28 frames, with
-         66 and 63 dropped. The current `presentBuild` took 50,393 cycles a field including
-         28,803 in `buildSprites`. `presentConvert` took another 43,948. The target remains
-         under 10,000 cycles a field for the title's build and DLIs, with no frame dropped.
-         Steps 5 and 6 cover the sprite and conversion work.
+         66 and 63 dropped. Consecutive due compact DLIs now share the first jump check and
+         last latch copy. MEASURED in the same 100-field title profile, the 368 handler calls
+         needed 100 checks and copies. DLI work fell from 20,029 to 17,163 cycles a field.
+         The title made 74 attract steps and presented 34 frames, with 58 dropped.
+         `presentBuild` took 55,945 cycles a field including 32,252 in `buildSprites`.
+         `presentConvert` took another 39,369. The target remains under 10,000 cycles a field
+         for the title's build and DLIs, with no frame dropped. Steps 5 and 6 cover the sprite
+         and conversion work.
          The 20-field alley profile at play+60 took 48,407 and 43,155 DLI cycles a field with
          these two builds, presenting 13 frames in both windows. The trial that ran all seven
          compact handlers on the A500 dropped all 19 presentations due in its alley window.
+         With compact batching the alley window served 20 vertical blanks against 17 and
+         presented 16 frames against 13, with 4 dropped on both builds. The DLI surface took
+         52,647 cycles a field against 43,155. `rt_dli_run` took 2,933 cycles a call against
+         3,356, by its own cycles.
       5. The sprites by marked rows: `rt_pm_store` marks rows, each list rebuilds the sprite
          rows marked since its last build and the control words only when the layout changes,
          HPOS by slots; the waits' PM snapshot (`presentPmWait`, about 22,000 cycles a call)
@@ -105,8 +113,8 @@ A500's own checks and speed are item 25's.
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
       test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
-    - `make test-amiga`'s A500 boot probe captured the title at the 503rd vertical blank on the
-      compact DLI build (MEASURED, one run). Accept: the probe under 600 in five runs, at
+    - `make test-amiga`'s A500 boot probe captured the title at the 501st vertical blank on the
+      compact batch build (MEASURED, one run). Accept: the probe under 600 in five runs, at
       an unchanged limit.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):

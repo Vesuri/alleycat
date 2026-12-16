@@ -140,16 +140,45 @@ const DliEvalRow* row(uint16_t handler)
     return 0;
 }
 
-void runPokes()
+bool due(int start, int line, int cycle)
 {
-    PresentInput& in = presentCollecting();
-    PresentStep* first = in.step + in.nsteps;
-    uint32_t end = rt_dli_eval_call(s_pokeLabel, rt_main_a4 - 3, first);
-    uint32_t bytes = end - (uint32_t)first;
-    if (bytes > kPresentPokeLimit * sizeof(PresentStep) || (bytes & 3))
-        rt_stop_service("the DLIs: a Copper generator passed its store bound");
-    presentDliPokes((PresentStep*)end, false);
-    g_dliPoked++;
+    return start < line || (start == line && cycle >= kPresentDliX0);
+}
+
+bool pokeRoom(uint8_t dlis, uint16_t nsteps)
+{
+    return dlis < kPresentMaxDli && nsteps <= kPresentDliSteps - kPresentPokeLimit;
+}
+
+// The first DLI is open, with any register jumps recorded. Until main code or a different
+// handler runs, only these generated stores touch the display latch. Keep the jump registers
+// from the final latch and give each handler its own read instant and range of steps.
+__attribute__((noinline)) void runPokes(PresentInput& in, int line, int cycle)
+{
+    const void* label = s_pokeLabel;
+    for (;;) {
+        PresentStep* first = in.step + in.nsteps;
+        uint32_t end = rt_dli_eval_call(label, rt_main_a4 - 3, first);
+        uint32_t bytes = end - (uint32_t)first;
+        if (bytes > kPresentPokeLimit * sizeof(PresentStep) || (bytes & 3))
+            rt_stop_service("the DLIs: a Copper generator passed its store bound");
+        uint16_t nsteps = (uint16_t)(in.nsteps + bytes / sizeof(PresentStep));
+        PresentDli& d = in.dli[in.dlis++];
+        d.n = (uint16_t)(nsteps - d.first);
+        g_dliPoked++;
+        g_dliEvaluated++;
+        if (st.next >= st.n || !due(st.line[st.next], line, cycle) ||
+            !pokeRoom(in.dlis, nsteps) || !(rt_chip_latch[kNmien] & 0x80) ||
+            guestRead16(kVdslst) != st.handler) {
+            presentDliPokes((PresentStep*)end, false);
+            return;
+        }
+        in.nsteps = nsteps;
+        PresentDli& next = in.dli[in.dlis];
+        next.first = nsteps;
+        next.x0 = kPresentDliX0;
+        keepSwapTo(st.line[st.next++]);
+    }
 }
 
 // Entry e from a run's log (n entries) and the steps from `first`: false if it does not fit.
@@ -401,7 +430,7 @@ static void evalTo(int line, int cycle)
         if (st.next >= st.n)
             return;
         int L = st.line[st.next];
-        if (L > line || (L == line && cycle < kPresentDliX0))
+        if (!due(L, line, cycle))
             return;
         uint8_t k = st.next++;
         if (!(rt_chip_latch[kNmien] & 0x80))
@@ -434,12 +463,13 @@ static void evalTo(int line, int cycle)
         keepSwapTo(L);                  // memory as of the DLI's start, by the kept bytes
         rt_present_top();
         PresentInput& c = presentCollecting();
-        CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
         presentDliBegin(kPresentDliX0);
-        if (s_pokeLabel && c.dlis < kPresentMaxDli &&
-            c.nsteps <= kPresentDliSteps - kPresentPokeLimit)
-            runPokes();
-        else if (e && e->label == label && replay(label, *e))
+        if (s_pokeLabel && pokeRoom(c.dlis, c.nsteps)) {
+            runPokes(c, line, cycle);
+            continue;
+        }
+        CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
+        if (e && e->label == label && replay(label, *e))
             g_dliReplayed++;
         else
             run(label, e);

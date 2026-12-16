@@ -396,8 +396,11 @@ bit 7 set for indexed stores. Placement expands the time between stores only whe
 timing changes. The guard on a dynamic indexed read uses the same kept bytes as the access
 log, so both lowerings use the same read instant. Sound and RANDOM use their runtime entries.
 The collision walk can read HPOS and SIZE from either step format, including on overflow of
-the notes. The A500 uses batched replay for handlers that write collision registers. Machines
-with fast memory use replay and the ordinary recorder.
+the notes. `runPokes` checks for register jumps at the first DLI, runs the following due DLIs
+with their own keeps while NMIEN and VDSLST still select the same handler and the records fit,
+and copies the jump registers from the last handler's latch. The A500 uses batched replay for
+handlers that write collision registers. Machines with fast memory use replay and the ordinary
+recorder.
 
 **The keeps** (T17 point 4, `keep.cpp`). The translator's tables `keep_read_ranges` (the
 DLIs' read set) and `keep_screen_ranges` (the screen) mark a bitmap, `rt_keep_map`, at
@@ -1474,10 +1477,10 @@ MEASURED: both states equal the reference outside the named ranges. At boot-load
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
 returns after 1 vertical blank, RTCLOK +1. The loading screen: 92,160 pixels, no difference. The
-title, at the 503rd vertical blank after 108 DLIs: 85,660 pixels (92.9%), no difference, its
+title, at the 501st vertical blank after 100 DLIs: 85,898 pixels (93.2%), no difference, its
 DLIs, evaluated, on the list's scanlines 75, 91, 119 and 209, as on the reference, with no
-copper request; 4,800 pixels were
+copper request; 4,544 pixels were
 left out for the different screen memory. Its real video: 349,440 screenshot pixels at offset
 (26, 36), 344 of them the cat's sprite pixels (86 in the frame), no difference. At the quit,
-guest time was 78,068 cycles behind real time. VCOUNT and WSYNC are not reached, and the report does not count
+guest time was 45,550 cycles behind real time. VCOUNT and WSYNC are not reached, and the report does not count
 SETVBV calls; `make test-os` holds the deferred VBI's path.
