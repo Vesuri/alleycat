@@ -54,9 +54,9 @@ SCENES = {
     "title": ("", "game-entry,title", "title", 120, 100),
     "convert": ("", "game-entry,title", "title", 0, 40),
     "alley": (PLAY, "game-entry,title,play", "play", 60, 20),
-    "alley-keys": (START, "game-entry,title,play", "play", 0, 0),
+    "alley-keys": (START, "game-entry,title,play", "play", 1, 0),
     "alley-joystick": (START, "game-entry,title,play", "play", 60, 20),
-    "alley-fence": (START, "game-entry,title,play", "play", 0, 20),
+    "alley-fence": (START, "game-entry,title,play", "play", 0, 40),
 }
 # The guest's progress in a window: the main loops' passes (reference/budget.tsv's pass heads)
 # and the title's attract steps, the first instruction after `DEC $9913` goes negative in
@@ -204,6 +204,9 @@ class Profile(Reduction):
         self.build_probes = None
         self.build_active = None
         self.build_samples = {}
+        self.display_probes = None
+        self.publish_start = None
+        self.publish_cycles = []
 
     def sample_build(self, pc, stack, cycles, mode):
         start, kinds, returns, placement, copper = self.build_probes
@@ -228,6 +231,11 @@ class Profile(Reduction):
                 for i, n in enumerate([1, *sample[2:]]):
                     row[i] += n
             self.build_active = None
+
+    def sample_publication(self, mark, end):
+        if mark.startswith("publish") and self.publish_start is not None:
+            self.publish_cycles.append(end - self.publish_start)
+            self.publish_start = None
 
     def feed(self, trace, end_pc=None):
         import struct
@@ -294,6 +302,8 @@ class Profile(Reduction):
                 counts[pc] += 1
                 if self.build_probes is not None and (self.build_active is not None or pc == self.build_probes[0]):
                     self.sample_build(pc, stack, c, sr)
+                    if pc == self.build_probes[0]:
+                        self.publish_start = pos - c
                 if (mark := marks.get(pc)) is not None:
                     if mark == "delay_entry":
                         self.delay_start = pos - c
@@ -324,6 +334,7 @@ class Profile(Reduction):
                             self.replay_start = None
                     else:
                         self.events.append((len(self.fields), mark))
+                        self.sample_publication(mark, pos)
                 stacks[stack] += c
                 at[(stack, pc)] += c
                 nat[(stack, pc)] += 1
@@ -510,6 +521,45 @@ def build_probes(elf, by, base):
     return base + by["_Z12presentBuildi"], kinds, returns, placement, copper
 
 
+def display_probes(elf, by, base):
+    """Locate plane copy work and PM source and sprite row stores, including inlined code."""
+    def instructions(symbol):
+        out = subprocess.check_output([OBJDUMP, "-d", f"--disassemble={symbol}", str(elf)], text=True)
+        return {int(m[1], 16): m[2] for line in out.splitlines() if (m := re.match(
+            r"\s*([0-9a-f]+):\s+(?:[0-9a-f]{4}\s+)+(.+)", line))}
+
+    patch = next(name for name in by if "15patchSpriteRowsE" in name)
+    ops = instructions("_Z14presentConvertv") | instructions("_Z12presentBuildi") | instructions(patch)
+    pm_page = next((name for name in by if "12selectPmPageE" in name), None)
+    if pm_page:
+        ops.update(instructions(pm_page))
+    addr2line = re.sub(r"objdump$", "addr2line", OBJDUMP)
+    out = subprocess.run([addr2line, "-a", "-f", "-C", "-i", "-e", str(elf)],
+                         input="\n".join(map(hex, ops)), capture_output=True, text=True, check=True).stdout
+    copies, stores, widths = set(), set(), {}
+    selection, source_stores = set(), set()
+    for part in re.split(r"(?m)^(?=0x[0-9a-f]+$)", out):
+        if not part:
+            continue
+        address, scope = part.split("\n", 1)
+        pc = int(address, 16)
+        op = ops[pc]
+        if re.search(r"(?m)^copyPlanes$", scope):
+            copies.add(base + pc)
+            if move := re.fullmatch(r"move\.([wl])\s+\(a\d\)\+?,\(a\d\)\+?", op):
+                widths[base + pc] = 2 if move[1] == "w" else 4
+        if ("patchSpriteObject<" in scope and
+                re.fullmatch(r"move\.w\s+d\d,\(0,a\d,d\d\.[wl]\)", op)):
+            stores.add(base + pc)
+        if re.search(r"(?m)^(?:selectPmRows$|(?:\(anonymous namespace\)::)?selectPmPage\b)", scope):
+            selection.add(base + pc)
+            if re.fullmatch(r"move\.b\s+d\d,\((?:0,)?a\d(?:,d\d\.[wl])?\)", op):
+                source_stores.add(base + pc)
+    if not copies or not widths or not stores or len(source_stores) != 1:
+        raise ValueError(f"cannot locate the plane copies or PM row stores in {elf.name}")
+    return copies, widths, stores, selection, source_stores
+
+
 FIELD_COLUMNS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unchanged",
                  "pending", "published", "late", "carried", "passes", "calls66ba", "delay_calls")
 
@@ -676,6 +726,7 @@ def drive(scene: str, out: Path) -> int:
         if alley:
             red.marks = alley_marks(elf, by, base)
             red.build_probes = build_probes(elf, by, base)
+            red.display_probes = display_probes(elf, by, base)
         if scene == "alley-keys":
             counts, v1 = capture_keys(g, t, v0, red, capture, base + by["g_72C2"], before)
         else:
@@ -716,6 +767,40 @@ def load(path: Path) -> tuple[dict, Profile, Attr]:
     red.__dict__.update(d["red"])
     m = d["meta"]
     return m, red, Attr(m["syms"], m["base"], m["prog"], m.get("dli_cache"))
+
+
+def display_costs(red: Profile, meta: dict) -> list[str]:
+    if not (probes := getattr(red, "display_probes", None)):
+        return []
+    copies, widths, stores, selection, source_stores = probes
+    inclusive = red.inclusive()
+    out = []
+    for name in ("buildSprites", "patchSpriteRows", "presentConvert"):
+        pcs = [pc + meta["base"] for pc, symbol, _ in meta["syms"] if name in symbol]
+        calls = sum(red.counts[pc] for pc in pcs)
+        if not calls:
+            continue
+        cycles = sum(inclusive[pc] for pc in pcs)
+        line = f"  {name}: {calls} calls, {cycles / calls:,.1f} inclusive cycles each"
+        if name == "patchSpriteRows" and (rows := sum(red.counts[pc] for pc in stores)):
+            line += f", {rows} sprite rows changed, {cycles / rows:,.1f} cycles per changed row"
+        out.append(line)
+    selected_cycles = sum(red.self[pc] for pc in selection)
+    rows = sum(red.counts[pc] for pc in source_stores)
+    line = f"  PM source selection: {selected_cycles:,} attributed cycles, {rows} page rows changed"
+    if rows:
+        line += f", {selected_cycles / rows:,.1f} cycles per changed page row"
+    out.append(line)
+    cycles = sum(red.self[pc] for pc in copies)
+    copied = sum(red.counts[pc] * width for pc, width in widths.items())
+    line = f"  copyPlanes: {cycles:,} attributed cycles, {copied:,} bytes"
+    if copied:
+        line += f", {cycles * 126 / copied:,.1f} cycles per 3-plane row"
+    out.append(line)
+    if samples := red.publish_cycles:
+        out.append(f"  build to COP1LC: {len(samples)} complete publications, "
+                   f"{sum(samples) / len(samples):,.0f} cycles mean, {max(samples):,} longest (elapsed)")
+    return out
 
 
 def progress(red: Profile, m: dict) -> list[str]:
@@ -807,6 +892,7 @@ def progress(red: Profile, m: dict) -> list[str]:
                        (("placeDlis", place_calls, place_cycles), ("buildCopper", copper_calls, copper_cycles))
                        if calls]
             out.append(f"  {kind}: {builds} complete builds, " + ", ".join(details))
+        out.extend(display_costs(red, m))
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out

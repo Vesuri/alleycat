@@ -67,28 +67,27 @@ void present_init()
     }
 }
 // rt_pm_store's row marks (entries.s) and a full invalidation for a frame from scratch.
+void present_pm_before_store(uint16_t addr)
+{
+    int page = (addr - 0xA300) >> 8;
+    uint8_t row = (uint8_t)addr;
+    rt_pm_pending = (int16_t)(addr - 0xA300);
+    rt_pm_pages |= (uint8_t)(8u << page);
+    rt_pm_rows[page][row >> 3] |= (uint8_t)(1u << (row & 7));
+}
 void present_memory(const uint8_t* ram, int markAll)
 {
     if (markAll)
         presentPmMemory();
     else if (memcmp(s_guest + 0xA300, ram + 0xA300, 0x500))
         for (int a = 0xA300; a < 0xA800; a++)
-            if (s_guest[a] != ram[a]) {
-                uint8_t row = (uint8_t)a;
-                rt_pm_pending = row;
-                rt_pm_rows[row >> 3] |= (uint8_t)(1u << (row & 7));
-            }
+            if (s_guest[a] != ram[a])
+                present_pm_before_store((uint16_t)a);
     memcpy(s_guest, ram, sizeof s_guest);
     if (markAll)
         memset(rt_dirty, 0xFF, sizeof rt_dirty);
 }
 void present_mark(uint16_t a) { rt_dirty[a >> 3] = 0xFF; }
-// A fixture can deliver the VBI between the PM store's entry and its byte write.
-void present_pm_before_store(uint8_t row)
-{
-    rt_pm_pending = row;
-    rt_pm_rows[row >> 3] |= (uint8_t)(1u << (row & 7));
-}
 void present_pm_after_store(uint16_t a, uint8_t v)
 {
     s_guest[a] = v;

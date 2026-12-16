@@ -585,6 +585,9 @@ def main():
                             f"{[f'${a:06X}' for a in pts]}: {n_conv} into the converted planes, "
                             f"{n_own} into its own, with{'' if scrolled else ' no'} HSCROL line"
                             f"{' (the copy path)' if lib.copy else ''}")
+        if scrolled:
+            ir, _ = trace[0][frame].lines()
+            check_plane_switches(lib, state, ir, failures)
         _, _, coper, _ = lib.decode()
         bad_b, bad_c, n, rows = compare(lib, ref, None, pal, state)
         total += n
@@ -953,6 +956,32 @@ def dl_ins(ram, top):
     return out
 
 
+def check_plane_switches(lib, state, ir, failures):
+    """Check the first plane's address at each switch against the reference fetch lines."""
+    read, start = lib.reader()
+    moves, _ = copper_decode.copper(read, start)
+    top = next(value >> 8 for _, reg, value in moves if reg == copper_decode.DIWSTRT)
+    actual, high = [], 0
+    for line, reg, value in moves:
+        if reg == copper_decode.BPLPT:
+            high = value << 16
+        elif reg == copper_decode.BPLPT + 2:
+            actual.append((line, high | value))
+
+    expected = []
+    was_owned, own_row = None, 0
+    for row, op in enumerate(ir[8:8 + H]):
+        owned = lib.copy or bool(op & 0x10 and op & 15 in (2, 4))
+        if owned != was_owned:
+            address = (lib.planes_chip[0] + own_row * copper_decode.ROW if owned
+                       else lib.converted_chip + row * copper_decode.ROW)
+            expected.append((top + row if row else 0, address))
+            was_owned = owned
+        own_row += owned
+    if actual != expected:
+        failures.append(f"{state}: plane switches (Amiga line, address) {actual}, expected {expected}")
+
+
 def own_planes_check(lib, state, ram, inp, failures):
     """A frame with an HSCROL line, whose lists show planes of their own there (O19). A screen
     byte of the first HSCROL line (one with LMS) changed and marked, built into list 1, then the
@@ -1176,13 +1205,15 @@ def pm_buffer_check(lib, state, ram, pram, inp, spr0, spr1):
 
     y = next(y for y, (before, after) in enumerate(zip(spr0, spr1)) if before != after)
     row = y + 8
-    lib.L.present_pm_before_store(row)
+    writes = [a for a in range(0xA300 + row, 0xA800, 256) if ram[a] != pram[a]]
+    lib.L.present_pm_before_store(writes[0])
     why = lib.run(inp)
     if why or lib.decode()[3] != spr0:
         return [f"{state}: the VBI before the PM write changed the sprites: {why or 'wrong rows'}"]
-    for a in range(0xA300 + row, 0xA800, 256):
-        if ram[a] != pram[a]:
-            lib.L.present_pm_after_store(a, pram[a])
+    for i, a in enumerate(writes):
+        if i:
+            lib.L.present_pm_before_store(a)
+        lib.L.present_pm_after_store(a, pram[a])
     expected = list(spr0)
     expected[y] = spr1[y]
     for lst, frame in ((0, inp), (2, coloured), (1, inp)):

@@ -652,8 +652,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   conversions write planes in chip memory, every list shows them, and a conversion changes them
   on show, as the Atari shows a stored byte at its line's next fetch, but on the frame's HSCROL
   lines: there the copper points the planes at the list's own (`kPresentOwnLines`, 64 slots,
-  the HSCROL lines' slots packed in order; more is a stop), which take the slots converted
-  since that list last took them, or every one after a walk that moved them (`copyPlanes`),
+  the HSCROL lines' slots packed in order; more is a stop). Conversions mark their own-plane
+  rows stale for each list. `copyPlanes` uses the bitmap to find consecutive stale slots, or
+  all owned slots after a walk that moved them, and copies those runs
   before it shows, so they are never written on show: the scrolled bytes and BPLCON1's delay
   change together, at the vertical blank. The pointers change at the WAIT of the lines where
   the HSCROL slots begin and end, before the line's other MOVEs (their high words only where
@@ -720,14 +721,16 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   4–7 is always free. HPOS h is HSTART 2h + 32 (AmigaXDev's
   "HSTART is $80 + x" with DIWSTRT `$81`, frame x 2(h − 32)); an object past the window's right
   edge is not shown. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
-  from Amiga line top to top + 240. `rt_pm_store` marks the row for the presenter and carries
-  its last mark across a vertical blank that can preempt the store. SIOV checks every row if
-  a sector lands in PM memory. A row whose selected bytes changed marks the corresponding
-  objects in all three lists. Building one list consumes its marks. With a stable normal-width
+  from Amiga line top to top + 240. `rt_pm_store` marks the row in its PM page and carries
+  the last page and row across a vertical blank that can preempt the store. The wait snapshot
+  and live source selection compare the marked bytes in those pages. SIOV checks every page
+  if a sector lands in PM memory. A changed byte marks that page's row in all three lists.
+  Building one list consumes its marks. With a stable normal-width
   layout, the builder redraws only the marked rows of those objects and finds sprite positions
-  from their occupied rows and HPOS segments. Other layouts run the span builder, which writes
-  the marked rows when its layout and mask still hold. A changed layout or mask rebuilds the
-  affected list. Control words are written only when their values change. A sprite's new HSTART
+  from their occupied rows and HPOS segments. Other layouts run the span builder, which uses
+  the union of the page marks when its layout and mask still hold. A changed layout or mask
+  rebuilds the affected list. The span builder clears occupied sprite rows with one longword
+  store per row. Control words are written only when their values change. A sprite's new HSTART
   takes effect through a Copper SPRxPOS slot on the first line it shows there. A build that
   reuses all the words and positions counts as `sprites-kept`. Loud stops include double-line
   resolution, another PMBASE, a PRIOR other than `$11` or `$18` with an object on show, a
@@ -841,8 +844,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
   The Copper's running list and its pending list retain their contents during a build.
   `COPPER_TEMPLATE_OFF` uses full emission with per-line suppression of equal values.
-- **MEASURED on the PAL A500** with `tools/a500_profile.sh title alley alley-keys`, parent
-  and current builds. Cycles per completed call from `a500_profile.py compare`:
+- **MEASURED for alley step 5 on the PAL A500** with `tools/a500_profile.sh title alley alley-keys`,
+  on step 5 and its parent. Cycles per completed call from `a500_profile.py compare`:
 
   | Capture and frame class | `placeDlis`, parent / current | `buildCopper`, parent / current | Builds, parent / current |
   |---|---:|---:|---:|
@@ -858,6 +861,24 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   41 and 62 patches. The `buildCopper` averages include these different mixes of patch and
   emission work. The keys windows' 4,401 warm replays paired by DLI index and step count took
   644 and 693 cycles each. [Alley cadence](open-work.md)
+- **MEASURED for alley step 6 on the PAL A500** with `tools/a500_profile.sh alley alley-joystick
+  alley-fence alley-keys`, on step 6 and its parent. The arrow shows parent to step 6.
+
+  | Capture | `buildSprites` cycles/call (calls) | `presentConvert` cycles/call (calls) | PM selection cycles/changed page row | Longest build to COP1LC, cycles |
+  |---|---:|---:|---:|---:|
+  | Rightward play+60, 20 fields | 70,214 (6) → 72,687 (7) | 10,012 (12) → 2,501 (9) | 2,615 → 1,364 | 358,952 → 346,596 |
+  | Fence approach at X 48, 40 fields | 92,004 (9) → 112,223 (11) | 13,327 (18) → 2,154 (17) | 2,047 → 2,225 | 475,614 → 362,570 |
+  | Keys from play+1 to pause | 66,634 (74) → 73,006 (71) | 52,361 (107) → 41,807 (101) | 3,452 → 2,446 | 3,506,264 → 1,908,642 |
+
+  The stick-right and joystick windows at play+60 agreed. They changed 14 and 12 PM page rows.
+  The fence windows changed 42 and 26, served 32 and 35 VBIs, and reached 30 passes on both
+  builds. These windows copied no plane bytes. The cycles attributed to `copyPlanes` fell from
+  114,294 to 13,146 at play+60 and from 171,550 to 20,624 at the fence as the copy skipped
+  empty words in the stale map. The keys windows covered 237 and 230 fields, changed 121 and
+  128 PM page rows, converted 272 slots each, and copied 22,176 bytes each. Attributed copy
+  cycles were 1,611,518 and 349,806, or 9,156 and 1,988 per copied three-plane row including
+  the work to find the runs. Sprite work and the mix of Copper emissions differ, and the
+  elapsed publication measurements include preempting VBI and DLI work. [Profile method](amiga-build.md#profiles)
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next
@@ -910,7 +931,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    recoloured into the first, its planes and sprites (at least one frame a run that has one).
    On the direct path the copper list shows the converted planes, and its own on the HSCROL
    lines; on the copy path (the shim's `PRESENT_COPY=1`: present-loading, present-title and
-   pm-keys, whose alley has HSCROL lines) only its own. On a frame with an HSCROL line a screen
+   pm-keys, whose alley has HSCROL lines) only its own. For HSCROL frames the test checks the
+   first plane's exact switch lines and addresses against ANTIC's traced fetch lines.
+   On a frame with an HSCROL line a screen
    byte changed and built into another list, then the frame recoloured into the first, equals
    the recoloured frame presented from scratch, and so does the frame with HSCROL set on the
    line above an HSCROL line.

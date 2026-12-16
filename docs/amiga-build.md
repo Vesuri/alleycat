@@ -119,12 +119,13 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   conversions (title+0, 40 fields), `alley` play+60 for 20 fields with the stick right. The
   profile driver defaults to FS-UAE's deterministic mode. For the longer alley checks use
   `make profile PROFILE_SCENES="alley alley-keys alley-joystick alley-fence"`.
-  `alley-keys` aligns at a whole-field boundary after play and captures through the
+  `alley-keys` aligns at play+1 on a whole-field boundary and captures through the
   last whole field before pause. `alley-joystick` uses the joystick tape's play-relative
   events with the same short window as `alley`. `alley-fence` follows the route driver
   until the cat is moving right toward the first bin at X 48 or above, then profiles
-  20 fields with that input held. These diagnostics hold START for up to 70 VBIs and
-  release it before measuring play. The input tests use their original START and fire taps.
+  40 fields with that input held to include the longer waits on the approach. These diagnostics
+  hold START for up to 70 VBIs and release it before measuring play. The input tests use their
+  original START and fire taps.
 - **The surfaces.** Each instruction's cycles go to the innermost function of its call stack (the
   stacks rebuilt by AmigaXDev's `amigaxdev.callprofile`) that a surface owns, by the runtime's
   names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,
@@ -156,8 +157,12 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   the clock tail-calls it. The collision read's inclusive cost includes DLI evaluation.
   The alley reports also group `placeDlis` and `buildCopper` cycles by completed unchanged,
   recoloured and rebuilt presenter calls. The Copper patch and emission counts show which
-  path ran in the capture. `python3 tests/alley_profile_check.py` checks field ownership and
-  cycle attribution.
+  path ran in the capture. Sprite builds and conversions use inclusive cycles per call.
+  The inline debug scopes identify PM source selection and HSCROL copy instructions. The
+  report counts PM source changes and copied bytes from the stores in those scopes. It
+  measures mean and longest elapsed cycles from `presentBuild` to the COP1LC store, including
+  intervening interrupts and only counting publications whose build started in the capture.
+  `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18

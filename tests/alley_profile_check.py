@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from a500_profile import Profile, alley_fields, completed_alley_passes, main_calls
+from a500_profile import Profile, alley_fields, completed_alley_passes, display_costs, main_calls
 
 
 def cadence():
@@ -71,8 +71,29 @@ def build_costs():
     assert red.build_samples == {"recoloured": [1, 1, 20, 1, 16]}, red.build_samples
 
 
+def display_work():
+    red = Profile()
+    red.display_probes = ({0x410, 0x412}, {0x412: 2}, {0x310}, {0x510}, {0x510})
+    red.sample_publication("publish0", 50)  # the build started before the capture
+    red.publish_start = 60
+    red.sample_publication("drop", 150)      # a nested VBI also falls between build and publication
+    red.sample_publication("publish0", 160)
+    red.publish_start = 200                  # a trailing partial build has no publication
+    red.self.update({0x410: 200, 0x412: 100, 0x510: 96})
+    red.counts.update({0x300: 2, 0x310: 3, 0x412: 63, 0x510: 2})
+    red.stacks[(0x300,)] = 120
+    report = display_costs(red, dict(base=0, syms=[(0x300, "patchSpriteRows", "present.o")]))
+    assert report == [
+        "  patchSpriteRows: 2 calls, 60.0 inclusive cycles each, 3 sprite rows changed, 40.0 cycles per changed row",
+        "  PM source selection: 96 attributed cycles, 2 page rows changed, 48.0 cycles per changed page row",
+        "  copyPlanes: 300 attributed cycles, 126 bytes, 300.0 cycles per 3-plane row",
+        "  build to COP1LC: 1 complete publications, 100 cycles mean, 100 longest (elapsed)",
+    ], report
+
+
 if __name__ == "__main__":
     cadence()
     costs()
     build_costs()
+    display_work()
     print("alley-profile: ok (field boundaries, pacing and presenter cost attribution)")

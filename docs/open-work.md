@@ -110,28 +110,20 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED in the 20-field A500 window at play+60, there were 30 alley passes at `$55E3`,
-      18 VBIs served, 6 presentations dropped and 6 lists published late. The play-to-pause
-      keys capture ran 237 whole fields with 206 passes, 26 fields without a VBI, 104 dropped
-      presentations and 73 late publications. The joystick and steered fence-approach captures
+      MEASURED in the 20-field A500 window at play+60, there were 25 alley passes at `$55E3`,
+      16 VBIs served, 7 presentations dropped and 7 lists published late. The play-to-pause
+      keys capture ran 230 whole fields with 228 passes, 27 fields without a VBI, 103 dropped
+      presentations and 68 late publications. The joystick and steered fence-approach captures
       use the same field accounting. Compare parent and candidate on the same inputs and
       boundaries. Where RANDOM changes the work, compare like calls or builds and include the
-      workload counts. [Placement and Copper costs](runtime.md#the-presenter)
+      workload counts. [Placement, sprite and plane costs](runtime.md#the-presenter)
       [Profile scenes and ledger](amiga-build.md#profiles)
 
-      With the current short capture, `make feasibility` estimates 206.3% load at the
-      reference pass rate. DERIVED from that estimate, the budget gap is about 151,000
+      With the current short capture, `make feasibility` estimates 194.9% load at the
+      reference pass rate. DERIVED from that estimate, the budget gap is about 135,000
       cycles per PAL field. The model prices the VCOUNT hook and wait setup per pass.
       Remeasure these prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
 
-      6. **Bound the sprite and plane work on moving frames.** Price `buildSprites`,
-         `presentConvert` and the HSCROL copies on rightward play and the fence approach.
-         Carry the PM marks per object from the store to the free sprite buffer so a
-         changed row need only be checked for the pages that were written. Use the stale
-         HSCROL slot map to queue copy runs without scanning the whole window for each list.
-         Keep O19's pairing of scrolled pixels and delays. Check moving sprites, masking and
-         scrolling on both the shared-plane and fast-memory paths. Track the longest build
-         through publication as well as cycles per changed row and per build.
       7. **Close the pass budget.** Recompute `make feasibility` with the new measured
          runtime and the reference's pass counts. Price main code's keeps, RANDOM, timed
          position writes and collision entries by calls per pass and cycles per call.

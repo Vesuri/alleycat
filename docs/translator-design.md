@@ -321,13 +321,15 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
 - **PM stores and the collision model.** A store that may hit PM memory calls `rt_pm_store`
   first, with the address in `d6.w`, so the collision model keeps a byte that ANTIC has fetched
   already this frame ([runtime](runtime.md), "Collisions"). The call keeps every register and
-  the CCR, so no flag is saved for it. It marks the PM scanline for the presenter, counting
-  from the start of each page. The last such mark carries across a vertical blank because
+  the CCR, so no flag is saved for it. It marks the PM scanline in its page's row map and sets
+  that page's bit, 3 through 7, for the presenter. The last such mark, indexed from `$A300`,
+  carries across a vertical blank because
   that blank can come after the entry unmasks it and before the translated store lands.
-  A pacing wait can retire the carried mark once it has collected it. A negative pending
-  row then means the incoming row map is empty. The presenter keeps
-  separate marks for the live bytes, the wait snapshot and each Copper buffer. A buffer's
-  marks are cleared after it builds its sprite rows. A change to how those rows are placed
+  A pacing wait can retire the carried mark once it has collected it. The presenter keeps
+  separate marks by page for the live bytes, the wait snapshot and each Copper buffer. A
+  simple sprite patch takes the marks of its own player's page or the shared missile page.
+  The general sprite builder uses the union because objects can cover each other on a row.
+  A buffer's marks are cleared after it builds its sprite rows. A change to how those rows are placed
   or masked can require redrawing them even when their PM bytes match. When a build returns
   from the snapshot to live PM, it marks the display granule of each live byte that differs
   from the last selected snapshot. Existing display marks also remain eligible for conversion.
@@ -362,6 +364,10 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   store marks. A Copper structure can retain its fetched bytes while their granules are clear.
   It compares the bytes of a marked run, or of any run outside those ranges. The presenter
   consumes display-list marks after the screen and character-set checks for the build.
+- **Own bitplanes (O19).** The walk records the scanlines backed by each list's own planes.
+  Each conversion marks only those rows as stale in all lists. A free list copies consecutive
+  marked rows within one span of own planes. A new slot layout copies all its own rows before
+  publication, which pairs the scrolled pixels with their Copper delays.
 - Without marks, the presenter would have to compare whole frames, which Rescue on Fractalus
   measured at several frames' time (lesson 52).
 

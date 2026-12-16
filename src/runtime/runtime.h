@@ -581,7 +581,9 @@ void presentColWrite(int line, int cycle, uint8_t reg, uint8_t value);
 // (else the latch is taken at the delivery's end).
 void presentPmVbi(uint8_t reg, uint8_t value);
 // PM stores mark their scanline and identify the last row marked before a store.
-extern "C" uint8_t rt_pm_rows[32];
+const int kPresentPmPages = 5, kPresentPmRowBytes = 32;
+extern "C" uint8_t rt_pm_rows[kPresentPmPages][kPresentPmRowBytes];
+extern "C" uint8_t rt_pm_pages;
 extern "C" int16_t rt_pm_pending;
 // The runtime wrote guest memory that may be PM memory (SIOV): check every PM row.
 void presentPmMemory();

@@ -172,7 +172,7 @@
 	xref	rt_dli_nmien
 	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
 	xref	rt_coll_dirty
-	xref	rt_pm_rows,rt_pm_pending
+	xref	rt_pm_rows,rt_pm_pages,rt_pm_pending
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -1410,8 +1410,8 @@ antic_w_nmien:
 ; ---- the collision model's entries (collide.cpp; clock.cpp's rt_collide_*) ------------------
 ; T9: before a store that may hit PM memory, with the guest address in d6.w (the translator's
 ; pm_store). Keeps every register and the CCR. A store into $A300-$A7FF marks its page in
-; rt_coll_dirty (collide.cpp finds the page's rows again) and its row in rt_pm_rows for the
-; presenter. rt_pm_pending carries the last mark across a VBI before the store lands. Goes to C
+; rt_coll_dirty (collide.cpp finds the page's rows again) and rt_pm_pages, and its row in that
+; page of rt_pm_rows. rt_pm_pending carries the byte index across a VBI before the store lands. Goes to C
 ; (rt_collide_store) when a5 has reached rt_coll_next (the guest clock's next scanline), or in
 ; an interrupt handler, where C stops (never MEASURED: every PM store on the tapes is main
 ; code's). Otherwise, into a row ANTIC has fetched in this frame (at or before rt_coll_row), it
@@ -1435,8 +1435,9 @@ rt_pm_store_ccr:
 	move.w	d6,d0
 	lsr.w	#8,d0
 	bset	d0,rt_coll_dirty	; the page's bit, 3-7 for $A3-$A7: its rows are found again
-	moveq	#0,d0
-	move.b	d6,d0			; the row
+	bset	d0,rt_pm_pages
+	move.w	d6,d0
+	subi.w	#$a300,d0		; the byte index in the presenter's page maps
 	move.w	d0,rt_pm_pending
 	lsr.w	#3,d0
 	lea	rt_pm_rows,a0
