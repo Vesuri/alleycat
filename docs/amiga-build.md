@@ -147,7 +147,10 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   delay call, waits, spins, dropped guest cycles and DLI, sprite and conversion workload.
   The profile aligns the short window to its requested guest VBI even if an alignment
   field missed delivery. The comparison groups complete `rt_clock_alley` calls by turn
-  count and whether they reach `$41`.
+  count and whether they reach `$41`. For `$76E3` it times the batched replay from the call
+  to the cache entry until the batch closes the record or takes the miss path. The report
+  counts warm hits, hits that encode the entry, misses and handler evaluations. The comparison
+  pairs warm hits by DLI index and step count, using the smaller count for each pair.
   `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the

@@ -85,17 +85,16 @@ throughput below includes the pacing hook's idle-pass skip.
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title | 106,452 | presenter 57,961, DLIs 21,989, collisions 7,970, OS VBI 2,928 | 162.3% | 27% |
-| alley | 133,338 | presenter 67,323, DLIs 43,636, collisions 11,916, clock 1,768 | 238.3% | 3% |
+| title | 104,534 | presenter 55,664, DLIs 21,231, collisions 7,905, OS VBI 2,928 | 161.0% | 29% |
+| alley | 125,597 | presenter 62,860, DLIs 40,156, collisions 11,771, clock 1,430 | 206.9% | 9% |
 
-The 100-field title windows on the current build and its parent each ran 203 attract steps,
-2.03 a field against the reference's 2.86. Each published 98 Copper lists, dropped one
-presentation and spun on none of its 317 waits.
+The current 100-field title window ran 230 attract steps, 2.30 a field against the reference's
+2.86. It published 97 Copper lists, dropped one presentation and spun on none of its 402 waits.
 
 The alley estimate prices the native VCOUNT hook and wait setup by observed calls per pass.
-In the current 20-field play+60 window the five delay hooks cost 2,660 cycles each including
-their wrapper, and two wait setups cost 8,948 each. The field costs depend on the DLI and
-presenter work in that window. [Alley plan](open-work.md)
+In the current 20-field play+60 window the 25 delay hooks cost 2,662 cycles each including
+their wrapper, and two wait setups cost 13,503 each. Waits per pass and DLI and presenter
+work differ between windows. [Alley plan](open-work.md)
 
 - **The translated code fits every screen but the screen changes.** Alone it takes 53.0% of
   the A500 in the alley, 58.2% in the rooms and 70.4% on the title. The heaviest alley and room frames come near

@@ -944,6 +944,13 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      (`rt_dli_random`) and combining it with the logged byte by its kind. Otherwise the handler runs and logs into the
      entry. A DLI past `kPresentMaxDli`, or one whose steps meet the input's end, runs and leaves
      no entry.
+     Replay code appends the collision indexes along with the timed steps after the read and
+     step-capacity checks. The indexes are relative to the input's first appended step and follow
+     the original write order. If all indexes fit, the generated code writes them directly. If
+     the list would overflow, the shared append loop writes the prefix that fits and marks the
+     overflow. The timed steps are still all appended for the collision walk's overflow path.
+     Each final register byte is loaded once and stored into both the latch and the input's
+     registers. The ordered timed writes remain in the steps.
    - **Why it is exact.** At `rt_dli_eval_call` the handler's registers, flags, D, I and `a5`
      are constants, so its path, its stores, its timed writes and their counts are a function of
      the bytes it reads. A read of a byte the handler stored earlier reads that store, itself

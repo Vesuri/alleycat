@@ -198,6 +198,9 @@ class Profile(Reduction):
         self.delay_turns = collections.Counter()
         self.delay_samples = {}              # (turns, hit $41) -> (calls, cycles)
         self.delay_start = None
+        self.replay_samples = {}             # (DLI index, steps or -1 on miss, encoded) -> (calls, cycles)
+        self.replay_start = None
+        self.replay_encoded = False
 
     def feed(self, trace, end_pc=None):
         import struct
@@ -275,6 +278,21 @@ class Profile(Reduction):
                             calls, cycles = self.delay_samples.get(key, (0, 0))
                             self.delay_samples[key] = calls + 1, cycles + pos - self.delay_start
                             self.delay_start = None
+                    elif mark == "replay_start":
+                        # rt_dli_run compares the little-endian VDSLST word in d7.
+                        if u("<H", d, off - 40)[0] == 0xE376:
+                            self.replay_start = pos - c
+                            self.replay_encoded = False
+                    elif mark == "replay_encode":
+                        self.replay_encoded = True
+                    elif mark in ("replay_hit", "replay_miss"):
+                        if self.replay_start is not None:
+                            index = u("<B", d, off - 52)[0]   # d4.b
+                            steps = u("<H", d, off - 68)[0] if mark == "replay_hit" else -1
+                            key = (index, steps, self.replay_encoded)
+                            calls, cycles = self.replay_samples.get(key, (0, 0))
+                            self.replay_samples[key] = calls + 1, cycles + pos - c - self.replay_start
+                            self.replay_start = None
                     else:
                         self.events.append((len(self.fields), mark))
                 stacks[stack] += c
@@ -429,6 +447,16 @@ def alley_marks(elf, by, base):
         if not pcs or (event == "publish" and len(pcs) != 1):
             raise ValueError(f"{symbol}: cannot locate {event} in {elf.name}")
         marks.update({f"{event}{i}": base + pc for i, pc in enumerate(pcs)})
+    # The batched path has one call to the cache, its miss branch, and the increment
+    # that closes the successful record. The return's d0 is the step count there.
+    insns = subprocess.check_output([OBJDUMP, "-d", "--disassemble=rt_dli_run", str(elf)], text=True)
+    call = re.search(r"^\s*([0-9a-f]+):[^\n]+\bjsr\s+\d+\(a6\)\s*\n"
+                     r"[^\n]+\bbeq\.w\s+([0-9a-f]+)\s", insns, re.M)
+    hit = re.search(r"^\s*([0-9a-f]+):[^\n]+\baddq\.b\s+#1,d3\s*$", insns, re.M)
+    if not call or not hit:
+        raise ValueError(f"rt_dli_run: cannot locate replay outcomes in {elf.name}")
+    marks.update(replay_start=base + int(call[1], 16), replay_miss=base + int(call[2], 16),
+                 replay_hit=base + int(hit[1], 16), replay_encode=base + by["rt_dli_encode"])
     return marks
 
 
@@ -687,6 +715,17 @@ def progress(red: Profile, m: dict) -> list[str]:
         if turns := getattr(red, "delay_turns", None):
             out.append("  delay turns per completed call: " +
                        ", ".join(f"{n} × {k}" for k, n in sorted(turns.items())))
+        if samples := getattr(red, "replay_samples", None):
+            for label, condition in (("hits", lambda s, code: s >= 0 and not code),
+                                     ("hits with encoding", lambda s, code: s >= 0 and code),
+                                     ("misses", lambda s, code: s < 0)):
+                work = [(n, c) for (_, s, code), (n, c) in samples.items() if condition(s, code)]
+                calls = sum(n for n, _ in work)
+                cost = f", {sum(c for _, c in work) / calls:,.1f} cycles each" if calls else ""
+                out.append(f"  $76E3 batch {label}: {calls}{cost}")
+        if evaluated := entries("g_76E3"):
+            cycles = red.inclusive()[at["g_76E3"]]
+            out.append(f"  $76E3 handler evaluations: {evaluated}, {cycles / evaluated:,.1f} cycles each")
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out
@@ -767,6 +806,21 @@ def compare(a: Path, b: Path) -> int:
                 n1, c1 = after[turns, hit]
                 print(f"    {turns:3} turns, {'hit $41' if hit else 'no hit ':7}  "
                       f"{c0 / n0:>9,.1f} ({n0} calls), {c1 / n1:>9,.1f} ({n1} calls)")
+        before, after = (getattr(r, "replay_samples", {}) for r in (ra, rb))
+        # Match warm hits by DLI index and step count, weighting each shape equally in both runs.
+        calls, ca, cb = 0, 0.0, 0.0
+        for key in before.keys() & after.keys():
+            if key[1] < 0 or key[2]:
+                continue
+            n0, c0 = before[key]
+            n1, c1 = after[key]
+            paired = min(n0, n1)
+            calls += paired
+            ca += paired * c0 / n0
+            cb += paired * c1 / n1
+        if calls:
+            print(f"  $76E3 matched warm batched replays: {ca / calls:,.1f} vs {cb / calls:,.1f} "
+                  f"cycles per replay ({calls} paired by DLI index and step count)")
     return 0
 
 

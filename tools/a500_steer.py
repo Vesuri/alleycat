@@ -25,9 +25,8 @@ thrown objects, does not change where it gets.
   until the cat is in. After 300 VBIs without entering, or back on the fence, look again. A landing
   lower than wanted, or the cat back on the ground (a thrown object, another cat), starts the
   climb again.
-- **To life-lost and game-over:** the cat walks the ground. While the dog's position (`$9A2B`)
-  is on screen, the cat approaches it. Otherwise it turns at either end of the alley or when
-  its position stops changing on the ground.
+- **To life-lost and game-over:** the cat walks to the middle of the alley. While the dog's
+  position (`$9A2B`) is on screen, the cat approaches it and stops nearby to let it close.
 - **To anything else:** the stick centred: in a room the cat waits until the room ends (Oops!),
   and after game over the title comes back.
 
@@ -57,8 +56,9 @@ STARTS = [sum(WIDTHS[:k]) for k in range(len(WIDTHS))]
 WINDOW_LINES = (3, 7, 11)               # the window rows' first mode lines, top to bottom
 WINDOW_BYTES = (3, 13, 23, 33)          # their frames' first byte, left to right
 WINDOW_X = (66, 107, 148, 189)           # position below each column
-LIVES, WALK_LEFT, WALK_RIGHT = 0x02A5, 48, 194
+LIVES = 0x02A5
 DOG_X, SCREEN_LEFT, SCREEN_RIGHT = 0x9A2B, 0x22, 0xDE
+ALLEY_MIDDLE = (SCREEN_LEFT + SCREEN_RIGHT) // 2
 GROUND, SHORT_BIN, TALL_BIN, FENCE = 0xD0, 0xC0, 0xAA, 0x80
 
 
@@ -157,19 +157,20 @@ class Steer:
             self.set("centre")
 
     def walk_ground(self, x: int, y: int, mot: int) -> None:
-        dog, = self.read(DOG_X)
-        if SCREEN_LEFT <= dog < SCREEN_RIGHT and y >= GROUND and mot == 0:
-            self.set("right" if x < dog else "left" if x > dog else "centre")
+        if y < GROUND or mot:
+            self.set("centre")
             return
-        self.still = self.still + 1 if x == self.lastx and y >= GROUND and mot == 0 else 0
-        self.lastx = x
-        if x <= WALK_LEFT:
-            self.set("right")
-        elif x >= WALK_RIGHT or self.stick not in ("left", "right"):
-            self.set("left")
-        elif self.still >= 12:
-            self.set("left" if self.stick == "right" else "right")
-            self.still = 0
+        dog, = self.read(DOG_X)
+        # The Atari checks for exact equality of X. Let the dog cover the last few
+        # pixels so the cat cannot walk past it between samples.
+        if SCREEN_LEFT <= dog < SCREEN_RIGHT:
+            target, reach = dog, 8
+        else:
+            target, reach = ALLEY_MIDDLE, 3
+        if abs(target - x) <= reach:
+            self.set("centre")
+        else:
+            self.set("right" if x < target else "left")
 
     def jump(self, start: int, d: str, phase: str) -> None:
         """A jump: the stick to `d` at VBI `start` for 3 VBIs, then centred (`phase` waits for

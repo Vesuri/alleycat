@@ -489,22 +489,24 @@ a store to its latch byte, and one of RANDOM's value its form: the kind (alone, 
 EOR) and the operand's byte. Each DLI of the frame, by its index, keeps
 its handler's last run: the log (up to 32 entries) and the steps it appended (up to 48), with
 PresentInput.at after them, the registers the writes leave, the noted steps' indexes, and the
-entry's replay as 68000 code (`dlicode.cpp`: each read a compare of its byte, then the steps'
-room; each step an immediate move after the input's, each register an immediate store to the
-latch and the input's registers, PresentInput.at, then the logged stores; a RANDOM store calls
-`rt_dli_random`, RANDOM as a DLI reads it now, combines it with the byte by its kind and
-stores it). A run leaves the code
+entry's replay as 68000 code (`dlicode.cpp`). The code checks the read bytes and step capacity,
+then appends the timed steps, loads each final register byte once for the latch and the input's
+registers, sets PresentInput.at and makes the logged stores. A RANDOM store calls
+`rt_dli_random` and combines the returned byte with the operand by its logged kind. The code
+also appends the collision indexes when they fit. A run leaves the code
 for later (`dliCodeLater`: a jump to entries.s's `rt_dli_code`, which compares the reads from
 the entry's own and, when they find their bytes, has `rt_dli_encode` write the code and runs
 it), so that a DLI whose reads change at every frame pays no code. After each of the two writes,
 `codeWritten` (Takeover.cpp) pushes the data cache and clears the instruction cache over the
 written bytes on a 68020 or later, whose caches would otherwise run stale bytes: on a 68060, with
-its copy-back data cache, the title froze at its first replays. A whose handler is the
-entry's replays the entry instead of running (entries.s's REPLAY, in `rt_dli_replay` and
+its copy-back data cache, the title froze at its first replays. A DLI whose handler matches
+the entry's replays it (entries.s's REPLAY, in `rt_dli_replay` and
 `rt_dli_run`): the code returns at the first read that does not find its byte, or steps that do
-not fit, with nothing changed; else REPLAY adds the noted steps. Otherwise the DLI runs and its
-log and steps replace the entry; a run whose steps do not fit leaves none. The entries take
-62 KB (32 of 1,940 bytes: the code of the most a run can log and append, and each store's
+not fit, with nothing changed. If the collision indexes would overflow, REPLAY appends the
+prefix that fits and sets the overflow flag so the walk can use the full steps. At a replay
+miss the DLI runs and its log and steps replace the entry. A run whose steps do not fit
+leaves no entry. The entries take
+69 KB (32 of 2,166 bytes: the code of the most a run can log and append, and each store's
 kind). The DLIs due at an access replay in one loop in entries.s
 (`rt_dli_run`, before `dliEvalTo`'s own): it checks once, at the first due DLI, what no replay
 changes (the bound, the top taken, the jump registers against the input's, the label), and per
@@ -521,8 +523,16 @@ for a matched measurement. MEASURED (the check build on the A500): the title (`$
 rooms' fishbowl (`$8BEF`, RANDOM into AUDF2), on the a1200-030 setup with a build that forces
 the room (the check build is too slow on the A500 for the title to take START), 3,642 replays
 were checked, none differed, and the plant made 3,352 of 3,352 differ. The
-check build does not reach the alley with `make profile`'s input, the build before the entries'
-code neither: the title, its main code near starved, does not take START.
+check build on the `a1200-030` setup compared 4,228 replays between play and pause with no
+differences. The timing plant differed on all 4,206 replays in its run.
+
+MEASURED in 20 PAL A500 fields at play+60, 414 warm `$76E3` replays paired by index and step
+count took 695.6 cycles each on the parent build and 640.3 on the current build. Each window
+had two batched misses (196 and 193 cycles each), two handler evaluations (5,110 and 5,046
+cycles each) and two hits that encoded their entries (6,024 and 6,617 cycles each). The full
+DLI surface, including misses and encoding, used 43,635 and 40,156 cycles per field, with
+453 and 418 DLIs respectively. DERIVED at the observed mixes, that corresponds to about
+48,200 and 48,000 cycles per 25 DLIs. The two windows dropped eight presentations each.
 
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
 the copper list requests one at its scanline, and `rt_level3` runs `rt_dli_service`. When NMIEN
@@ -1387,9 +1397,9 @@ through the emulated hardware, as `tools/a500_tape.py`'s events do:
   clothesline until the cat is in. Knocked to the ground (a thrown object, another cat), it
   climbs again.
 - **Oops!:** the stick centred in the room until its time runs out.
-- **A life lost, game over:** the cat walks the ground and approaches the dog when its X
-  (`$9A2B`) is on screen. While the dog is off screen the cat turns at the ends of the alley
-  or when blocked.
+- **A life lost, game over:** the cat waits at ground level near the middle of the alley.
+  When the dog's X (`$9A2B`) is on screen the cat approaches it, then stops nearby so the
+  dog reaches the cat's exact X between input samples.
 - **The title again:** the stick centred.
 
 The runs are in FS-UAE's deterministic mode: out of it, when the injected input lands depends on
@@ -1405,14 +1415,14 @@ PAL A500.
 
 1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
    program's failure, a goal missed with neither the driver's, its record saying where.
-   MEASURED: the first life lost at VBI 1,132, room 1 at 3,014, Oops! at 3,445, another life
-   lost at 4,798, game over at 5,153 and the title again at 5,290.
+   MEASURED at the VBIs: room 1 at 1,277, Oops! at 1,876, a life lost at 2,548, game over
+   at 5,701 and the title again at 5,842.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
-   real time) and the cycles dropped, which must be none. MEASURED: ahead at 86.7% of the
-   alley's waits, 92.9% of the room's and 99.2% of the title's, with zero cycles dropped.
+   real time) and the cycles dropped, which must be none. MEASURED: ahead at 88.4% of the
+   alley's waits, 94.2% of the room's and 99.3% of the title's, with zero cycles dropped.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the alley 19.29 over 4,473 frames and room 1 17.29 over
-   406. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
+   beside the reference's. MEASURED: the alley 20.63 over 4,845 frames and room 1 17.53 over
+   575. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
    budget`). The rooms' work differs by room and by what happens in them, so these are not a
    matched workload and carry no tolerance; the alley's matched figure is `make test-input`'s.
    The route has no fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a

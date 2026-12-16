@@ -110,30 +110,22 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED in the 20-field A500 window at play+60 with the interval search, there
-      were 5 alley passes at `$55E3`, 18 VBIs served, 8 presentations dropped and 7 lists
-      published late. In its parent's window there were 9 passes, 17 VBIs and 6 dropped
-      presentations. The windows replayed 451 and 431 DLIs respectively and made different
-      presenter builds. The parent build's keys capture ran 233 whole fields with 121 passes,
-      25 fields without a VBI, 91 dropped presentations and 51 late publications. The joystick
-      and steered fence-approach captures use the same field accounting. Compare parent and
-      candidate on the same inputs and boundaries. Where RANDOM changes the work, compare like
-      calls or builds and include the workload counts. [Profile scenes and ledger](amiga-build.md#profiles)
+      MEASURED in the 20-field A500 window at play+60, there were 25 alley passes at `$55E3`,
+      17 VBIs served, 8 presentations dropped and 6 lists published late. The parent window
+      had 5 passes, 18 VBIs, 8 drops and 7 late lists. The windows replayed 416 and 451 DLIs
+      respectively and built different frames. The [replay costs](runtime.md#the-vbi) include
+      the cache misses in each window. The original keys capture ran 233 whole fields with
+      121 passes, 25 fields without a VBI, 91 dropped presentations and 51 late publications.
+      The joystick and steered fence-approach captures use the same field accounting. Compare
+      parent and candidate on the same inputs and boundaries. Where RANDOM changes the work,
+      compare like calls or builds and include the workload counts.
+      [Profile scenes and ledger](amiga-build.md#profiles)
 
-      With the current short capture, `make feasibility` estimates 238.3% load at the
-      reference pass rate. DERIVED from that estimate, the budget gap is about 196,000
+      With the current short capture, `make feasibility` estimates 206.9% load at the
+      reference pass rate. DERIVED from that estimate, the budget gap is about 152,000
       cycles per PAL field. The model prices the VCOUNT hook and wait setup per pass.
       Remeasure these prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
 
-      3. **Cut the alley DLI replay cost.** Measure `$76E3` separately at its workload of up
-         to 25 DLIs per field. Use the replay's existing read checks and timed records to
-         append display writes and their collision indexes together. Reduce the copies
-         between `rt_dli_run`, the replay code and the frame input. Preserve T17's read
-         instants, stores and ordered HPOS, SIZE, HSCROL and colour writes. Compare cycles
-         per replay and per full DLI field, with cache misses and their costs included.
-         Compare replay against handler evaluation and run `make test-present` and
-         `make test-collide`. The earlier all-compact trial dropped every due alley presentation,
-         so measure the complete field before selecting a replacement replay path.
       4. **Reduce work at collision reads and HITCLR.** Measure `frameScan`, candidate
          selection and the walk per access. Replace repeated comparisons of the top
          registers with a generation that changes when the top or its frame changes.

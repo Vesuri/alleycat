@@ -74,7 +74,7 @@ const int kDliStores = 8;               // the stores an entry keeps; a DLI with
 // at most kDliStores; a store of RANDOM's code the longest, then a read's) and append (each
 // write a step)
 const int kDliCode = dliCodeBytes(kDliLogMax - kDliStores, 0, kDliStores, kDliCacheSteps,
-                                  kDliCacheSteps);
+                                  kDliCacheSteps, kDliCacheSteps);
 
 // A DLI's last run, as its replay needs it: the reads to compare, the stores to make, the steps
 // to append, the registers their writes leave and their noted steps; and its replay's code
@@ -100,7 +100,9 @@ static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nnoted) 
 static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
                   offsetof(PresentInput, step) == kDliCodeStep &&
                   offsetof(PresentInput, nsteps) == kDliCodeNsteps &&
-                  offsetof(PresentInput, at) == kDliCodeAt && kPresentDliSteps == kDliCodeSteps,
+                  offsetof(PresentInput, at) == kDliCodeAt && kPresentDliSteps == kDliCodeSteps &&
+                  offsetof(PresentInput, nnoted) == kDliCodeNnoted &&
+                  offsetof(PresentInput, noted) == kDliCodeNoted && kPresentNoted == kDliCodeNotedMax,
               "dlicode.h's PresentInput");
 LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
 const void* s_pokeLabel;
@@ -121,7 +123,7 @@ static_assert(offsetof(DliState, n) == 1 && offsetof(DliState, handler) == 2 &&
                   offsetof(DliState, label) == 4 && offsetof(DliState, bound) == 8 &&
                   offsetof(DliState, line) == 10,
               "rt_dli_run's offsets (entries.s DR_*)");
-static_assert(sizeof(CacheEntry) == 1940, "rt_dli_run's CE_SIZE");
+static_assert(sizeof(CacheEntry) == 2166, "rt_dli_run's CE_SIZE");
 extern "C" {
 DliState rt_dli_state = {};
 CacheEntry rt_dli_cache[kPresentMaxDli];
@@ -376,7 +378,7 @@ extern "C" void rt_dli_encode(void* entry)
 {
     CacheEntry& e = *(CacheEntry*)entry;
     int n = dliCode(e.code, kDliCode, e.rp, e.rv, e.nreads, e.step, e.nsteps, e.write, e.nwrites,
-                    e.at, e.sp, e.sv, e.sk, e.nstores, (uint32_t)&rt_dli_random);
+                    e.at, e.sp, e.sv, e.sk, e.nstores, (uint32_t)&rt_dli_random, e.noted, e.nnoted);
     if (!n)
         rt_stop_service("the DLIs: an entry's code does not fit");
     codeWritten(e.code, (uint32_t)n);

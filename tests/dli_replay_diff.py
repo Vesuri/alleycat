@@ -19,7 +19,7 @@ contract, modelled here:
 - every read finds its byte and the steps fit (the input's steps plus the entry's at most
   1,536): d0 1, the steps appended after the input's, each register and value into the latch
   and the input's registers, each noted step's index (from the first appended) into the noted
-  list until it holds 64, then the overflow marked; the input's cycles the entry's; the stores
+  list until it holds 255, then the overflow marked; the input's cycles the entry's; the stores
   made in order, one of RANDOM's with the next byte rt_dli_random returns (alone, or AND, ORA
   or EOR the store's byte);
 - else d0 0 and nothing changed;
@@ -56,14 +56,14 @@ CODE, STACK = 0x1000, 0x1F000
 # the cells and tables rt_dli_run reads (tests/dli_run_diff.py): rt_guest and rt_present_cur hold
 # GUEST and PI; the counters; dlieval.cpp's rt_dli_state and rt_dli_cache
 P_GUEST, P_CUR, C_REPLAYED, C_EVALUATED, STATE, CACHE = 0x24000, 0x24004, 0x24008, 0x2400C, 0x24100, 0x40000
-ENCODE, MAP = 0x24010, 0x50000      # rt_dli_encode's stub (an rts); the memory mapped
+ENCODE, MAP = 0x24010, 0x51000      # rt_dli_encode's stub (an rts); the memory mapped
 RANDOM = 0x24014                    # rt_dli_random's stub (an rts)
 # present.cpp's PresentInput and dlieval.cpp's CacheEntry (their static_asserts hold the offsets)
 SIZE = 0x1C6C + 2 * 255
 GUARD = 256                 # bytes after the input, compared too: nothing else written
 O_REGS, O_STEP, O_NSTEPS, O_AT = 0x50, 0x160, 0x1960, 0x1962
 O_NNOTED, O_NOTEDOVER, O_NOTED, NOTED, STEPS = 0x1C6A, 0x1C6B, 0x1C6C, 255, 1536
-E_SIZE, E_CODEMAX, E_LATER = 1940, 1384, 14
+E_SIZE, E_CODEMAX, E_LATER = 2166, 1610, 14
 E_NREADS, E_NSTORES, E_NSTEPS, E_NWRITES, E_NNOTED, E_AT = 4, 5, 6, 7, 8, 10
 E_RP, E_RV, E_SP, E_SV, E_STEP, E_WRITE, E_NOTED, E_CODE = 12, 140, 172, 204, 212, 404, 500, 548
 E_SK = E_CODE + E_CODEMAX
@@ -89,7 +89,9 @@ PLANTS = {
     "room": ("c", "(uint16_t)(kDliCodeSteps - ns));", "(uint16_t)(kDliCodeSteps + 8 - ns));"),
     "nsteps": ("c", "0x06690000 | (uint16_t)ns);", "0x06690000 | (uint16_t)(ns - 1));"),
     "copy": ("c", "for (int k = 0; k < ns; k++) {", "for (int k = 1; k < ns; k++) {"),
-    "latch": ("c", "0x117C0000 | v", "0x137C0000 | v"),
+    "notes-limit": ("c", "(kDliCodeNotedMax - nn)", "(kDliCodeNotedMax - nn + 1)"),
+    "notes-index": ("c", "int delta = noted[k] - prior;", "int delta = noted[k] - prior + 1;"),
+    "latch": ("c", "0x11400000 | r", "0x13400000 | r"),
     "regs": ("c", "(uint16_t)(kDliCodeRegs + r));", "(uint16_t)r);"),
     "at": ("c", "0x337C0000 | at);", "0x337C0000 | (uint16_t)(at + 1));"),
     "stores": ("c", "p = l(p, sp[i]);\n            continue;", "p = l(p, sp[i] + 1);\n            continue;"),
@@ -132,16 +134,17 @@ class Encoder:
         self.f.restype = ctypes.c_int
         self.target = 0                 # rt_dli_code's address, the program's
 
-    def code(self, rp, rv, steps, writes, at, sp, sv, sk) -> bytes:
-        """The code; rp and sp the bytes' 68000 addresses, writes (register, value) pairs, sk
-        the stores' kinds."""
+    def code(self, rp, rv, steps, writes, at, sp, sv, sk, noted) -> bytes:
+        """The code; rp and sp the bytes' 68000 addresses, writes (register, value) pairs,
+        sk the stores' kinds and noted the indexes of collision-visible steps."""
         U32, U8 = ctypes.c_uint32, ctypes.c_uint8
         def arr(t, v):
             return (t * max(1, len(v)))(*v)
         out = (U8 * E_CODEMAX)()
         n = self.f(out, E_CODEMAX, arr(U32, rp), arr(U8, rv), len(rp), arr(U32, steps),
                    len(steps), arr(U8, [x for rv_ in writes for x in rv_]), len(writes), at,
-                   arr(U32, sp), arr(U8, sv), arr(U8, sk), len(sp), ctypes.c_uint32(RANDOM))
+                   arr(U32, sp), arr(U8, sv), arr(U8, sk), len(sp), ctypes.c_uint32(RANDOM),
+                   arr(U8, noted), len(noted))
         if not n:
             raise SystemExit("dli: FAIL dliCode: the code does not fit")
         return bytes(out[:n])
@@ -159,11 +162,12 @@ class Encoder:
             b = bytes(core.read(e, E_CODE))
             def longs(o, k):
                 return [int.from_bytes(b[o + 4 * i:o + 4 * i + 4], "big") for i in range(k)]
-            nr, nst, ns, nw = b[E_NREADS], b[E_NSTORES], b[E_NSTEPS], b[E_NWRITES]
+            nr, nst, ns, nw, nn = b[E_NREADS:E_NNOTED + 1]
             sk = bytes(core.read(e + E_SK, nst))
             code = self.code(longs(E_RP, nr), b[E_RV:E_RV + nr], longs(E_STEP, ns),
                              [(b[E_WRITE + 2 * j], b[E_WRITE + 2 * j + 1]) for j in range(nw)],
-                             r16(b, E_AT), longs(E_SP, nst), b[E_SV:E_SV + nst], sk)
+                             r16(b, E_AT), longs(E_SP, nst), b[E_SV:E_SV + nst], sk,
+                             b[E_NOTED:E_NOTED + nn])
             core.write(e + E_CODE, code)
             for r in ("d0", "d1", "a0", "a1"):
                 core.w(r, 0x5A5A5A5A)
@@ -253,7 +257,7 @@ def make_entry(rng: random.Random, mem: bytearray, empty: bool, enc: Encoder,
     w16(e, E_AT, at)
     code = enc.code([GUEST + g for g, _ in reads], [v for _, v in reads], steps, writes, at,
                     [GUEST + g for g, _, _ in stores], [v for _, v, _ in stores],
-                    [k for _, _, k in stores])
+                    [k for _, _, k in stores], rel)
     later = rng.random() < 0.5
     if later:
         e[E_CODE:E_CODE + E_LATER] = enc.later()

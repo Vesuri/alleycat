@@ -53,13 +53,14 @@ void dliCodeLater(uint8_t* out, int off, uint32_t target)
 
 int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr,
             const uint32_t* step, int ns, const uint8_t* write, int nw, uint16_t at,
-            const uint32_t* sp, const uint8_t* sv, const uint8_t* sk, int nst, uint32_t random)
+            const uint32_t* sp, const uint8_t* sv, const uint8_t* sk, int nst, uint32_t random,
+            const uint8_t* noted, int nn)
 {
     int nrs = 0;
     for (int i = 0; i < nst; i++)
         if (sk[i])
             nrs++;
-    if (dliCodeBytes(nr, nst - nrs, nrs, ns, nw) > max)
+    if (dliCodeBytes(nr, nst - nrs, nrs, ns, nw, nn) > max)
         return 0;
     uint8_t* p = l(out, 0x70004E75);    // the miss: moveq #0,d0; rts
     for (int i = 0; i < nr; i++) {
@@ -82,9 +83,9 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
     }
     for (int j = 0; j < nw; j++) {
         uint8_t r = write[2 * j], v = write[2 * j + 1];
-        p = l(p, 0x117C0000 | v);       // move.b #v,r(a0): the latch
-        p = l(p, (uint32_t)r << 16 | 0x137C);                   // move.b #v,regs+r(a1)
-        p = l(p, (uint32_t)v << 16 | (uint16_t)(kDliCodeRegs + r));
+        p = w(p, (uint16_t)(0x7000 | v));       // moveq #v,d0
+        p = l(p, 0x11400000 | r);              // move.b d0,r(a0): the latch
+        p = l(p, 0x13400000 | (uint16_t)(kDliCodeRegs + r)); // move.b d0,regs+r(a1)
     }
 #ifdef DLI_CACHE_PLANT
     at++;                               // the check build's plant: the cycles one late
@@ -108,6 +109,32 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
         p = w(p, 0x13C0);               // move.b d0,addr.l
         p = l(p, sp[i]);
     }
+    if (!nn)
+        return (int)(l(p, 0x70FF4E75) - out); // moveq #-1,d0; rts
+
+    p = w(p, 0x7000);                   // moveq #0,d0
+    p = l(p, 0x10290000 | kDliCodeNnoted); // move.b nnoted(a1),d0
+    p = l(p, 0xB07C0000 | (kDliCodeNotedMax - nn)); // cmp.w #room,d0
+    p = w(p, 0x6200);                   // bhi.w overflow
+    uint8_t* overflow = p;
+    p = w(p, 0);
+    p = l(p, 0x45E90000 | kDliCodeNoted); // lea noted(a1),a2
+    p = l(p, 0xD040D4C0);               // add.w d0,d0; adda.w d0,a2
+    p = l(p, 0x06290000 | (uint16_t)nn); // addi.b #nn,nnoted(a1)
+    p = w(p, kDliCodeNnoted);
+    p = w(p, 0x3002);                   // move.w d2,d0 (the first appended step)
+    int prior = 0;
+    for (int k = 0; k < nn; k++) {
+        int delta = noted[k] - prior;
+        if (delta > 8)
+            p = l(p, 0x06400000 | (uint16_t)delta); // addi.w #delta,d0
+        else if (delta != 0)
+            p = w(p, (uint16_t)(0x5040 | ((delta & 7) << 9))); // addq.w #delta,d0
+        p = w(p, 0x34C0);               // move.w d0,(a2)+
+        prior = noted[k];
+    }
     p = l(p, 0x70FF4E75);               // moveq #-1,d0; rts
+    w(overflow, (uint16_t)(p - overflow));
+    p = l(p, 0x70014E75);               // moveq #1,d0; rts: caller handles overflow
     return (int)(p - out);
 }

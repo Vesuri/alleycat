@@ -1143,11 +1143,13 @@ CE_CODE		equ	548+4		; the code's entry, after its miss (dlicode.h)
 ; entry in address register E, a0 rt_chip_latch, a1 the input and d2 its steps (PI_NSTEPS). The
 ; entry's code (dlicode.h) compares the reads and the room: on a miss REPLAY branches to MISS
 ; with nothing changed. Else the code has appended the steps, written the registers, set the
-; cycles and made the stores, and the noted steps that fit are added here in one loop. d0, d1,
+; cycles and made the stores. It appends the noted steps or returns positive for overflow, which
+; appends only the noted steps that fit here. d0, d1,
 ; a2 and a3 changed; d2 (the first appended step's index), d3 and a0 kept.
 REPLAY	macro
 	jsr	CE_CODE(\1)
 	beq.w	\2
+	bmi.s	.done\@
 	moveq	#0,d1
 	move.b	CE_NNOTED(\1),d1
 	beq.s	.done\@
@@ -1233,7 +1235,7 @@ DR_HANDLER	equ	2
 DR_LABEL	equ	4
 DR_BOUND	equ	8
 DR_LINE		equ	10
-CE_SIZE		equ	1940
+CE_SIZE		equ	2166
 rt_dli_run:
 	movem.l	d2-d7/a2-a6,-(a7)
 	movem.l	48(a7),d6-d7		; line, cycle (after the return and 11 registers)
