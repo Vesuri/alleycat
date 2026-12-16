@@ -494,21 +494,20 @@ the replay loop stopped at any later keep, the 740th. The report's `keeps` line 
 into C, the read-set bytes kept, the bytes put back and the mode lines kept.
 
 The alley on the `a1200-030` setup (`tools/amiga_alley.sh`, in `make test-amiga`) runs in
-FS-UAE's deterministic mode. After the joystick tape reaches play and cat-right and runs
-30 vertical blanks more, `tools/a500_tape.py --present`
-dumps the guest memory and the frame on show at the first VBI whose presenter converted
-nothing, with its 25 DLIs evaluated and a read-set byte kept in the frame shown, and the keeps'
-work in that frame; at the next
-vertical sync, a parked stop where the hardware takes COP1LC, the list on show and one field's
-profile (its screenshot). `tools/amiga_alley_check.py` compares the frame with atari800's
+FS-UAE's deterministic mode. After the joystick tape reaches play and cat-right and releases
+the stick, `tools/a500_tape.py --present` looks for a VBI with no conversions, all 25 DLIs
+evaluated in each of two consecutive VBI intervals and a read-set byte kept in the frame shown.
+It dumps the guest memory, the frame on show and the keeps' work in that frame. At the next
+vertical sync, a parked stop where the hardware takes COP1LC, it dumps the list on show and one
+field's profile (its screenshot). `tools/amiga_alley_check.py` compares the frame with atari800's
 `present-alley` (frame 1560 of the tape) over frame x 24–359, on the pixels its frames
 1550–1580 agree on, less players and missiles and the byte columns whose screen bytes or glyph
 rows differ in the two memories (an HSCROL line's fetched byte k at any of the columns HSCROL
 can move it to: characters k − 4 to k − 1 and 6 pixels more); it requires the DLIs on atari800's lines, at least one read-set byte
 kept in the frame, and the profiled field's list equal to the real video. Controls: the frame
 a pixel left, each band a line late, a DLI line dropped, the sprites a pixel right. MEASURED:
-59,386 pixels compared (73.6% of the window), none different; 12 read-set bytes kept in the
-frame, 11 put back for a DLI; the real video equal in all 322,560 screenshot pixels.
+58,540 pixels compared (72.6% of the window), none different. The frame kept nine read-set
+bytes and put nine back for DLIs. The real video matched all 322,560 screenshot pixels.
 
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
 (6 bytes: the host address, the byte, read or store). A store to a POKEY sound register logs
@@ -921,6 +920,15 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   recoloured builds whose Copper work averaged 50,991 and 42,654 cycles. The fence windows
   served 23 and 40 VBIs and replayed 568 and 975 DLIs. The cadence and per-build averages
   include these changes in workload. [Feasibility](design.md#feasibility)
+- **MEASURED with palette source tables on the PAL A500.** The template emitter selects a
+  precomputed normal or fifth-player source table, then appends its slots through a local
+  cursor. In the 100-field title+120 captures, `templateColours` used 833 and 579 self cycles
+  per emitted data word for 150 and 30 words, six words per call on each build. In the keys
+  captures it used 1,087 and 876 self cycles per word for 420 words in 206 calls and 248 in
+  124 calls. The keys windows converted 272 slots each and ran 223 passes in 221 fields and
+  236 in 222. Both had 69 late publications. The short play+60 windows ran 30 and 38 passes
+  in 20 fields. The fence windows ran 42 and 30 passes in 40 fields, with 12 and 15 late
+  publications. [Profile method](amiga-build.md#profiles) [Feasibility](design.md#feasibility)
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next

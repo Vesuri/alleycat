@@ -194,7 +194,7 @@ const uint16_t kBplcon0 = 0x100, kBplcon1 = 0x102, kBplcon2 = 0x104, kBplcon3 = 
                kBpl2mod = 0x10A, kBpl1pth = 0x0E0, kColor00 = 0x180, kIntreq = 0x09C,
                kSpr0pth = 0x120, kSpr0pos = 0x140;
 // The colour registers of the colour indexes (runtime.h, kPresentColours)
-const uint8_t kColourReg[kPresentColours] = {0, 1, 2, 3, 4, 5, 17, 18, 21, 22, 25, 26, 27, 29, 30, 31};
+constexpr uint8_t kColourReg[kPresentColours] = {0, 1, 2, 3, 4, 5, 17, 18, 21, 22, 25, 26, 27, 29, 30, 31};
 // The display window: Atari pixel 24 (frame x) at Amiga HPOS $81, 336 pixels; a sprite's HSTART
 // for colour clock c is 2c + 40 (Atari pixel 2c - 64).
 const uint16_t kWindowStop = 0x1D1;
@@ -2937,17 +2937,6 @@ void waitLine(int s)
     s_moves = 0;
 }
 
-// The Atari register of each colour index (runtime.h, kPresentColours). Mode 2 also takes
-// the hue from COLPF2, and missiles in fifth-player mode take all their bits from COLPF3.
-constexpr uint8_t colourReg(int index, bool fifth)
-{
-    const uint8_t reg[kPresentColours] = {kColbk, kColpf0, kColpf0 + 1, kColpf0 + 2, kColpf3,
-                                         kColpf0 + 1, kColpm0, kColpm0 + 1, kColpm0 + 2,
-                                         kColpm0 + 3, kColpm0, kColpm0 + 1, kColpm0 + 2,
-                                         kColpm0 + 2, kColpm0 + 3, kColpm0 + 3};
-    return fifth && (index == 10 || index == 11 || index == 13 || index == 14) ? kColpf3 : reg[index];
-}
-
 // the colour indexes' bytes (the full emitter, including its change suppression)
 constexpr void colourBytes(const uint8_t* regs, uint8_t* c)
 {
@@ -2970,6 +2959,26 @@ constexpr void colourBytes(const uint8_t* regs, uint8_t* c)
     c[14] = fifth ? regs[kColpf3] : pm[3];
     c[15] = pm[3];
 }
+
+struct ColourSources {
+    uint8_t reg[2][kPresentColours];
+    uint16_t copper[kPresentColours];
+    constexpr ColourSources() : reg{}, copper{} {
+        // Tag each GTIA register with its index in the source array. All tags fit in
+        // the low nibble, so mode 2 selects its luminance register here.
+        static_assert(kColourRegs <= 16, "colour source tags fit in a nibble");
+        uint8_t tags[0x50] = {};
+        for (uint8_t i = 0; i < kColourRegs; i++)
+            tags[kColpm0 + i] = i;
+        tags[kPrior] = 0;
+        colourBytes(tags, reg[0]);
+        tags[kPrior] = 0x10;
+        colourBytes(tags, reg[1]);
+        for (int i = 0; i < kPresentColours; i++)
+            copper[i] = (uint16_t)(kColor00 + 2 * kColourReg[i]);
+    }
+};
+constexpr ColourSources kColourSources{};
 
 // Each of COLPM0 to PRIOR's colour indexes (bit i for index i): those whose bytes colourBytes
 // changes when the register's every bit flips, the other registers distinct, under PRIOR's
@@ -3043,22 +3052,28 @@ void templateColours(int line, const uint16_t* source, bool fifth, uint16_t care
     bool changed = line == 0;
     if (care && line)
         waitLine(line);
+    const uint8_t* reg = kColourSources.reg[fifth];
+    ColourSlot* next = s_template.colour + s_template.ncolour;
+    const ColourSlot* end = s_template.colour + kColourSlots;
     for (int i = 0; care; i++, care >>= 1) {
         if (!(care & 1))
             continue;
-        uint16_t lo = source[colourReg(i, fifth) - kColpm0];
+        uint16_t lo = source[reg[i]];
         uint16_t hi = i == 5 ? source[kColpf0 + 2 - kColpm0] : lo;
         ColourSlot slot = {(int16_t)(2 * (s_cop - s_copBase + 1)), (int16_t)lo, (int16_t)hi,
                            (uint8_t)i, (uint8_t)line};
-        if (s_template.ncolour < kColourSlots)
-            s_template.colour[s_template.ncolour++] = slot;
+        if (next < end)
+            *next++ = slot;
         else
             s_template.valid = false;
         uint8_t value = slotColour(slot);
-        MOVE(kColor00 + 2 * kColourReg[i], kAtariPalette[value]);
-        changed |= s_col[i] != value;
-        s_col[i] = value;
+        MOVE(kColourSources.copper[i], kAtariPalette[value]);
+        if (s_col[i] != value) {
+            s_col[i] = value;
+            changed = true;
+        }
     }
+    s_template.ncolour = (uint16_t)(next - s_template.colour);
     if (changed)
         recordChange(line ? line : kPresentFirst);
 }

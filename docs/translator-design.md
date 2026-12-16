@@ -1017,6 +1017,8 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    A change to PRIOR's fifth-player bit changes the palette binding. Each dynamic MOVE has a
    slot independent of whether its current value equals the one above it. It names its source,
    including both source bytes for mode 2's mixed colour, and its word in the list.
+   The emitter derives the normal and fifth-player source selectors from the same palette
+   mapping used by full emission. Mode 2's hue remains a second source.
    The runtime sets up a list when that buffer is safe to write. It patches values in that same
    buffer on later builds with the same structure. A matching template may also be copied
    into a free buffer. Its sprite pointers and each group of list-owned plane pointers are

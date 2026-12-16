@@ -3,9 +3,10 @@
 # a1200-030 setup against atari800's.
 #  1. The reference: refrun the joystick tape (reference/input/joystick.txt) to play and
 #     present-alley, NTSC, with the io and irq traces and frames 1550-1580.
-#  2. The Amiga: in deterministic mode, the same tape through tools/a500_tape.py to play and cat-right, 30 vertical
-#     blanks more, then --present alley: the guest memory and the presenter's frame at an alley
-#     VBI whose presenter converted nothing, and one field's FS-UAE profile (its screenshot).
+#  2. The Amiga: in deterministic mode, the same tape through tools/a500_tape.py to play and
+#     cat-right. Start --present alley when the tape releases the stick: the guest memory and
+#     the presenter's frame at an alley VBI whose presenter converted nothing, and one field's
+#     FS-UAE profile (its screenshot).
 #  3. tools/amiga_alley_check.py: the frame against atari800's, its DLIs on the reference's
 #     lines, and the frame the profiled field shows against the real video.
 #  4. Controls: each sabotage of the Amiga side fails the check.
@@ -38,7 +39,7 @@ fi
 
 # gdb runs in amiga/: the dump directory is relative to it
 ( cd "$root/amiga" && AMIGA_SETUP=a1200-030 FSUAE_RUN="$rel/run" WARP=1 DETERMINISTIC=1 JOY1_DEVICE=keyboard \
-	DRIVER="python3 -u ../tools/a500_tape.py joystick.txt play,cat-right $rel/tape.txt --run 30 --present alley:$rel/amiga" \
+	DRIVER="python3 -u ../tools/a500_tape.py joystick.txt play,cat-right $rel/tape.txt --present alley:$rel/amiga" \
 	./diag_run.sh "${ALLEY_SECONDS:-300}" ) > "$t/diag.log" 2>&1
 r="$t/tape.txt"
 if [ ! -f "$r" ]; then
