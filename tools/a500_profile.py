@@ -555,7 +555,7 @@ def display_probes(elf, by, base):
             stores.add(base + pc)
         if re.search(r"(?m)^(?:selectPmRows$|(?:\(anonymous namespace\)::)?selectPmPage\b)", scope):
             selection.add(base + pc)
-            if re.fullmatch(r"move\.b\s+d\d,\((?:0,)?a\d(?:,d\d\.[wl])?\)", op):
+            if re.fullmatch(r"move\.b\s+d\d,\((?:0,)?a\d(?:,[ad]\d\.[wl])?\)", op):
                 source_stores.add(base + pc)
     if not copies or not widths or not stores or len(source_stores) != 1:
         raise ValueError(f"cannot locate the plane copies or PM row stores in {elf.name}")

@@ -116,8 +116,9 @@ A500's own checks and speed are item 25's.
          The report prices pacing, keeps, RANDOM, position writes and collision entries.
          Free Copper buffers now reuse matching layouts with owned scrolling planes. The
          template emitter uses a fixed palette source table and advances through its slots in
-         order. The keys capture still projects 233.0% load at the reference pass rate, with
-         692 cycles per pass left after frame work. Reduce the per-field DLI and sprite costs
+         order. The sprite scan skips empty groups of PM rows. The keys capture still projects
+         222.7% load at the reference pass rate, with 733 cycles per pass left after frame work.
+         Reduce the per-field DLI and sprite costs
          as well as the per-pass costs. MEASURED in the reference's NTSC keys tape from
          play to pause, 1,988 of 3,884 writes into PM RAM repeat the byte already there.
          A trial skipped equal bytes at the guarded stores before the next collision scanline.

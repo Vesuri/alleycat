@@ -329,6 +329,9 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   separate marks by page for the live bytes, the wait snapshot and each Copper buffer. A
   simple sprite patch takes the marks of its own player's page or the shared missile page.
   The general sprite builder uses the union because objects can cover each other on a row.
+  When selected live or snapshot PM changes, the presenter updates each page's bitmap
+  of nonempty groups of eight rows. The sprite scan skips empty groups of the enabled
+  objects and reads the selected bytes within each group up to the next register band.
   A buffer's marks are cleared after it builds its sprite rows. A change to how those rows are placed
   or masked can require redrawing them even when their PM bytes match. When a build returns
   from the snapshot to live PM, it marks the display granule of each live byte that differs

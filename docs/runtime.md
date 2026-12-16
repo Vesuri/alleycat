@@ -506,7 +506,7 @@ rows differ in the two memories (an HSCROL line's fetched byte k at any of the c
 can move it to: characters k − 4 to k − 1 and 6 pixels more); it requires the DLIs on atari800's lines, at least one read-set byte
 kept in the frame, and the profiled field's list equal to the real video. Controls: the frame
 a pixel left, each band a line late, a DLI line dropped, the sprites a pixel right. MEASURED:
-58,540 pixels compared (72.6% of the window), none different. The frame kept nine read-set
+58,750 pixels compared (72.9% of the window), none different. The frame kept eight read-set
 bytes and put nine back for DLIs. The real video matched all 322,560 screenshot pixels.
 
 **The cache** (T17 point 5). A cacheable handler's code logs each operand access through `a2`
@@ -929,6 +929,17 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   236 in 222. Both had 69 late publications. The short play+60 windows ran 30 and 38 passes
   in 20 fields. The fence windows ran 42 and 30 passes in 40 fields, with 12 and 15 late
   publications. [Profile method](amiga-build.md#profiles) [Feasibility](design.md#feasibility)
+- **MEASURED with the PM group bitmap on the PAL A500.** The general sprite builder
+  skips empty groups of eight rows using the bitmaps of the enabled players and missiles.
+  Source selection updates a page's bitmap from its selected bytes when a group changes.
+  In the keys captures, 141 `pmScan` calls matched by start line, limit, object enables and
+  returned line and took 3,572 and 1,774 inclusive cycles per call. The 72 scans that found
+  data took 5,339 and 1,508 cycles per call, and the 69 empty scans took 1,728 and 2,052.
+  Source selection took 2,314 and 2,095 attributed cycles per changed page row, over
+  147 and 155 such rows. The keys windows converted 272 slots each, ran 236 passes in
+  222 fields and 277 in 227, and had 69 late publications each. Play+60 ran 38 and 47
+  passes in 20 fields. The 40-field fence windows ran 30 and 25 passes and started at
+  play+360 and play+484. [Profile method](amiga-build.md#profiles) [Feasibility](design.md#feasibility)
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next

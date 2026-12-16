@@ -1704,14 +1704,6 @@ const char* pmSegments(const PresentInput& in, const Band* bands, uint16_t nband
 constexpr uint8_t kSpriteColour[kPresentSprites][3] = {
     {6, 7, 0}, {6, 7, 0}, {8, 9, 0}, {8, 9, 0}, {10, 11, 12}, {10, 11, 12}, {13, 14, 15}, {13, 14, 15}};
 
-// The first scanline from s before stop whose players' (P) or missiles' (M) PM bytes are not
-// all 0, else stop: four scanlines a long from a long-aligned line, a long's first line with
-// data found by bytes.
-template <bool P, bool M>
-inline bool pmAny(const uint8_t* p)
-{
-    return ((P ? p[0x400] | p[0x500] | p[0x600] | p[0x700] : 0) | (M ? p[0x300] : 0)) != 0;
-}
 // PM memory as main code left it at its last pacing wait, laid out as page $A0 ($A300-$A7FF
 // used), and where buildSprites reads PM memory: there when it was taken since the last build,
 // else in guest memory (presentBuild).
@@ -1727,7 +1719,8 @@ struct alignas(4) PmRows {
 PmRows s_pmWaitRows, s_pmLiveRows, s_pmSnapRows;
 alignas(4) uint8_t s_pmListRows[kPresentLists][kPmRowBytes]; // union for sprites sharing a row
 PmRows s_pmObjectRows[kPresentLists];
-uint8_t s_pmLast[0x500];                                     // the last source selected by the presenter
+alignas(4) uint8_t s_pmLast[0x500];                          // last source selected by the presenter
+uint32_t s_pmGroups[kPresentPmPages];                         // nonempty groups of 8 rows
 bool s_pmAll = true;
 
 inline void pmMark(uint8_t* rows, int row)
@@ -1754,6 +1747,30 @@ struct PmRowOffsets {
     }
 };
 constexpr PmRowOffsets kPmRowOffsets;
+
+template <bool Clear = false>
+int firstMarkedRow(const uint32_t* rows, int from, int to)
+{
+    int k = from >> 5;
+    uint32_t bits = (Clear ? ~rows[k] : rows[k]) >> (from & 31);
+    while (!bits) {
+        from = ++k * 32;
+        if (from >= to)
+            return to;
+        bits = Clear ? ~rows[k] : rows[k];
+    }
+    if (!(bits & 0xFFFF)) {
+        from += 16;
+        bits >>= 16;
+    }
+    if (!(bits & 0xFF)) {
+        from += 8;
+        bits >>= 8;
+    }
+    for (; !(bits & 1); bits >>= 1)
+        from++;
+    return from < to ? from : to;
+}
 
 template <class Use>
 void pmRows(const uint8_t* rows, Use use)
@@ -1805,6 +1822,7 @@ __attribute__((noinline)) bool selectPmPage(int page, uint8_t* rows, uint8_t* ot
     const uint8_t* source = s_pmBase + 0x300 + page * 0x100;
     uint8_t* last = s_pmLast + page * 0x100;
     uint8_t* display = rt_dirty + kPmGranules + page * kPmRowBytes;
+    uint32_t occupied = s_pmGroups[page];
     bool changed = false;
     for (int group = 0; group < kPmRowBytes; group += 4) {
         Long& marked = *(Long*)(rows + group);
@@ -1823,6 +1841,12 @@ __attribute__((noinline)) bool selectPmPage(int page, uint8_t* rows, uint8_t* ot
             }
             if (!bits)
                 continue;
+            const Long* selected = (const Long*)(last + 8 * byte);
+            uint32_t bit = 1u << byte;
+            if (selected[0] | selected[1])
+                occupied |= bit;
+            else
+                occupied &= ~bit;
             if (restoreLive)
                 display[byte] = 0xFF;
             for (auto& object : s_pmObjectRows)
@@ -1834,6 +1858,7 @@ __attribute__((noinline)) bool selectPmPage(int page, uint8_t* rows, uint8_t* ot
         }
         marked = 0;
     }
+    s_pmGroups[page] = occupied;
     return changed;
 }
 
@@ -1856,30 +1881,37 @@ void selectPmRows(bool snapped, bool restoreLive)
     rows.pages = 0;
 }
 
+// Skip empty groups of eight rows before reading the selected PM bytes. The first and final
+// groups can cross a sprite register band's boundary, so clip the scan to the span.
 template <bool P, bool M>
-int pmScanOf(int s, int stop)
+int pmScanOf(int s, int stop, uint32_t occupied)
 {
-    const uint8_t* base = s_pmBase;
-    const uint8_t* p = base + s;
-    const uint8_t* end = base + stop;
-    for (; p < end && ((unsigned long)p & 3); p++)
-        if (pmAny<P, M>(p))
-            return (int)(p - base);
-    for (; p + 4 <= end; p += 4) {
-        const Long* q = (const Long*)p;
-        if ((P ? q[0x100] | q[0x140] | q[0x180] | q[0x1C0] : 0) | (M ? q[0xC0] : 0))
+    int end = (stop + 7) >> 3;
+    for (int group = s >> 3; group < end; group++) {
+        group = firstMarkedRow(&occupied, group, end);
+        if (group == end)
             break;
+        int first = group * 8, last = first + 8;
+        if (s < first)
+            s = first;
+        if (last > stop)
+            last = stop;
+        for (; s < last; s++) {
+            const uint8_t* p = s_pmBase + s;
+            if ((P ? p[0x400] | p[0x500] | p[0x600] | p[0x700] : 0) | (M ? p[0x300] : 0))
+                return s;
+        }
     }
-    for (; p < end; p++)
-        if (pmAny<P, M>(p))
-            break;
-    return (int)(p - base);
+    return stop;
 }
-// a loop of its own, its few values in registers
+
 __attribute__((noinline)) int pmScan(int s, int stop, bool pl, bool mi)
 {
-    return pl && mi ? pmScanOf<true, true>(s, stop) : pl ? pmScanOf<true, false>(s, stop)
-                                                         : pmScanOf<false, true>(s, stop);
+    if (!pl)
+        return pmScanOf<false, true>(s, stop, s_pmGroups[0]);
+    uint32_t players = s_pmGroups[1] | s_pmGroups[2] | s_pmGroups[3] | s_pmGroups[4];
+    return mi ? pmScanOf<true, true>(s, stop, players | s_pmGroups[0])
+              : pmScanOf<true, false>(s, stop, players);
 }
 
 // A missile's word on its sprite by its two PM bits (bit 1 the left pixel pair), for each of
@@ -2583,30 +2615,6 @@ int simpleSpriteKey(const PresentInput& in)
             active &= ~(1 << sp);
     }
     return active | (s_spr.seg[12][0].value << 8);
-}
-
-template <bool Clear = false>
-int firstMarkedRow(const uint32_t* rows, int from, int to)
-{
-    int k = from >> 5;
-    uint32_t bits = (Clear ? ~rows[k] : rows[k]) >> (from & 31);
-    while (!bits) {
-        from = ++k * 32;
-        if (from >= to)
-            return to;
-        bits = Clear ? ~rows[k] : rows[k];
-    }
-    if (!(bits & 0xFFFF)) {
-        from += 16;
-        bits >>= 16;
-    }
-    if (!(bits & 0xFF)) {
-        from += 8;
-        bits >>= 8;
-    }
-    for (; !(bits & 1); bits >>= 1)
-        from++;
-    return from < to ? from : to;
 }
 
 template <class Expand>

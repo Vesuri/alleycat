@@ -86,17 +86,17 @@ take either path. It also uses observed calls per pass for the VCOUNT hook and w
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title+120 | 100,891 | presenter 48,299, DLIs 23,610, collisions 7,973, OS VBI 2,921 | 163.9% | 30% |
-| alley, play+60 | 123,025 | presenter 59,768, DLIs 41,293, collisions 11,557, clock 1,472 | 197.0% | 11% |
-| alley, keys to pause | 127,427 | presenter 63,492, DLIs 41,327, collisions 12,042, clock 1,606 | 233.0% | 6% |
+| title+120 | 100,506 | presenter 47,761, DLIs 23,682, collisions 7,769, OS VBI 2,924 | 163.8% | 30% |
+| alley, play+60 | 120,009 | presenter 51,781, DLIs 42,699, collisions 13,421, clock 1,620 | 196.6% | 13% |
+| alley, keys to pause | 126,660 | presenter 61,008, DLIs 42,212, collisions 12,979, clock 1,508 | 222.7% | 7% |
 
-The current 100-field title window ran 244 attract steps, 2.44 a field against the reference's
-2.86. It published 99 Copper lists and dropped no presentations. The parent ran 227 steps,
-published 97 lists and dropped two presentations in its window.
+The current 100-field title window ran 253 attract steps, 2.53 a field against the reference's
+2.86. It published 100 Copper lists and dropped no presentations. The parent ran 244 steps,
+published 99 lists and dropped no presentations in its window.
 
-The parent's keys window projected 228.4% load. The current one has more PM stores and wait
-setups per pass and a lower per-field runtime cost. It leaves 692 cycles per pass for an
-estimated 10,780 at the reference's 18.7 passes per field. The translated main path accounts
+The parent's keys window projected 233.0% load. The current one has fewer PM stores and keep
+calls per pass and a lower per-field runtime cost. It leaves 733 cycles per pass for an
+estimated 10,034 at the reference's 18.7 passes per field. The translated main path accounts
 for 3,177 cycles per pass. Its two hottest stores
 at `$6FA6` and `$6FAB` cost 174 and 162 static cycles on the emitted PM path, excluding runtime
 bodies. The highest per-field costs are the presenter and DLIs. [Alley plan](open-work.md)
