@@ -21,11 +21,13 @@ import argparse
 import contextlib
 import dataclasses
 import io
+import random
 import re
 import shutil
 import struct
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -45,6 +47,7 @@ real_emit_mover = E.Mover
 real_atomic = Q.atomic
 real_timed = E.Program.timed
 real_dli_writes = E.Program.dli_writes
+real_poke_write = L.Body.poke_write
 real_log = L.Body.log
 real_log_sound = L.Body.log_sound
 real_cacheable = E.Program.dli_cacheable
@@ -72,6 +75,11 @@ def late_dli_write(self, n, a, lines):
     return [re.sub(r"^\tmove\.w\t#(\d+),d6$",
                    lambda m: f"\tmove.w\t#{int(m.group(1)) + 1},d6", ln)
             for ln in real_dli_writes(self, n, a, lines)]
+
+
+def late_poke(self, src, indexed):
+    self.ctx = dataclasses.replace(self.ctx, poke=self.ctx.poke + 1)
+    real_poke_write(self, src, indexed)
 
 
 def unlogged_index(self, k, op, store):
@@ -287,6 +295,8 @@ PLANTS = [
      lambda: patched(E.Program, "timed", late_read)),
     ("dli-write", "program", "a DLI's timed write's count one cycle off (T16)",
      lambda: patched(E.Program, "dli_writes", late_dli_write)),
+    ("copper-poke", "poke", "a Copper generator's timed write's count one cycle off (T17)",
+     lambda: patched(L.Body, "poke_write", late_poke)),
     ("dli-log", "program", "a cacheable DLI handler's indexed reads not logged (T17 point 5)",
      lambda: patched(L.Body, "log", unlogged_index)),
     ("dli-bound", "program", "each cacheable DLI handler's log bound one less (T17 point 5)",
@@ -339,6 +349,10 @@ def run_check(kind: str, capdir: Path, survey: Path, tmp: Path) -> tuple[bool, s
     elif kind == "program":
         rc, out = quiet(B.main, [str(capdir), str(survey), "--per", "2", "--limit", "800",
                                  "--tmp", str(tmp / "blocks")])
+    elif kind == "poke":
+        pg = B.Program(capdir, tmp / "poke", poke=True)
+        bad = B.poke_handlers(pg, random.Random(6504), Counter())
+        return bool(bad), bad[0] if bad else "Copper generators passed"
     elif kind in ("host", "host-late", "host-stress"):
         rc, out = quiet(H.main, [str(capdir), str(HOST_REF), "--start", "game-entry", "--tmp",
                                  str(tmp / "host")] + {"host-late": ["--late"],
@@ -398,7 +412,7 @@ def main(argv=None) -> int:
     global HOST_REF
     HOST_REF = a.host_ref
     group = {"forms": "lowering", "bcd": "lowering", "blocks": "lowering",
-             "program": "program", "gen": "gen", "host": "host", "host-late": "host",
+             "program": "program", "poke": "program", "gen": "gen", "host": "host", "host-late": "host",
              "host-stress": "host"}
     caught = total = 0
     with tempfile.TemporaryDirectory() as t:

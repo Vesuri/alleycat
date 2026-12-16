@@ -43,9 +43,11 @@ struct DliEvalRow {
 };
 extern "C" const DliEvalRow dli_eval_table[];
 extern "C" const uint16_t dli_eval_count;
+extern "C" const void* const dli_poke_table[];     // parallel to dli_eval_table
 
 uint32_t g_dliEvaluated = 0;
 uint32_t g_dliReplayed = 0;
+uint32_t g_dliPoked = 0;
 uint32_t g_dliChecked = 0;
 uint32_t g_dliCheckBad = 0;
 
@@ -100,6 +102,9 @@ static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
                   offsetof(PresentInput, at) == kDliCodeAt && kPresentDliSteps == kDliCodeSteps,
               "dlicode.h's PresentInput");
 LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
+static_assert(sizeof(DliPoke) == 4, "the template generator writes a word and two bytes");
+DliPoke s_pokes[kDliLogMax];            // bounded by translator/emit.py's dli_pokes
+const void* s_pokeLabel;
 
 }  // namespace
 
@@ -134,6 +139,16 @@ const DliEvalRow* row(uint16_t handler)
         if (dli_eval_table[i].handler == handler)
             return &dli_eval_table[i];
     return 0;
+}
+
+void runPokes()
+{
+    uint32_t end = rt_dli_eval_call(s_pokeLabel, rt_main_a4 - 3, s_pokes);
+    if (end < (uint32_t)s_pokes || end > (uint32_t)(s_pokes + kDliLogMax) ||
+        ((end - (uint32_t)s_pokes) & 3))
+        rt_stop_service("the DLIs: a Copper generator passed its store bound");
+    presentDliPokes(s_pokes, (const DliPoke*)end);
+    g_dliPoked++;
 }
 
 // Entry e from a run's log (n entries) and the steps from `first`: false if it does not fit.
@@ -373,7 +388,7 @@ static void evalTo(int line, int cycle)
         // access or the first kept store after that start, whichever comes first (no store
         // between them changes what they read; rt_dli_run's due rule: a line, and a cycle at or
         // past the DLI's start); the rest here
-        if (st.next < st.n) {
+        if (st.next < st.n && !s_pokeLabel) {
             int sl, sc;
             keepSwapTo(st.line[st.next]);
             if (keepAfter(st.line[st.next], sl, sc) && (sl < line || (sl == line && sc <= cycle)))
@@ -394,6 +409,7 @@ static void evalTo(int line, int cycle)
         if (v != st.handler || !st.label) {
             st.handler = v;
             st.label = 0;
+            s_pokeLabel = 0;
             const DliEvalRow* r = row(v);
             if (!r)
                 continue;               // its copper interrupt runs it
@@ -403,6 +419,10 @@ static void evalTo(int line, int cycle)
             if (!st.label)
                 rt_stop_service("the DLIs: VDSLST is no translated handler");
             st.bound = r->bound;
+#if !defined(DLI_CACHE_OFF) && !defined(DLI_CACHE_CHECK)
+            if (g_present.ownLines == kPresentOwnLines)
+                s_pokeLabel = dli_poke_table[r - dli_eval_table];
+#endif
         }
         const void* label = st.label;
         keepSwapTo(L);                  // memory as of the DLI's start, by the kept bytes
@@ -410,7 +430,9 @@ static void evalTo(int line, int cycle)
         PresentInput& c = presentCollecting();
         CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
         presentDliBegin(kPresentDliX0);
-        if (e && e->label == label && replay(label, *e))
+        if (s_pokeLabel)
+            runPokes();
+        else if (e && e->label == label && replay(label, *e))
             g_dliReplayed++;
         else
             run(label, e);

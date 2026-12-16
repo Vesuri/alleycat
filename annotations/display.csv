@@ -9,3 +9,8 @@ charset,$5000,$53FF
 charset,$8000,$83FF
 charset,$B800,$BBFF
 pm,$A300,$A7FF
+dlist,$0642,$067F
+dlist,$41E7,$4226
+dlist,$5B09,$5B3F
+dlist,$72F2,$7303
+dlist,$8C45,$8C84

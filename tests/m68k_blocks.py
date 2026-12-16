@@ -67,6 +67,7 @@ import ctypes
 import hashlib
 import random
 import re
+import struct
 import sys
 from collections import Counter
 from pathlib import Path
@@ -98,13 +99,15 @@ STACK_EDGES = (0x0100, 0x01FF)   # the stack page's edges, aimed at exactly by S
 STACK_RUNS = 4                   # extra runs of each such block per edge
 HANDLER_RUNS = 2000              # whole runs of each cacheable DLI handler (T17 point 5)
 HANDLER_STEPS = 4000             # a handler's instructions before its RTI, at most
+POKE_LATCH = D.GUEST + 0xD200 - 0x20        # m68k_diff.inline_equs' stand-in chip latch
 
 
 class Program:
     """The emitted program assembled with stubs, its labels and the analyses behind it."""
 
     def __init__(self, capdir: Path, tmp: Path, hle: bool = False, extra: str = "",
-                 defined: tuple = (), calls: tuple = (), inline: dict | None = None):
+                 defined: tuple = (), calls: tuple = (), inline: dict | None = None,
+                 poke: bool = False):
         """hle: the program with its HLE rows (the tests' default is without, T15). extra:
         runtime text assembled after the program, defining `defined` and calling `calls`,
         which get stubs (tests/pace_diff.py). inline: host addresses for some of the inline
@@ -126,6 +129,10 @@ class Program:
                 if m:
                     labels.append(ln.split(":", 1)[0])
                 body.append(ln)
+        poke_labels = {h: "poke_" + emit.label("game", h) for h in p.poke_entries} if poke else {}
+        if poke_labels:
+            defined += tuple(poke_labels.values())
+            body += p.unit("game", poke=True).lines
         src = [f"{k}\tequ\t${a:x}" for k, a in self.stub_at.items()]
         src += [f"{k}\tequ\t${a:x}" for k, a in D.G.items()]
         src += [f"rt_dirty\tequ\t${D.DIRTY:x}", f"{L.INTENA}\tequ\t${D.INTENA:x}",
@@ -144,6 +151,7 @@ class Program:
         # instruction) shares its address with the next label
         self.defined_at = {x: int.from_bytes(self.code[4 * (len(labels) + k):][:4], "big")
                            for k, x in enumerate(defined)}
+        self.poke_at = {h: self.defined_at[lab] for h, lab in poke_labels.items()}
         self.labels_at: dict[int, list[tuple[str, int, bool]]] = {}
         self.host: dict[tuple[str, int], int] = {}
         for k, lab in enumerate(labels):
@@ -759,6 +767,77 @@ def handler_bounds(pg: Program, rng: random.Random, counts: Counter) -> list[str
     return bad
 
 
+def poke_handlers(pg: Program, rng: random.Random, counts: Counter) -> list[str]:
+    """The store stream, latch and guest stores versus the original handler on the 6502 core."""
+    c, o = M.Core(), X.Oracle()
+    for address, size in ((0, 0x100000), (D.GUEST, 0x10000), (D.CODE, 0x400000)):
+        c.map(address, size)
+    c.write(D.CODE, pg.code)
+    end, stack = D.NATIVE, D.NATIVE - 4
+    c.write(stack, end.to_bytes(4, "big") + b"\x4e\x71")
+    c.stubs[end] = lambda _c: True
+    g = pg.prog.cfgs["game"]
+    initial = pg.images["game"].mem
+    for h, entry in sorted(pg.poke_at.items()):
+        for case in range(64):
+            mem = bytearray(initial)
+            for a in pg.prog.dli_reads:
+                mem[a] = rng.getrandbits(8)
+            # Include each small counter value to cover every title branch, plus high bytes.
+            mem[0x02A8] = case if case < 32 else rng.getrandbits(8)
+            o.load(mem)
+            r = X.Regs(h, 0, 0, 0, 0xEF, 0xA6)
+            expected = bytearray()
+            latch = bytearray(0x50)
+            timed = set()
+            cycle = 0
+            for _ in range(HANDLER_STEPS):
+                i = g.insns[r.pc]
+                length = K.base(i.mnem, i.mode)
+                cycle += length
+                if i.mnem in STORES:
+                    ea = X.effective(None, i.mode, i.operand, r.x, r.y)
+                    if chips.in_chips(ea):
+                        reg = (ea & 31) if ea >> 8 == 0xD0 else (ea & 15) | 0x40
+                        byte = getattr(r, i.mnem[-1].lower())
+                        expected += struct.pack(">HBB", cycle, reg | (0x80 if length == 5 else 0), byte)
+                        timed.add(ea)
+                        if reg != 0x4A:
+                            latch[reg] = byte
+                if o.step(r) != X.A8_OK:
+                    return [f"Copper generator ${h:04X}: 6502 fault at ${i.addr:04X}"]
+                if i.mnem == "RTI":
+                    break
+            else:
+                return [f"Copper generator ${h:04X}: the 6502 never reached RTI"]
+            wanted_mem = bytearray(o.memory())
+            for ea in timed:
+                wanted_mem[ea] = mem[ea]       # the target writes the separate chip latch
+            at = POKE_LATCH - D.GUEST
+            wanted_mem[at:at + len(latch)] = latch
+            c.write(D.GUEST, bytes(mem))
+            c.write(D.STATE, bytes([0, 0, 0xFF]))
+            c.write(POKE_LATCH, bytes(0x50))
+            c.write(D.DLILOG, bytes(128))
+            for reg, v in (("d0", 0), ("d1", 0), ("d2", 0), ("d3", 0x9F), ("d4", 0),
+                           ("d5", 0), ("a2", D.DLILOG), ("a4", D.GUEST + 0x101 + 0xEF),
+                           ("a5", 0), ("a6", D.A6)):
+                c.w(reg, v)
+            fault = c.run(entry, 0xFFFFF0, sr=0x2000, sp=stack, count=20000)
+            want_regs = (r.a, r.x, r.y, r.s)
+            got_regs = (*(c.r(reg) & 255 for reg in ("d0", "d1", "d2")),
+                        c.r("a4") - D.GUEST - 0x101)
+            if fault or c.r("pc") != end:
+                return [f"Copper generator ${h:04X} case {case}: {fault or 'no RTI'}"]
+            if c.r("a2") != D.DLILOG + len(expected) or c.read(D.DLILOG, len(expected)) != expected:
+                return [f"Copper generator ${h:04X} case {case}: timed store stream differs"]
+            if (c.read(POKE_LATCH, 0x50) != latch or c.read(D.GUEST, 0x10000) != wanted_mem or
+                    got_regs != want_regs):
+                return [f"Copper generator ${h:04X} case {case}: registers, latch or memory differ"]
+            counts["Copper generator runs"] += 1
+    return []
+
+
 def blocks(pg: Program, survey: Path) -> list[tuple[str, int]]:
     tr = tmap.Traces(survey)
     out = []
@@ -782,7 +861,7 @@ def main(argv=None) -> int:
         print("\n".join(f"blocks: FAIL {b}" for b in bad))
         return 1
     a.tmp.mkdir(parents=True, exist_ok=True)
-    pg = Program(a.capdir, a.tmp)
+    pg = Program(a.capdir, a.tmp, poke=True)
     todo = blocks(pg, a.survey)
     if a.limit:
         # a sample, and every block of the cacheable DLI handlers' code (T17 point 5)
@@ -809,11 +888,13 @@ def main(argv=None) -> int:
                 run.block(n, addr)
     run.aim = None
     found = handler_bounds(pg, random.Random(a.seed + 1), run.counts)
+    found += poke_handlers(pg, random.Random(a.seed + 2), run.counts)
     run.bad += found
     run.counts["bad"] += len(found)
     for b in run.bad:
         print("MISMATCH " + b)
     k = run.counts
+    print(f"blocks: {k['Copper generator runs']} Copper generator runs against the 6502")
     print(f"blocks: {len(todo)} executed leaders x {a.per} and {len(focus)} depth-2 RTS blocks x "
           f"{DISPATCH_RUNS} and {len(edge)} pointer-store blocks x {len(STACK_EDGES)} stack-page "
           f"edges x {STACK_RUNS}: {k['blocks']} blocks, {k['bad']} mismatches")
@@ -836,7 +917,8 @@ def main(argv=None) -> int:
             "dispatched", "dispatcher stop", "clock: blocks counted",
             "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked",
             "kept bytes checked",
-            "DLI log entries checked", "DLI handler runs", "DLI handler bounds reached")
+            "DLI log entries checked", "DLI handler runs", "DLI handler bounds reached",
+            "Copper generator runs")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

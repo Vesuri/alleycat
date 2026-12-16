@@ -87,6 +87,7 @@
 
 // even (entries.s): presentDliBegin compares it by words and longs
 extern "C" uint8_t rt_chip_latch[0x50] __attribute__((aligned(2)));
+extern "C" const uint16_t dlist_mark_ranges[][2], dlist_mark_count;
 
 PresentTarget g_present = {};
 uint16_t g_presentTop = kPresentTopPal;
@@ -120,6 +121,7 @@ static_assert(sizeof(PresentStep) == 4 && kPresentMaxDli == 32 && kPresentDliSte
 PresentStats g_presentStats = {};
 bool g_presentDliIrq = true;
 PresentChange g_presentChanges[kPresentMaxChanges];
+uint32_t g_copperPatched;
 
 namespace {
 
@@ -504,12 +506,14 @@ struct PlaceFrame {
     uint16_t walk, nout;                             // walk 0: no call, or one that stopped
     uint8_t ndli, dmactl, hscrol;
     PresentDli dli[kPresentMaxDli];
+    uint16_t source[kMaxBands];                      // the last frame's placed writes, in order
 };
 struct PlaceCache {
     DliPlaced dli[kPresentMaxDli];
     PlaceFrame frame;                                // the last call's
     Long step[kPresentDliSteps];                     // the steps, at their frame's indices
     Band band[kPresentDliSteps];                     // a DLI's bands, from its first step's index
+    uint16_t source[kPresentDliSteps];                // step index within the DLI, for each band
 };
 PlaceCache s_place[2];
 uint16_t s_walk = 1;        // s_ir, s_fetched and s_dliAt's generation: a walk sets them anew
@@ -541,6 +545,25 @@ bool samePlaced(const DliPlaced& c, const Long* cached, const PresentDli& d,
     return true;
 #endif
 }
+
+// The timing model reads the values of DMACTL and HSCROL. Every other value can change
+// without moving the write, including the colour and HPOS bytes that slots will carry.
+#ifndef PLACE_CACHE_OFF
+bool sameTiming(const DliPlaced& c, const PresentStep* was, const PresentDli& d,
+                uint8_t dmactl, uint8_t hscrol, const PresentStep* now)
+{
+    if (c.walk != s_walk || c.first != d.first || c.n != d.n || c.x0 != d.x0 ||
+        c.dmactl != dmactl || c.hscrol != hscrol)
+        return false;
+    const Long valueMask = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? 0x0000FF00 : 0x00FF0000;
+    for (uint16_t i = d.n; i; i--, was++, now++) {
+        Long diff = *(const Long*)was ^ *(const Long*)now;
+        if (diff && ((diff & ~valueMask) || now->reg == kDmactl || now->reg == kHscrol))
+            return false;
+    }
+    return true;
+}
+#endif
 
 // whether frame `in`'s DLIs (first slot, first cycle and steps) and its DMACTL and HSCROL are
 // the last call's, over the same walk
@@ -585,6 +608,38 @@ bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t d
 #endif
 }
 
+#ifndef PLACE_CACHE_OFF
+bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmactl,
+                  uint8_t hscrol, Band* out)
+{
+    const PlaceFrame& f = pc.frame;
+    if (f.walk != s_walk || f.ndli != ndli || f.dmactl != dmactl || f.hscrol != hscrol)
+        return false;
+    uint16_t end = 0;
+    for (int k = 0; k < ndli; k++) {
+        const PresentDli& d = in.dli[k];
+        const DliPlaced& c = pc.dli[k];
+        if (d.first < end || d.first + d.n > kPresentDliSteps ||
+            !sameTiming(c, (const PresentStep*)(pc.step + d.first), d, dmactl, hscrol,
+                        in.step + d.first))
+            return false;
+        end = (uint16_t)(d.first + d.n);
+        dmactl = c.dmactlOut;
+        hscrol = c.hscrolOut;
+    }
+    for (uint16_t i = 0; i < f.nout; i++)
+        out[i].value = in.step[f.source[i]].value;
+    for (int k = 0; k < ndli; k++) {
+        const PresentDli& d = in.dli[k];
+        const Long* from = (const Long*)in.step + d.first;
+        Long* to = pc.step + d.first;
+        for (uint16_t i = d.n; i; i--)
+            *to++ = *from++;
+    }
+    return true;
+}
+#endif
+
 // Frame `in`'s DLIs' steps placed at the walk's lines (the DLIs the walk found and the frame
 // recorded), as bands in line order: a DLI's jumps from the line after its own, its writes
 // from the line they show on.
@@ -604,6 +659,15 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         nout = f.nout;
         return 0;
     }
+#ifndef PLACE_CACHE_OFF
+    if (refreshFrame(pc, in, ndli, dmactl, hscrol, out)) {
+        if (out == s_band)
+            s_bandGen++;
+        g_presentStats.placedKept += ndli;
+        nout = f.nout;
+        return 0;
+    }
+#endif
     if (out == s_band)
         s_bandGen++;
     f.walk = 0;
@@ -616,8 +680,17 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         int L = s_dliAt[k];
         DliPlaced& c = pc.dli[k];
         Band* b = pc.band + d.first;
+        uint16_t* source = pc.source + d.first;
         if (samePlaced(c, pc.step + d.first, d, dmactl, hscrol, (const Long*)st)) {
             g_presentStats.placedKept++;
+#ifndef PLACE_CACHE_OFF
+        } else if (sameTiming(c, (const PresentStep*)(pc.step + d.first), d, dmactl, hscrol, st)) {
+            g_presentStats.placedKept++;
+            const Long* from = (const Long*)st;
+            Long* to = pc.step + d.first;
+            for (uint16_t i = d.n; i; i--)
+                *to++ = *from++;
+#endif
         } else {
             g_presentStats.placed++;
             // the slots this DLI fills are no other DLI's any more
@@ -651,11 +724,12 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
                 uint16_t j = nb++;
                 while (j && b[j - 1].line > at) {
                     b[j] = b[j - 1];
+                    source[j] = source[j - 1];
                     j--;
                 }
+                source[j] = i;
                 b[j].line = (uint8_t)at;
                 b[j].reg = s.reg;
-                b[j].value = s.value;
             }
             const Long* from = (const Long*)st;
             Long* to = pc.step + d.first;
@@ -676,17 +750,21 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         if (!c.nb)
             continue;
         if (!nout || out[nout - 1].line <= b[0].line) {     // after every band placed
-            for (uint16_t i = 0; i < c.nb; i++)
-                out[nout++] = b[i];
+            for (uint16_t i = 0; i < c.nb; i++) {
+                f.source[nout] = (uint16_t)(d.first + source[i]);
+                out[nout++] = {b[i].line, b[i].reg, st[source[i]].value};
+            }
             continue;
         }
         for (uint16_t i = 0; i < c.nb; i++) {               // among them, after its line's
             uint16_t j = nout++;
             while (j && out[j - 1].line > b[i].line) {
                 out[j] = out[j - 1];
+                f.source[j] = f.source[j - 1];
                 j--;
             }
-            out[j] = b[i];
+            out[j] = {b[i].line, b[i].reg, st[source[i]].value};
+            f.source[j] = (uint16_t)(d.first + source[i]);
         }
     }
     for (int k = 0; k < ndli; k++)
@@ -849,6 +927,7 @@ const int kSigDl = 256, kSigRuns = 8;
 struct Run {
     uint16_t addr;
     uint16_t at, n;     // their bytes: s_sigDl[at..at + n)
+    bool marked;
 };
 uint8_t s_sigDl[kSigDl];
 Run s_runs[kSigRuns];
@@ -858,6 +937,7 @@ bool s_sigOver;
 uint8_t s_sigTop[kSigRegs];
 uint16_t s_sigDlist;
 bool s_sigValid = false;
+bool s_sigDliIrq;
 // the granules the frame reads, rounded out to longwords (4 granules)
 struct Range {
     uint16_t first, n;  // the first granule (a multiple of 4), and the longwords
@@ -875,6 +955,42 @@ PresentColWrite s_sigCol[kPresentColWrites];
 uint16_t s_sigNcol;
 // PM memory at PMBASE $A0 (T9 marks $A300-$A7FF), as longwords of granule marks
 const uint16_t kPmGranules = (0xA000 + 0x300) >> 3, kPmLongs = (0x800 - 0x300) >> 5;
+
+bool granulesDirty(uint16_t first, uint16_t last);
+void granulesClear(uint16_t first, uint16_t last);
+
+bool dlistChanged()
+{
+    for (uint8_t i = 0; i < s_nruns; i++) {
+        const Run& r = s_runs[i];
+        if (r.marked && !granulesDirty(r.addr >> 3, (uint16_t)(r.addr + r.n - 1) >> 3))
+            continue;
+        const uint8_t* b = s_sigDl + r.at;
+        const uint8_t* g = rt_guest + r.addr;
+        for (uint16_t k = r.n; k; k--)
+            if (*g++ != *b++)
+                return true;
+    }
+    return false;
+}
+
+// A run partly outside the translator's marked ranges still compares all its bytes. Clear
+// only after the pixel walk has consumed any overlapping marks.
+void keepDlist()
+{
+    for (uint8_t i = 0; i < s_nruns; i++) {
+        Run& r = s_runs[i];
+        uint16_t last = (uint16_t)(r.addr + r.n - 1);
+        r.marked = false;
+        for (uint16_t k = 0; k < dlist_mark_count; k++) {
+            if (r.addr >= dlist_mark_ranges[k][0] && last <= dlist_mark_ranges[k][1]) {
+                r.marked = true;
+                granulesClear(r.addr >> 3, last >> 3);
+                break;
+            }
+        }
+    }
+}
 
 // Whether main code's players and missiles differ from the frame built: their registers or
 // writes, or a mark in PM memory.
@@ -931,6 +1047,7 @@ void keepBuilt(const PresentInput& in)
     s_nkeep = s_nband;
     s_keepGen = s_bandGen;
     sigRegs(in.top, s_sigTop);
+    s_sigDliIrq = g_presentDliIrq;
 }
 
 uint8_t dlRead(uint16_t a)
@@ -941,7 +1058,7 @@ uint8_t dlRead(uint16_t a)
         return v;
     }
     Run* r = s_nruns ? &s_runs[s_nruns - 1] : 0;
-    if (!r || (uint16_t)(r->addr + r->n) != a) {
+    if (!r || r->addr + r->n != a) {
         if (s_nruns == kSigRuns) {
             s_sigOver = true;
             return v;
@@ -980,25 +1097,18 @@ void addRange(uint16_t first, uint16_t last)
 }
 
 // What this frame shares with the last one built: kSame when its registers, display list,
-// bands and marks are the same, kRecolour when only colours, players and missiles differ, else
-// kRebuild. The bands are placed at the last walk's lines (s_band), which hold while its
+// bands and marks are the same, kRecolour when only colours, players and missiles differ,
+// kRedraw when its pixels need checking, else kRebuild. Bands use the last walk's lines, which hold while its
 // display list does.
-const int kRebuild = 0, kRecolour = 1, kSame = 2;
+const int kRebuild = 0, kRedraw = 1, kRecolour = 2, kSame = 3;
 int compareLast()
 {
     const PresentInput& in = *s_in;
     if (!s_sigValid)
         return kRebuild;
     const uint8_t* top = in.top;
-    if ((uint16_t)(top[kDlistl] | top[kDlisth] << 8) != s_sigDlist)
+    if ((uint16_t)(top[kDlistl] | top[kDlisth] << 8) != s_sigDlist || dlistChanged())
         return kRebuild;
-    for (uint8_t i = 0; i < s_nruns; i++) {
-        const uint8_t* b = s_sigDl + s_runs[i].at;
-        const uint8_t* g = rt_guest + s_runs[i].addr;
-        for (uint16_t k = s_runs[i].n; k; k--)
-            if (*g++ != *b++)
-                return kRebuild;
-    }
     uint8_t d = sigDiff(top, s_sigTop);
     if (d & kStructure)
         return kRebuild;
@@ -1011,20 +1121,20 @@ int compareLast()
             d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
     }
     if (d & kStructure)
-        return kRebuild;
+        return kRedraw;
     for (uint8_t i = 0; i < s_nranges; i++) {
         const uint32_t* p = (const uint32_t*)(rt_dirty + s_ranges[i].first);
         uint16_t k = s_ranges[i].n;
         for (; k >= 4; k -= 4, p += 4)
             if (p[0] | p[1] | p[2] | p[3])
-                return kRebuild;
+                return kRedraw;
         for (; k; k--)
             if (*p++)
-                return kRebuild;
+                return kRedraw;
     }
     if (pmDiffers(in) || colDiffers(in))
         d |= kColours;
-    return d ? kRecolour : kSame;
+    return d || s_sigDliIrq != g_presentDliIrq ? kRecolour : kSame;
 }
 
 // The marks of granules first to last (inclusive): whether any is set, or clear them.
@@ -1518,8 +1628,7 @@ Band s_hpBand[kMaxBands];       // its bands of HPOS and SIZE, in line order (pm
 uint16_t s_nhpBand;
 
 // The frame's bands split into the lists that read them: s_hpBand, s_pmBand and s_colBand,
-// each in line order (a band of a register no list reads in none; a colour band of the value
-// its register's band before it gave, which changes nothing, in none), again only when
+// each in line order (a band of a register no list reads in none), again only when
 // placeDlis filled the bands since (s_bandGen), the frame is walked, or main code wrote colours
 // in this frame or the last split's. s_colBand has main code's colour writes among the bands, a
 // band before main code's writes of its line. Counts, not pointer differences (a division by 3).
@@ -1540,30 +1649,17 @@ void splitBands()
     Band* pm = s_pmBand;
     Band* col = s_colBand;
     uint16_t nhp = 0, npm = 0, ncol = 0;
-    uint16_t last[kColourRegs];     // each colour register's last band's value, 0x100 for none
-    for (int k = 0; k < kColourRegs; k++)
-        last[k] = 0x100;
     for (const Band* b = s_band, *e = s_band + s_nband;; b++) {
         for (; w < we && (b == e || w->line < b->line); w++) {
-            uint8_t k = (uint8_t)(w->reg - kColpm0);
-            if (last[k] != w->value) {
-                last[k] = w->value;
-                col->line = w->line;
-                col->reg = w->reg;
-                col->value = w->value;
-                col++;
-                ncol++;
-            }
+            *col++ = {w->line, w->reg, w->value};
+            ncol++;
         }
         if (b == e)
             break;
         uint8_t r = b->reg, k = (uint8_t)(r - kColpm0);
         if (k < kColourRegs) {      // the colours first: most bands
-            if (last[k] != b->value) {
-                last[k] = b->value;
-                *col++ = *b;
-                ncol++;
-            }
+            *col++ = *b;
+            ncol++;
             if (r != kPrior)
                 continue;
         } else if (r < kPmRegs) {
@@ -2160,6 +2256,44 @@ int s_moves;            // the MOVEs since that WAIT
 
 #define MOVE(reg, v) (*s_cop++ = (uint16_t)(reg), *s_cop++ = (uint16_t)(v), s_moves++)
 
+// The source of a colour byte is a top register or a band value. Mode 2 merges the low
+// nibble of one with the high nibble of another. The slot is the MOVE's data word.
+struct ColourSlot {
+    uint16_t word, lo, hi;
+    uint8_t colour, line;                 // line 0: the top's initial colours
+};
+const int kColourSlots = 512;
+struct CopperTemplate {
+    ColourSlot colour[kColourSlots];
+    uint16_t pos[kMaxPos];
+    uint16_t delay[kPresentLines];
+    uint16_t positions[kMaxPos];
+    uint16_t bands[kMaxBands + kPresentColWrites];
+    uint8_t delays[kPresentLines], dlis[kPresentLines];
+    uint16_t ncolour, nband, care, top, ownGen, moves;
+    uint8_t npos, ndelay, ndli;
+    bool irq, on, fifth, valid;
+};
+CopperTemplate s_template;
+bool s_recordTemplate;
+uint16_t* s_copBase;
+
+#ifndef COPPER_TEMPLATE_OFF
+bool s_templateReady[kPresentLists];
+
+uint16_t colourBandKey(const Band& b)
+{
+    return (uint16_t)(b.line << 8 | b.reg | (b.reg == kPrior ? (b.value & 0x10) << 3 : 0));
+}
+
+uint16_t positionKey(const Pos& p) { return (uint16_t)(p.line << 8 | p.sprite); }
+#endif
+
+uint16_t spritePosition(const Pos& p)
+{
+    return (uint16_t)(g_presentTop << 8 | ((p.hstart >> 1) & 0xFF));
+}
+
 void countMoves()
 {
     if (s_copLine >= g_presentTop && s_moves > g_presentStats.lineMoves)
@@ -2183,7 +2317,18 @@ void waitLine(int s)
     s_moves = 0;
 }
 
-// the colour indexes' bytes (runtime.h, kPresentColours)
+// The Atari register of each colour index (runtime.h, kPresentColours). Mode 2 also takes
+// the hue from COLPF2, and missiles in fifth-player mode take all their bits from COLPF3.
+constexpr uint8_t colourReg(int index, bool fifth)
+{
+    const uint8_t reg[kPresentColours] = {kColbk, kColpf0, kColpf0 + 1, kColpf0 + 2, kColpf3,
+                                         kColpf0 + 1, kColpm0, kColpm0 + 1, kColpm0 + 2,
+                                         kColpm0 + 3, kColpm0, kColpm0 + 1, kColpm0 + 2,
+                                         kColpm0 + 2, kColpm0 + 3, kColpm0 + 3};
+    return fifth && (index == 10 || index == 11 || index == 13 || index == 14) ? kColpf3 : reg[index];
+}
+
+// the colour indexes' bytes (the full emitter, including its change suppression)
 constexpr void colourBytes(const uint8_t* regs, uint8_t* c)
 {
     c[0] = regs[kColbk];
@@ -2252,6 +2397,43 @@ void recordChange(int line)
     g_presentStats.changes++;
 }
 
+uint8_t colourSource(uint16_t source)
+{
+    return source < 0x50 ? s_in->top[source] : s_colBand[source - 0x50].value;
+}
+
+uint8_t slotColour(const ColourSlot& slot)
+{
+    uint8_t lo = colourSource(slot.lo);
+    return slot.lo == slot.hi ? lo : (uint8_t)((lo & 15) | (colourSource(slot.hi) & 0xF0));
+}
+
+// Reserve every MOVE the source registers can change, even if this frame has equal colours.
+// Overwritten writes on the same line give one source, the last write in the frame's order.
+void templateColours(int line, const uint16_t* source, bool fifth, uint16_t care)
+{
+    bool changed = line == 0;
+    if (care && line)
+        waitLine(line);
+    for (int i = 0; care; i++, care >>= 1) {
+        if (!(care & 1))
+            continue;
+        uint16_t lo = source[colourReg(i, fifth) - kColpm0];
+        uint16_t hi = i == 5 ? source[kColpf0 + 2 - kColpm0] : lo;
+        ColourSlot slot = {(uint16_t)(s_cop - s_copBase + 1), lo, hi, (uint8_t)i, (uint8_t)line};
+        if (s_template.ncolour < kColourSlots)
+            s_template.colour[s_template.ncolour++] = slot;
+        else
+            s_template.valid = false;
+        uint8_t value = slotColour(slot);
+        MOVE(kColor00 + 2 * kColourReg[i], kAtariPalette[value]);
+        changed |= s_col[i] != value;
+        s_col[i] = value;
+    }
+    if (changed)
+        recordChange(line ? line : kPresentFirst);
+}
+
 // the top's colours: every one, at the display's first WAIT
 void setAllColours(int line, const uint8_t* regs)
 {
@@ -2317,6 +2499,7 @@ const char* emitCopper(int list, bool on)
         s_listDli[list][k] = s_dliAt[k];
     s_listDlis[list] = s_sigReq;
     s_cop = g_present.copper[list];
+    s_copBase = s_cop;
     s_copEnd = s_cop + kPresentCopperWords - 2;
     s_copLine = -1;
     s_moves = 0;
@@ -2346,7 +2529,14 @@ const char* emitCopper(int list, bool on)
         MOVE(kSpr0pth + 4 * sp, a >> 16);
         MOVE(kSpr0pth + 4 * sp + 2, a);
     }
-    setAllColours(kPresentFirst, in.top);
+    uint16_t source[kColourRegs];
+    if (s_recordTemplate) {
+        for (int i = 0; i < kColourRegs; i++)
+            source[i] = (uint16_t)(kColpm0 + i);
+        s_template.ncolour = 0;
+        templateColours(0, source, in.top[kPrior] & 0x10, 0xFFFF);
+    } else
+        setAllColours(kPresentFirst, in.top);
     MOVE(kColor00 + 2 * 6, 0);
     MOVE(kColor00 + 2 * 7, 0);
     uint8_t regs[0x50];
@@ -2354,6 +2544,7 @@ const char* emitCopper(int list, bool on)
     // buildSprites split the bands: it runs before every emitCopper
     const Band* cb = s_colBand;
     const Band* ce = s_colBand + s_ncolBand;
+    uint16_t cbIndex = 0;
     // Each kind's next line: a delay change, a sprite's move, a colour change, a DLI. Each pass
     // takes the lowest and what is due there (at least one thing, so the passes end).
     uint8_t req = 0, j = 0, dk = 0, sk = 0;
@@ -2378,7 +2569,7 @@ const char* emitCopper(int list, bool on)
             waitLine(s);
             for (int p = 0; p < 3; p++) {
                 uint32_t a = planeAt(s - kPresentFirst, p);
-                if ((uint16_t)(a >> 16) != s_ptHigh[p]) {
+                if (s_recordTemplate || (uint16_t)(a >> 16) != s_ptHigh[p]) {
                     MOVE(kBpl1pth + 4 * p, a >> 16);
                     s_ptHigh[p] = (uint16_t)(a >> 16);
                 }
@@ -2389,6 +2580,8 @@ const char* emitCopper(int list, bool on)
         }
         if (nd == s) {
             waitLine(s);
+            if (s_recordTemplate)
+                s_template.delay[dk] = (uint16_t)(s_cop - s_copBase + 1);
             MOVE(kBplcon1, s_delay[s - kPresentFirst]);
             dk++;
             nd = dk < s_ndelay ? s_delayAt[dk] : kLast;
@@ -2396,18 +2589,28 @@ const char* emitCopper(int list, bool on)
         if (np == s) {
             for (; j < s_npos && s_pos[j].line == s; j++) {
                 waitLine(s);
-                MOVE(kSpr0pos + 8 * s_pos[j].sprite, (g_presentTop << 8) | ((s_pos[j].hstart >> 1) & 0xFF));
+                if (s_recordTemplate)
+                    s_template.pos[j] = (uint16_t)(s_cop - s_copBase + 1);
+                MOVE(kSpr0pos + 8 * s_pos[j].sprite, spritePosition(s_pos[j]));
             }
             np = j < s_npos ? s_pos[j].line : kLast;
         }
         if (nb == s) {
             uint16_t changed = 0;
-            for (; cb < ce && cb->line == s; cb++)
-                if (regs[cb->reg] != cb->value) {
+            for (; cb < ce && cb->line == s; cb++, cbIndex++) {
+                if (s_recordTemplate) {
+                    int r = cb->reg - kColpm0;
+                    source[r] = (uint16_t)(0x50 + cbIndex);
+                    regs[cb->reg] = cb->value;
+                    changed = (uint16_t)(changed | kRegColours.m[r]);
+                } else if (regs[cb->reg] != cb->value) {
                     regs[cb->reg] = cb->value;
                     changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);
                 }
-            if (changed)
+            }
+            if (s_recordTemplate)
+                templateColours(s, source, regs[kPrior] & 0x10, (uint16_t)(changed & s_care));
+            else if (changed)
                 setColours(s, regs, changed);
             nb = cb < ce ? cb->line : kLast;
         }
@@ -2430,6 +2633,111 @@ const char* emitCopper(int list, bool on)
     return 0;
 }
 
+#ifndef COPPER_TEMPLATE_OFF
+bool templateMatches(bool on)
+{
+    const CopperTemplate& t = s_template;
+    if (!t.valid || t.on != on || t.irq != g_presentDliIrq || t.top != g_presentTop ||
+        t.ownGen != s_ownGen || t.nband != s_ncolBand || t.care != s_care ||
+        t.npos != s_npos || t.ndelay != s_ndelay || t.ndli != s_sigReq ||
+        t.fifth != bool(s_in->top[kPrior] & 0x10))
+        return false;
+    for (uint16_t k = 0; k < t.nband; k++)
+        if (t.bands[k] != colourBandKey(s_colBand[k]))
+            return false;
+    for (uint8_t k = 0; k < t.npos; k++)
+        if (t.positions[k] != positionKey(s_pos[k]))
+            return false;
+    for (uint8_t k = 0; k < t.ndelay; k++)
+        if (t.delays[k] != s_delayAt[k])
+            return false;
+    for (uint8_t k = 0; k < t.ndli; k++)
+        if (t.dlis[k] != s_dliAt[k])
+            return false;
+    return true;
+}
+
+void keepTemplate(bool on)
+{
+    CopperTemplate& t = s_template;
+    t.on = on;
+    t.irq = g_presentDliIrq;
+    t.top = g_presentTop;
+    t.ownGen = s_ownGen;
+    t.nband = s_ncolBand;
+    t.care = s_care;
+    t.npos = s_npos;
+    t.ndelay = s_ndelay;
+    t.ndli = s_sigReq;
+    t.fifth = s_in->top[kPrior] & 0x10;
+    for (uint16_t k = 0; k < t.nband; k++)
+        t.bands[k] = colourBandKey(s_colBand[k]);
+    for (uint8_t k = 0; k < t.npos; k++)
+        t.positions[k] = positionKey(s_pos[k]);
+    for (uint8_t k = 0; k < t.ndelay; k++)
+        t.delays[k] = s_delayAt[k];
+    for (uint8_t k = 0; k < t.ndli; k++)
+        t.dlis[k] = s_dliAt[k];
+}
+
+__attribute__((noinline)) void patchCopper(int list)
+{
+    uint16_t* words = g_present.copper[list];
+    const CopperTemplate& t = s_template;
+    g_presentStats.changes = 0;
+    uint8_t line = 0;
+    bool changed = true;
+    for (const ColourSlot* s = t.colour, *e = s + t.ncolour; s < e; s++) {
+        if (s->line != line) {
+            if (changed)
+                recordChange(line ? line : kPresentFirst);
+            line = s->line;
+            changed = false;
+        }
+        uint8_t value = slotColour(*s);
+        words[s->word] = kAtariPalette[value];
+        changed |= s_col[s->colour] != value;
+        s_col[s->colour] = value;
+    }
+    if (changed)
+        recordChange(line ? line : kPresentFirst);
+    for (uint8_t k = 0; k < t.npos; k++)
+        words[t.pos[k]] = spritePosition(s_pos[k]);
+    for (uint8_t k = 0; k < t.ndelay; k++)
+        words[t.delay[k]] = s_delay[t.delays[k] - kPresentFirst];
+    g_presentStats.lineMoves = t.moves;
+    g_presentStats.dlis = s_sigReq;
+    g_presentStats.bands = s_nband;
+    g_presentStats.steps = s_in->nsteps;
+}
+#endif
+
+const char* buildCopper(int list, bool on)
+{
+#ifndef COPPER_TEMPLATE_OFF
+    if (!templateMatches(on)) {
+        for (int l = 0; l < kPresentLists; l++)
+            s_templateReady[l] = false;
+        keepTemplate(on);
+    }
+    if (s_templateReady[list]) {
+        patchCopper(list);
+        g_copperPatched++;
+        return 0;
+    }
+    s_recordTemplate = s_template.valid = true;
+    const char* why = emitCopper(list, on);
+    s_recordTemplate = false;
+    if (!why && s_template.valid) {
+        s_templateReady[list] = true;
+        s_template.moves = g_presentStats.lineMoves;
+        return 0;
+    }
+    s_template.valid = false;
+#endif
+    return emitCopper(list, on);
+}
+
 // ---- the frame's input, as it is collected ----------------------------------------------------
 // The registers a DLI's jumps carry: those the presenter reads (presented()), but for HPOS and
 // SIZE, which main code's writes carry with their lines; a list, which each DLI's start checks.
@@ -2447,7 +2755,8 @@ inline bool noted(uint8_t kind, uint8_t reg)
     return kind == kStepWrite && reg <= 12;
 }
 
-void addStep(PresentInput& c, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles)
+__attribute__((always_inline)) inline void addStep(PresentInput& c, uint8_t kind, uint8_t reg,
+                                                   uint8_t value, uint8_t cycles)
 {
     if (c.nsteps == kPresentDliSteps) {
         c.stepOver = 1;
@@ -2528,6 +2837,29 @@ void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8
     c.at = (uint16_t)(c.at + cycles);
     if (kind == kStepWrite)
         c.regs[reg] = value;
+}
+
+void presentDliPokes(const DliPoke* p, const DliPoke* end)
+{
+    PresentInput& c = presentCollecting();
+    if (c.dlis >= kPresentMaxDli)
+        return;
+    uint16_t at = c.at;
+    for (; p < end; p++) {
+        uint8_t reg = p->reg & 0x7F;
+        uint8_t cycles = (p->reg & 0x80) ? 5 : 4;
+        while (p->end > at + cycles) {
+            uint16_t gap = (uint16_t)(p->end - at - cycles);
+            uint8_t run = gap > 255 ? (uint8_t)255 : (uint8_t)gap;
+            addStep(c, kStepRun, 0, 0, run);
+            at = (uint16_t)(at + run);
+        }
+        addStep(c, reg == kWsync ? kStepWsync : kStepWrite, reg, p->value, cycles);
+        at = (uint16_t)(at + cycles);
+        if (reg != kWsync)
+            c.regs[reg] = p->value;
+    }
+    c.at = at;
 }
 
 extern "C" void rt_present_dli_w(uint32_t end, uint32_t w)
@@ -2895,7 +3227,7 @@ const char* build(int list)
         // frame built's, and that frame passed it
         const char* why = buildSprites(list);
         if (!why)
-            why = emitCopper(list, on);
+            why = buildCopper(list, on);
         if (why) {
             s_sigValid = false;
             return why;
@@ -2908,8 +3240,6 @@ const char* build(int list)
     }
     s_sigValid = false;
     s_splitGen = 0;     // a walked frame splits its bands anew (s_bandGen is never 0)
-    s_nruns = 0;
-    s_sigDlLen = 0;
     s_sigOver = false;
     s_nranges = 0;
     s_rangesOver = false;
@@ -2918,9 +3248,15 @@ const char* build(int list)
     s_npend = 0;
     if (on && (dmactl & 0x03) != 2)
         return "the presenter: a playfield width other than normal (DMACTL bits 0-1)";
-    const char* why = walkList(regs, on);
-    if (!why)
-        why = placeDlis(*s_in, s_band, s_nband);
+    const char* why = 0;
+    if (same == kRebuild) {
+        s_nruns = 0;
+        s_sigDlLen = 0;
+        s_template.valid = false;
+        why = walkList(regs, on);
+        if (!why)
+            why = placeDlis(*s_in, s_band, s_nband);
+    }
     if (!why)
         why = checkBands(regs, s_band, s_nband);
     if (!why)
@@ -2928,7 +3264,7 @@ const char* build(int list)
     if (!why)
         why = buildSprites(list);
     if (!why)
-        why = emitCopper(list, on);
+        why = buildCopper(list, on);
     if (why)
         return why;
     keepBuilt(*s_in);
@@ -2966,6 +3302,8 @@ const char* build(int list)
     }
     const uint8_t* top = s_in->top;
     s_sigDlist = (uint16_t)(top[kDlistl] | top[kDlisth] << 8);
+    if (same == kRebuild)
+        keepDlist();
     s_sigValid = !s_sigOver;
     g_presentStats.built = 1;
     g_presentStats.frames++;

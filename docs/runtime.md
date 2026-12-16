@@ -380,11 +380,20 @@ only if NMIEN enables DLIs when it is evaluated, with VDSLST's handler then; a V
 translated handler stops. `rt_dli_eval_call` runs the handler with constants: A, X and Y 0, N
 set, V, D and C clear, Z set, I set, `a4` 3 bytes below main code's S as last seen
 (`rt_main_a4`: at the VBI and at main code's collision and PM accesses),
-`a5` 0 for its timed writes' count (T16 point 8), and `a2` the log. Around it, the frame's
+`a5` 0 for its timed writes' count (T16 point 8), and `a2` the log or the Copper generator's
+timed-store stream. Around it, the frame's
 registers are taken if not yet (`rt_present_top`), the registers changed outside DLIs since the
 last become the DLI's jumps (`presentDliBegin`), and the DLI's steps are closed
 (`rt_present_dli`). RANDOM in a handler is on the guest clock; VCOUNT, and WSYNC other than by
 its timed entry, are loud stops.
+
+**The Copper generators** (T17 point 6). On the direct display path, the bounded handlers in
+`dli_poke_table` use their second lowering. Each store appends its end cycle, latch index and
+byte through `a2`, with bit 7 of the index marking an indexed store. It also writes the latch,
+except for WSYNC. `presentDliPokes` puts those values in the collecting frame's step slots,
+with their runs and collision notes, from the same read instant and handler stores as the
+full recorder. The title's `$5ABA` and the love screen's `$49F4` qualify. The replay path
+serves the other handlers and machines with fast memory.
 
 **The keeps** (T17 point 4, `keep.cpp`). The translator's tables `keep_read_ranges` (the
 DLIs' read set) and `keep_screen_ranges` (the screen) mark a bitmap, `rt_keep_map`, at
@@ -709,16 +718,14 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   the handler starts at cycle 32 (`kPresentDliX0`) and counts base cycles. The writes become bands: (line, register, value), in line order, the frame's
   registers by line for the copper, the sprites, the walk and the collision model.
   `placeDlis` keeps each DLI's bands, one cache for the frame presented and one for the
-  collision model's: a DLI whose steps, first cycle, and DMACTL and HSCROL on entry are the
-  same as its index's the last time, over the same walk (its lines' instructions and fetches,
-  and the DLIs' lines), takes them again untimed; a DLI that fills other slots than its index's
-  last drops the entries it overlaps. The bands depend on the walk, DMACTL and HSCROL at the
-  top, and each DLI's first cycle and steps, not on the steps' slots: a call whose walk, top
-  and DLIs (their first slots too, each DLI's after the one before's, as the frame appends
-  them) are the last call's leaves that call's bands as they are, comparing the steps from the
-  first DLI's slot to the last one's end with the last call's as one block of longs, as only
-  `placeDlis` writes the bands and a call that stops records none. The report counts the DLIs placed and kept and the calls that left
-  the bands (`placed`, `placed-kept`, `placed-frames`); `PLACE_CACHE_OFF` builds it without. Main code's
+  collision model's. A DLI's first cycle, the kinds, registers and cycles in its steps, and
+  the DMACTL and HSCROL values match the last placement at its index over the same walk. The
+  cache then reads the new values at each band's source step. It keeps the whole frame's sorted
+  bands when all its DLIs match that structure. An exact repeat compares the step block as longs
+  and leaves all the bands as they are. A DLI that fills other slots than its index's last drops
+  the entries it overlaps. A call that stops records no frame. The report counts the DLIs
+  placed and kept and the calls that left the bands (`placed`, `placed-kept`, `placed-frames`).
+  `PLACE_CACHE_OFF` disables reuse. Main code's
   writes on lines 248–261 come after the VBI that starts
   the frame. They show from the display's first line while nothing shows that the display has
   begun, that is, no DLI and no main-code write on lines 0–247 since the VBI. Once something
@@ -738,33 +745,35 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   into the colour bands in line order, a band before main code's writes of its line, and a frame
   whose colour writes differ from the last built's is recoloured. The interrupts' colour writes
   only latch. More than 512 a frame is a stop.
-- **Three tiers:** a frame whose registers, display list, HPOS and SIZE writes, colour writes
+- A frame whose registers, display list, HPOS and SIZE writes, colour writes
   and marks
   (the granules `$1460–$14FF`, players' and missiles' memory `$A300–$A7FF`, included) are the same as the
   last built builds nothing; one whose colours alone, or players and missiles, differ builds the
-  copper list and the sprites alone; any other is walked. The DLIs' bands are compared with the
+  copper and the sprites alone. Marks on screen memory or a structural band change run the
+  pixel walk over the already fetched display list. A different DLIST, a change of its bytes,
+  or a change in the structural top registers walks the display list again. Known display-list
+  ranges use the store marks (T9). The DLIs' bands are compared with the
   last frame built's as longs first, and only bands that differ are told apart, structure from
   colours (`bandDiff`, in one pass when both have the same lines and registers band for band);
   the bands `placeDlis` left as they were since they last matched are not
   compared. The second tier skips the bands' checks (a GTIA mode, CHACTL's reflection, DMACTL's
   playfield bits in a DLI): their registers are structural, so their bands and the top are the
   last frame built's, which passed them.
-- **The copper list:** the display's set-up, the sprites' pointers before line 25, and the top's
+- **The Copper template:** the display's set-up, the sprites' pointers before line 25, and the top's
   16 colours; then down the display, at each line in order, BPLCON1 where the slots' delay
   changes (the walk lists those lines), the SPRxPOS moves from it, the colours the bands give
   it, and at a DLI's scanline a WAIT and the copper
   interrupt (`MOVE INTREQ,#$8010`), as ANTIC raises the NMI at the last line of the
-  instruction. A line moves only the colours that changed and that the playfield or a sprite
-  with data uses, and a line whose bands change none of COLPM0 to PRIOR (`$12`–`$1B`, the
-  registers the colours come from) is not compared; a line that changes some compares only
-  the colours those registers give (`kRegColours`, derived from `colourBytes` itself). The
-  bands are split once into the lists that read them, HPOS and SIZE's, DMACTL, GRACTL, PMBASE
-  and PRIOR's, and the colours' without a band that repeats its register's value
-  (`splitBands`), and split again only when `placeDlis` fills them anew, the frame is
-  walked, or main code wrote colours in the frame or the last split's. A MOVE takes 4 colour clocks, and about 13 fit between the WAIT and the
-  window's first pixel (INFERRED; the checks print the most, 8). Three lists, each with its
-  planes and sprite blocks: a frame is built into the one the copper neither runs nor ran before
-  the last change, and shows from the next vertical blank (COP1LC).
+  instruction. A template reserves the MOVEs a line's writes can affect for the playfield and
+  the sprites in use. Its sources are top registers and colour bands in line order, including
+  both nibbles of mode 2's mixed colour. Equal values still have slots, so their next change
+  can use the same list. SPRxPOS and BPLCON1 have slots at their respective moves. Plane
+  pointers are fixed for a buffer while its own-plane layout holds. `splitBands` also feeds
+  HPOS and SIZE to the PM segments and DMACTL, GRACTL, PMBASE and PRIOR to the sprite builder.
+  Each of the three lists receives the template on its first build with the current layout.
+  Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
+  The Copper's running list and its pending list retain their contents during a build.
+  `COPPER_TEMPLATE_OFF` uses full emission with per-line suppression of equal values.
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next
@@ -889,6 +898,11 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    a DLI's key, the overlapped entries kept, the exit's DMACTL and HSCROL not restored, a DLI's
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
+   `tests/copper_template_diff.py` decodes all three lists, on both plane paths, against full
+   emission. Its controls plant an offset error, a wrong mixed colour, a stale SPRxPOS or
+   BPLCON1 value, and a missed display-list mark. `make test-blocks` checks the generators' timed-store stream,
+   latch, registers and guest stores against the original handler on the 6502 core, with a
+   one-cycle timing plant.
 6. Sixty-seven plants, each of which must fail: the kept screen bytes not read, and not marked
    again where memory differs, a screen store's keep of lines not yet fetched, a byte's unkept
    line not found (`presentScreenShown`); a list's planes left stale by another list's
@@ -1266,13 +1280,9 @@ on its own gdb port, and then `tools/amiga_input_check.py`:
    gives the alley's passes and `$66BA` calls a frame over its alley frames, play to pause; the
    keys run's `rate` line gives the target's over the real time's NTSC frames. The alley must
    drop no cycles (the load under 100%), the passes come within 5% and the `$66BA` calls within
-   15%. MEASURED over 204 frames on both, two runs of one build: no cycle dropped, 21.31 and
-   21.53 passes a frame against 20.84 (+2.3%, +3.3%), 0.87 and 0.85 `$66BA` calls against 1.08
-   (−19.4%, −21.2%), a fail (item 25); 1.04 (−4.0%) on the build before O19's planes, 0.83 on
-   the builds between the shared FS-UAE and Unicorn rebuilds of 2026-12-08 and 09 and the OS
-   VBI's inline accesses. The calls follow where in a frame the delay loop reads
-   VCOUNT `$41`, and the target's VCOUNT phase is not the Atari's (T16 point 4; INFERRED as the
-   cause). The plant scales the passes by 1.1 and fails.
+   15%. MEASURED over 204 frames on both: no cycle dropped, 21.61 passes a frame against
+   20.84 (+3.7%), and 0.98 `$66BA` calls against 1.08 (−9.4%). The plant scales the passes by
+   1.1 and fails.
 
 The rooms' pacing is not in it: the random tapes' input is open loop, and on the target, whose
 RANDOM follows its own timing, the game takes another course and reaches no room (MEASURED:
@@ -1313,19 +1323,16 @@ guest's memory between frames does not change the course).
 
 1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
    program's failure, a goal missed with neither the driver's, its record saying where.
-   MEASURED: room 4, Oops!, a life lost, game over and the title again at the 557th, 828th,
-   2,191st, 4,293rd and 4,428th vertical blanks.
+   MEASURED: room 4, Oops!, a life lost, game over and the title again at the 557th, 1,084th,
+   1,592nd, 6,851st and 6,991st vertical blanks.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
-   real time) and the cycles dropped, which must be none. MEASURED: ahead at 88.7% of the
-   alley's waits, 93.5% of the rooms' and 2.5% of the title's: the title's skip runs its idle
-   passes only up to real time, so its waits find guest time at real time. The alley dropped
-   143 cycles in one frame and 16,861 in another 25 frames later, the driver's 2,065th and
-   2,090th, after the first life lost, the cat back on the ground walking at x 193–209, and
-   nowhere else (the driver logs the alley's dropped cycles at every frame), so the speed
-   verdict fails: item 25.
+   real time) and the cycles dropped, which must be none. MEASURED: ahead at 87.8% of the
+   alley's waits, 93.5% of the rooms' and 2.5% of the title's, with zero cycles dropped.
+   The title's skip runs its idle passes up to real time, so its waits find guest time at
+   real time.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the alley 20.59 over 3,764 frames, room 4 17.13 over 254;
-   the reference's rooms 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
+   beside the reference's. MEASURED: the alley 20.39 over 6,069 frames and room 4 17.46 over
+   511. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
    budget`). The rooms' work differs by room and by what happens in them, so these are not a
    matched workload and carry no tolerance; the alley's matched figure is `make test-input`'s.
    The route has no fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a

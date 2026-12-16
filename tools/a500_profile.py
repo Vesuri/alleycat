@@ -414,7 +414,7 @@ def progress(red: Profile, m: dict) -> list[str]:
     """The guest's passes and attract steps in the window, and the frames: the vertical blanks
     the delivery served (rt_vbi_service), the frames handed to the presenter (presentSwap), those
     dropped by a VBI that came while the presenter ran (presentRestart's calls less the swaps',
-    which call it too), and the copper lists built (emitCopper)."""
+    which call it too), and the copper lists built (emitCopper) and patched (patchCopper)."""
     n = max(1, len(red.fields))
     at = {nm: a + m["base"] for a, nm, _ in m["syms"]}
 
@@ -435,6 +435,8 @@ def progress(red: Profile, m: dict) -> list[str]:
     out.append(f"  frames: {v} vertical blanks served, {s} presented, "
                f"{entries('_Z14presentRestartv') - s} dropped, "
                f"{entries('_ZN12_GLOBAL__N_1L10emitCopperEib')} copper lists built")
+    if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
+        out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out
 
 

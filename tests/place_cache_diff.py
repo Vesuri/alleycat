@@ -87,6 +87,8 @@ PLANTS = {
     "frame-steps": ("if (*now++ != *was++)", "if (*now++ != *was++ && false)"),
     "frame-span": ("(int16_t)(end - lo); --i >= 0;)", "(int16_t)(end - lo); --i > 0;)"),
 }
+# Both exact reuse and reuse of timing alone rely on these keys and the DMA state.
+TWO_SITES = {"walk", "first", "x0", "entry", "out-state", "frame-walk", "frame-ndli", "frame-entry"}
 
 
 def build(src: Path, out: Path, *defines: str) -> None:
@@ -291,7 +293,8 @@ def main(argv=None) -> int:
         if a.plant:
             old, new = PLANTS[a.plant]
             s = PRESENT.read_text()
-            if s.count(old) != 1:
+            expected = 2 if a.plant in TWO_SITES else 1
+            if s.count(old) != expected:
                 raise SystemExit(f"place-cache: FAIL the plant's text occurs {s.count(old)} times")
             src = td / "present.cpp"
             src.write_text(s.replace(old, new))

@@ -506,6 +506,7 @@ struct PresentStats {
     uint32_t placedFrames;          // the placements whose frame was the last's: its bands left
 };
 extern PresentStats g_presentStats;
+extern uint32_t g_copperPatched;
 // The last frame's colour changes, as the copper list makes them: from Atari scanline `line`
 // on, the colour bytes of the six indexes (for the checks).
 struct PresentChange {
@@ -539,6 +540,12 @@ extern "C" void rt_present_dli_begin();
 // A step of the running DLI's handler, `at` cycles after its start (a gap since the last step
 // becomes a run).
 void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles);
+// One timed write emitted by the template generator. Bit 7 of reg marks an indexed store.
+struct DliPoke {
+    uint16_t end;
+    uint8_t reg, value;
+};
+void presentDliPokes(const DliPoke* p, const DliPoke* end);
 // A timed write in a DLI's handler (entries.s): `end` the handler's cycles at the instruction's
 // end; `w` its cycles << 16 | the latch's index << 8 | the value, index $4A for WSYNC.
 extern "C" void rt_present_dli_w(uint32_t end, uint32_t w);

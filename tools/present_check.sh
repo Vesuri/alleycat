@@ -15,7 +15,7 @@
 #     (T17 point 5), and its plants; tests/dli_run_diff.py: entries.s's rt_dli_run, the DLIs that
 #     replay in a run, against dliEvalTo's path, and its plants; tests/col_entry_diff.py: entries.s's
 #     colour entries (COLLATCH), main code's colour writes, against their contract, and its
-#     plants; tests/place_cache_diff.py:
+#     plants; tests/copper_template_diff.py and tests/place_cache_diff.py:
 #     placeDlis' cache of the DLIs' bands against present.cpp built without it (PLACE_CACHE_OFF),
 #     and its plants.
 #  5. The plants: present.cpp with one deliberate error each; each must fail somewhere. A plant's
@@ -34,7 +34,7 @@ bad() { fail=1; echo "present: FAIL $1"; }
 
 build() { # build OUT SOURCE
 	clang++ -std=c++17 -O1 -Wall -Wextra -Werror -shared -fPIC -include stdint.h \
-		-Isrc/runtime "$2" tests/present_shim.cpp -o "$1"
+		-Isrc/runtime "$2" tests/present_shim.cpp -o "$1" "${@:3}"
 }
 build build/present/libpresent.dylib src/runtime/present.cpp ||
 	{ echo "present: FAIL building the host library"; exit 1; }
@@ -121,6 +121,8 @@ diff_run() {
 	shift 2
 	if [ $# -gt 0 ]; then
 		: > "$log"
+		# This plant changes only the copy path, which the last two fixtures exercise.
+		[ "$name" != plant-copy-all ] || k=$((checks - 2))
 		while [ $k -lt $checks ]; do
 			if run_check $k "$lib" "$@" >> "$log" 2>&1; then return 0; fi
 			k=$((k + 1))
@@ -235,19 +237,26 @@ for p in walk first steps x0 entry overlap out-state merge frame-walk frame-ndli
 	job place-cache-$p place_plant $p
 done
 
-# plant NAME OLD NEW: present.cpp with OLD (which must occur once) replaced by NEW must fail.
+job copper-template case_run copper-template "the Copper template against full emission" \
+	tests/copper_template_diff.py --tmp "$out"
+for p in offset mixed position delay dlist-mark; do
+	job copper-template-$p case_run "copper-template-$p" "Copper template plant $p fails" \
+		tests/copper_template_diff.py --tmp "$out" --plant "$p" --expect-fail
+done
+
+# plant NAME OLD NEW [DEFINES [SITES]]: replace OLD at SITES occurrences in present.cpp.
 plant_run() {
 	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib"
-	if ! python3 - "$2" "$3" src/runtime/present.cpp "$src" <<'PY'
+	if ! python3 - "$2" "$3" src/runtime/present.cpp "$src" "${5:-1}" <<'PY'
 import sys
-old, new, src, dst = sys.argv[1:]
+old, new, src, dst, sites = sys.argv[1:]
 s = open(src).read()
-if s.count(old) != 1:
+if s.count(old) != int(sites):
     sys.exit(f"the plant's text occurs {s.count(old)} times")
 open(dst, "w").write(s.replace(old, new))
 PY
-	then bad "plant $1: its text is not in present.cpp once"; return; fi
-	build "$lib" "$src" || { bad "plant $1 does not build"; return; }
+	then bad "plant $1: expected ${5:-1} site(s) in present.cpp"; return; fi
+	build "$lib" "$src" ${4:+"$4"} || { bad "plant $1 does not build"; return; }
 	if diff_run "plant-$1" "$lib" --expect-fail; then
 		ok "plant $1 fails ($(grep -h -m1 'the plant fails' "$out/plant-$1.log" | sed 's/.*: //; s/)$//'))"
 	else
@@ -270,21 +279,25 @@ plant screen-shown 'if (!(r.in == &c && r.frame == c.frame))
             return true;' 'if (false && !(r.in == &c && r.frame == c.frame))
             return true;'
 plant mode2-glyph 'p1[b] = (uint8_t)~g;' 'p1[b] = g;'
-plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (uint8_t)((c[2] & 0xF0) | (c[3] & 0x0F));'
+plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (uint8_t)((c[2] & 0xF0) | (c[3] & 0x0F));' -DCOPPER_TEMPLATE_OFF
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'
 plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
-plant recolour 'return d ? kRecolour : kSame;' 'return d ? kRebuild : kSame;'
+plant recolour 'return d || s_sigDliIrq != g_presentDliIrq ? kRecolour : kSame;' 'return d || s_sigDliIrq != g_presentDliIrq ? kRebuild : kSame;'
 plant band-colours 'int nb = cb < ce ? cb->line : kLast;' 'int nb = kLast;'
-plant band-same 'if (regs[cb->reg] != cb->value) {' 'if (regs[cb->reg] == cb->value) {'
+plant band-same 'if (regs[cb->reg] != cb->value) {' 'if (regs[cb->reg] == cb->value) {' -DCOPPER_TEMPLATE_OFF
 plant split-gen 'if (s_splitGen == s_bandGen && s_splitN == s_nband' 'if (s_splitGen != 0 && s_splitN == s_nband'
-plant split-repeat 'if (last[k] != b->value) {' 'if (last[k] == b->value) {'
-plant colour-care 'for (uint16_t care = (uint16_t)(s_care & changed); care;' 'for (uint16_t care = (uint16_t)(s_care & changed & 0xFFFE); care;'
-plant reg-colours 'changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);' 'changed = (uint16_t)(changed | (kRegColours.m[cb->reg - kColpm0] & 0x003F));'
+plant split-repeat '*col++ = *b;
+            ncol++;' 'if (col == s_colBand || (col - 1)->reg != b->reg) {
+                *col++ = *b;
+                ncol++;
+            }'
+plant colour-care 'for (uint16_t care = (uint16_t)(s_care & changed); care;' 'for (uint16_t care = (uint16_t)(s_care & changed & 0xFFFE); care;' -DCOPPER_TEMPLATE_OFF
+plant reg-colours 'changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);' 'changed = (uint16_t)(changed | (kRegColours.m[cb->reg - kColpm0] & 0x003F));' -DCOPPER_TEMPLATE_OFF
 plant reg-fifth 'for (int f = 0; f < 2; f++)' 'for (int f = 0; f < 1; f++)'
 plant same-bands 'if (sameBands())
             s_keepGen = s_bandGen;' 'if (sameBands() || true)
             s_keepGen = s_bandGen;'
-plant band-gen 's_bandGen++;' ';'
+plant band-gen 's_bandGen++;' ';' '' 2
 plant same-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
         if (*a++ != *b++)' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)
         if (*a++ != *b++)'
@@ -295,7 +308,7 @@ plant convert-first 'for (uint8_t i = 0; i < n && !s_abort; i++)' 'for (uint8_t 
 # players and missiles
 plant pm-hstart 'const int kHstart = 40;' 'const int kHstart = 42;'
 plant pm-colour 'kPlayerColour[4] = {1, 2, 1, 2};' 'kPlayerColour[4] = {2, 1, 2, 1};'
-plant pm-fifth 'bool fifth = regs[kPrior] & 0x10;' 'bool fifth = false;'
+plant pm-fifth 'bool fifth = regs[kPrior] & 0x10;' 'bool fifth = false;' -DCOPPER_TEMPLATE_OFF
 plant pm-missile-bits '((d & 2) ? ones << (16 - px) : 0)' '((d & 1) ? ones << (16 - px) : 0)'
 plant pm-scan-missiles 'if (!(g0 | g1 | g2 | g3 | m)) {' 'if (!(g0 | g1 | g2 | g3)) {'
 plant pm-double-half 'put(4, 3, (uint16_t)(c.ph[2] + 16), s_quad[g2 & 15]);' 'put(4, 3, (uint16_t)(c.ph[2] + 18), s_quad[g2 & 15]);'

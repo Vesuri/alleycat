@@ -45,6 +45,8 @@ LOGGED_RMW = ("INC", "DEC", "ASL", "LSR", "ROL", "ROR")
 # T17 point 4: the screen ranges whose stores the presenter keeps as of their rows' fetch
 SCREEN_RANGES = tuple((image.addr(r["first"]), image.addr(r["last"]))
                       for r in image.rows("display.csv") if r["kind"] == "screen")
+DLIST_RANGES = tuple((image.addr(r["first"]), image.addr(r["last"]))
+                     for r in image.rows("display.csv") if r["kind"] == "dlist")
 
 
 def ranges_of(addrs: set[int]) -> list[tuple[int, int]]:
@@ -256,6 +258,7 @@ class Program:
         # T17 point 5: each DLI handler's log bound (0: not cacheable), and the code that logs;
         # the game image's only, as the runtime evaluates those (dli_eval_table)
         self.dli_log = {n: self.dli_cacheable(n) if n == "game" else {} for n in image.IMAGES}
+        self.poke_entries, self.poke_code = self.dli_pokes()
         # T17 point 4: the DLIs' read set, and the bytes main code's stores keep (it and the
         # screen ranges), the game image's only
         self.dli_reads = set().union(*[
@@ -455,19 +458,56 @@ class Program:
                     self.dli_random[(n, a)] = form
         return out
 
-    def unit(self, n: str) -> Unit:
+    def dli_pokes(self) -> tuple[set[int], set[int]]:
+        """Handlers whose timed stores can use a bounded stream without an access log."""
+        n = "game"
+        g = self.cfgs[n]
+        entries, code = set(), set()
+        indexed = ("abx", "aby", "zpx", "zpy")
+
+        def access(i, ea, rw):
+            dli_store(i, ea, rw)
+            if rw == "r" and i.mode in indexed:
+                mask = 0xFF if i.mode in ("zpx", "zpy") else 0xFFFF
+                if ea is None or ((ea - i.operand) & mask) >= DLI_INDEX_MAX:
+                    raise dlipath.Unbounded("indexed read outside the proved keeps")
+            if ea is None or not chips.in_chips(ea):
+                return None
+            if rw != "w" or chip_entry(ea, rw) not in chips.DLI_TIMED or \
+                    (i.mode in indexed and ea >> 8 != 0xD0):
+                raise dlipath.Unbounded("chip access outside the Copper store stream")
+            return None
+
+        def cost(i):
+            return int(i.mnem in ("STA", "STX", "STY") and chips.in_chips(i.operand))
+
+        for h, log_bound in self.dli_log[n].items():
+            if not log_bound:
+                continue
+            closure = flow.closure(self.p[n], [h])
+            try:
+                bound = dlipath.bound(g.insns, h, cost, access)
+            except dlipath.Unbounded:
+                continue
+            if 0 < bound <= DLI_LOG_MAX:
+                entries.add(h)
+                code.update(closure)
+        return entries, code
+
+    def unit(self, n: str, poke: bool = False) -> Unit:
         g = self.cfgs[n]
         ins = g.insns
         u = Unit(n)
         self.far_labels, self.widened = [], 0
         lead = self.leaders(n)
-        order = sorted(set(ins) | set(g.stops))
+        order = sorted(self.poke_code if poke else set(ins) | set(g.stops))
+        prefix = "poke_" if poke else ""
         cold: list[str] = []
         fs: State | None = None
         prev_falls_to: int | None = None
         out = u.lines
         for k, a in enumerate(order):
-            lab = label(n, a)
+            lab = prefix + label(n, a)
             nxt_emitted = order[k + 1] if k + 1 < len(order) else None
             if a in g.stops:
                 out += [f"{lab}:", f"\tmove.w\t#${a:x},d7", "\tjmp\trt_stop_site"]
@@ -505,6 +545,10 @@ class Program:
             for depth in ((0, 2) if self.copies(n, a) else (None,)):
                 dl = lab if depth != 2 else lab + "_d2"
                 c = self.ctx(n, a, dl, depth)
+                if poke:
+                    c.log = False
+                    c.poke = self.clock[n].remaining.get(a)
+                    c.target = lambda t: (prefix + label(n, t), self.tracked(n, t))
                 try:
                     lw = L.lower(i, c, fs if depth != 2 else State.canonical(self.tracked(n, a)))
                 except L.LowerError as e:
@@ -516,9 +560,10 @@ class Program:
                     raise EmitError(f"{n} ${a:04X}: a DLI's store through a pointer that may "
                                     f"reach the chips, which the presenter does not place (T16)")
                 lw.cold += hook
-                lw.out, tr = self.wide(n, a, lw.out)
-                lw.cold, tr2 = self.wide(n, a, lw.cold)
-                lw.cold += tr + tr2
+                if not poke:
+                    lw.out, tr = self.wide(n, a, lw.out)
+                    lw.cold, tr2 = self.wide(n, a, lw.cold)
+                    lw.cold += tr + tr2
                 out.append(f"{dl}:\t\t\t\t; {i.text()}")
                 out += lw.out
                 u.main.setdefault(a, []).extend(lw.out)
@@ -563,7 +608,8 @@ class Program:
                         u.fall_cost(lines)
                         continue
                 if nxt_emitted != nxt:
-                    lines = self.wide(n, a, [f"\tbra.w\t{label(n, nxt)}"])[0]
+                    branch = [f"\tbra.w\t{prefix}{label(n, nxt)}"]
+                    lines = branch if poke else self.wide(n, a, branch)[0]
                     out += lines
                     u.fall_cost(lines)
                 else:
@@ -728,14 +774,18 @@ class Program:
         """The sections are the linker's standard names, so the Amiga link merges them into its
         own .text, .data and .bss, the three a debugger relocates (docs/amiga-build.md)."""
         refs = set(RUNTIME) | set(self.os.values()) | set(chips.all_entries()) | set(H.ENTRIES)
+        if self.poke_entries:
+            refs.add("rt_chip_latch")
         out = ["; the assembly root (docs/translator-design.md T3)", ""]
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
-        out += ["\txdef\tdli_eval_table,dli_eval_count", ""]
+        out += ["\txdef\tdli_eval_table,dli_eval_count,dli_poke_table", ""]
+        out += ["\txdef\tdlist_mark_ranges,dlist_mark_count", ""]
         out += ["\txdef\tkeep_read_ranges,keep_read_count,keep_screen_ranges,keep_screen_count",
                 ""]
         out += ["\tsection\t.text,code", "\tinclude\t\"support.s\""]
         out += [f"\tinclude\t\"{n}.s\"" for n in image.IMAGES]
+        out += self.unit("game", poke=True).lines
         out += ["", "\tsection\t.bss,bss", "G_V:\tds.b\t1", "G_D:\tds.b\t1", "G_I:\tds.b\t1",
                 "\teven", f"rt_dirty:\tds.b\t${0x10000 >> L.MARK_SHIFT:x}", "",
                 "\tsection\t.data,data", "; guest address, image (0 boot, 1 game), label",
@@ -758,6 +808,9 @@ class Program:
                 "dli_eval_table:"]
         out += [f"\tdc.w\t${a:04x},{self.dli_log['game'][a]}" for a in ev]
         out += [f"dli_eval_count:\tdc.w\t{len(ev)}"]
+        out += ["\teven", "dli_poke_table:"]
+        out += [f"\tdc.l\t{'poke_' + label('game', a) if a in self.poke_entries else '0'}"
+                for a in ev]
         # T17 point 4: the DLIs' read set and the screen ranges, each range first and last
         reads = ranges_of(self.dli_reads)
         out += ["", "; the DLIs' read set and the screen ranges, whose stores by main code the",
@@ -766,6 +819,9 @@ class Program:
         out += [f"keep_read_count:\tdc.w\t{len(reads)}", "keep_screen_ranges:"]
         out += [f"\tdc.w\t${a:04x},${b:04x}" for a, b in SCREEN_RANGES]
         out += [f"keep_screen_count:\tdc.w\t{len(SCREEN_RANGES)}"]
+        out += ["dlist_mark_ranges:"]
+        out += [f"\tdc.w\t${a:04x},${b:04x}" for a, b in DLIST_RANGES]
+        out += [f"dlist_mark_count:\tdc.w\t{len(DLIST_RANGES)}"]
         return out
 
     def dli_evaluable(self, units: dict[str, Unit]) -> list[int]:

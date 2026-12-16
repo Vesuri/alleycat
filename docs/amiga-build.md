@@ -126,7 +126,7 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   The report lists the surfaces' cycles a field, the guest's progress (the passes at
   `reference/budget.tsv`'s pass heads, the title's attract steps at `$577D`) and the frames (the
   vertical blanks served, the frames presented, those dropped while the presenter ran and the
-  copper lists built), and the functions by self cycles, with their entries a field.
+  copper lists built or patched), and the functions by self cycles, with their entries a field.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18

@@ -29,6 +29,9 @@ KeepStats g_keepStats = {};
 void keepDone(uint16_t) {}
 
 extern "C" {
+// The test's synthetic display-list range. Other fixtures compare their fetched bytes.
+extern const uint16_t dlist_mark_ranges[][2] = {{0x9000, 0x907F}};
+extern const uint16_t dlist_mark_count = 1;
 // the stand-in chip addresses
 // the lists' own planes, and the planes the conversions write. The direct path (O19): the first
 // list's own in another 64K page than theirs (the copper sets the pointers' high words where they
@@ -193,6 +196,7 @@ const uint8_t* present_planes(int list) { return s_listPlanes[list]; }
 const uint8_t* present_converted() { return s_planes; }
 const uint16_t* present_copper(int list) { return s_copper[list]; }
 const uint16_t* present_sprites(int list) { return s_sprites[list]; }
+uint32_t present_patched() { return g_copperPatched; }
 // frames, converted, changes, dlis, copper words of list 0 and 1, recoloured, unchanged, sprite
 // lines, SPRxPOS moves, the most MOVEs after a WAIT, DLI steps, bands
 void present_stats(uint32_t* out)

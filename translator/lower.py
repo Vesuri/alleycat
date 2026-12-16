@@ -119,6 +119,7 @@ class Ctx:
                                                # footprint twice runs with interrupts masked
     log: bool = False                          # T17 point 5: a cacheable DLI handler's code
                                                # logs its operand accesses through a2
+    poke: int | None = None                    # Copper generator: cycles after a timed write
     inline_chips: bool = True                  # T8: chips.INLINE registers as moves (not in
                                                # DLI code, whose chip accesses go by entry)
     random_store: tuple | None = None          # T17 point 5: a logged store of RANDOM's value,
@@ -428,6 +429,9 @@ class Body:
         """Store the byte in register src to the operand (STA, STX, STY)."""
         i = self.i
         k, op = self.prepare("w")
+        if self.ctx.poke is not None and k in ("chip", "chipx"):
+            self.poke_write(src, k == "chipx")
+            return
         if k == "chip":
             sym = chips.inline(i.operand, "w") if self.ctx.inline_chips else None
             if sym:
@@ -486,6 +490,29 @@ class Body:
         self.stats["pointer check"] += 1
         self.stats["PM store check"] += 1
         self.stats["stack page check"] += 1
+
+    def poke_write(self, src: str, indexed: bool) -> None:
+        """The template's timed store (T17): end cycle, register (bit 7 for 5 cycles), byte.
+
+        The path proof restricts indexed writes here to GTIA. WSYNC has a slot but no latch.
+        """
+        self.emit("move.w\ta5,d7")
+        if self.ctx.poke:
+            self.emit(f"subi.w\t#{self.ctx.poke},d7")
+        self.emit("move.w\td7,(a2)+")
+        if indexed:
+            self.emit("andi.w\t#$1f,d6")
+            self.emit("lea\trt_chip_latch,a0")
+            self.emit(f"move.b\t{src},(0,a0,d6.w)")
+            self.emit("ori.b\t#$80,d6")
+            self.emit("move.b\td6,(a2)+")
+        else:
+            addr = self.i.operand
+            reg = (addr & 0x1F) if addr < 0xD100 else (0x40 | (addr & 0x0F))
+            if reg != 0x4A:
+                self.emit(f"move.b\t{src},rt_chip_latch+{hx(reg)}")
+            self.emit(f"move.b\t#{hx(reg)},(a2)+")
+        self.emit(f"move.b\t{src},(a2)+")
 
     def rmw(self, op: Callable[[str], None]) -> str:
         """A read-modify-write of the operand (INC, DEC, the memory shifts); returns the kind

@@ -58,29 +58,23 @@ A500's own checks and speed are item 25's.
       title: `copyPlanes` gone, the presenter 78,100 cycles a field, 21 frames presented, 64
       dropped, 31 attract steps (the window falls on another stretch of the title on each
       build).
-      4. The copper template (O14):
-         - first T17's revision in [translator design](translator-design.md): the structure's
-           key (DLIST, the display list's bytes, marked by stores as the screen's are, the
-           playfield's DMA, each DLI's line, path and timing, the sprites' layout) and the slots
-           (each value a MOVE carries: its source and its offset in each list);
-         - at a structure change the three lists built whole, as now, and their slots recorded;
-           at every other frame only values poked into the list off screen (colours through
-           `kAtariPalette`, HPOS to SPRxPOS, HSCROL to BPLCON1 and the coarse plane pointers)
-           and COP1LC flipped: about 50 slots on the title, 150 in the alley;
-         - the translator's generators in poke form: the handler's own translated code, its
-           stores kept (`$02A8`'s DEC), its chip writes stored into the slots the template gives
-           its DLI and path; a write's line and cycle found once per line and path at the
-           template's build, by the timing model;
-         - the keeps and the read instants (T17 point 4) kept; the collision model takes HPOS
-           and SIZE from the same runs; the frame's placement, band compares, cache replays and
-           DLI timing go;
-         - the title's structure first, then the other screens';
-         - checks: `make test-present` and its plants, `make test-blocks` (the generators
-           against the oracle), `make test-collide`, `make test-host`, the template against the
-           whole list's emission (as `tests/place_cache_diff.py`), with plants, `make
-           test-amiga`;
-         - expected: the title's build and DLIs from about 100,000 cycles a field to under
-           10,000, and no frame dropped.
+      4. Finish the Copper template (O14, [T17](translator-design.md#t17-dlis-on-the-copper-decided)).
+         The display-list stores mark their ranges, each free Copper buffer keeps its template,
+         and `buildCopper` patches its palette, sprite positions and delays on a matching frame.
+         The title's generator and one love-screen generator write timed-store streams, and a
+         stable DLI path reuses its placement. MEASURED by `make profile`'s 100-field title
+         windows on the step 3 build and this build: 24 full emissions before, 3 full emissions and
+         19 patches after. The timing model ran 58 times before and zero after. The DLI surface
+         took 33,593 and 26,355 cycles a field. Sprite and conversion work differed between the
+         windows. The title made 42 and 41 attract steps, with 64 and 66 dropped presentations.
+         Remaining: bind the generated stores to the template's value sources at structure
+         changes, so a matching frame skips expanding the store stream into steps, placing and
+         comparing bands, and replaying cache entries. Keep each DLI's read instant and the HPOS
+         and SIZE stream the collision model uses. Extend the generator path from the title to
+         the remaining screens. Check with `make test-present`, its Copper differential and
+         plants, `make test-blocks`, `make test-collide`, `make test-host` and `make test-amiga`.
+         The target remains under 10,000 cycles a field for the title's build and DLIs, with no
+         frame dropped.
       5. The sprites by marked rows: `rt_pm_store` marks rows, each list rebuilds the sprite
          rows marked since its last build and the control words only when the layout changes,
          HPOS by slots; the waits' PM snapshot (`presentPmWait`, about 22,000 cycles a call)
@@ -103,21 +97,9 @@ A500's own checks and speed are item 25's.
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
       test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
-    - `make test-route`'s alley drops cycles on the `a1200-030` setup: 143 in one frame and
-      16,861 in one 25 frames later, after the first life lost, the cat back on the ground
-      ([runtime](runtime.md), "Route"); before O19's planes, 1,401 once on another course. What
-      runs in those frames is not known yet. Accept: the route with no cycle dropped.
-    - `make test-input`'s alley calls `$66BA` 0.87 and 0.85 times a frame (two runs of one
-      build) against the reference's 1.08, outside the 15% tolerance, with no cycle dropped;
-      1.04 before O19's planes. The calls follow the delay loop's VCOUNT phase, which follows
-      the load (INFERRED); not known whether a phase or a fidelity difference. Accept: within
-      the tolerance, or the check measuring what the original's pacing decides.
-    - `make test-amiga`'s boot probe fails on the A500 setup: the title appears at 600–611
-      vertical blanks against its limit of 600 (five runs; 594–601 before O16's streams added
-      about 140 cycles a field to the VBI, which come out of main code's 13.4k a field after
-      game-entry). With step 2's OS VBI (about 14,300 cycles a field to 2,640) the probe passed
-      once, the title at the 527th vertical blank (`make test-amiga`). Accept: the probe under
-      600 in five runs, at an unchanged limit.
+    - `make test-amiga`'s A500 boot probe reached the title at the 498th vertical blank on the
+      Copper template build (MEASURED, one run). Accept: the probe under 600 in five runs, at
+      an unchanged limit.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):
       - the title and attract mode: 96.1% of the 68000 with the runtime estimate, the guest

@@ -335,8 +335,10 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
     stores into PM memory in a third of the cases, with the plants `pm-store-dropped` (no call),
     `pm-store-late` (the call after the store), `pm-store-range` (the PM test a page short) and
     `pm-store-start` (the test on the way to RAM a page late).
-- **Display lists are not marked.** The presenter re-walks the display list each frame (a few
-  dozen bytes), since the game rewrites the one at `$0642`.
+- **Display lists.** The known display-list ranges in `annotations/display.csv` use the same
+  store marks. A Copper structure can retain its fetched bytes while their granules are clear.
+  It compares the bytes of a marked run, or of any run outside those ranges. The presenter
+  consumes display-list marks after the screen and character-set checks for the build.
 - Without marks, the presenter would have to compare whole frames, which Rescue on Fractalus
   measured at several frames' time (lesson 52).
 
@@ -936,6 +938,24 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      `DLI_CACHE_CHECK` runs the handler after each replay from the same state and compares the
      steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores,
      with a plant.
+
+6. **The Copper template (O14).** DLIST and its fetched bytes, the walk's DMA and scrolling,
+   DLI lines and paths, and sprite MOVE destinations define the structure. A DLI placement
+   distinguishes kinds, registers and cycle counts from values. DMACTL and HSCROL values also
+   key the timing as the DMA model reads them. The placed write retains its source, including
+   for multiple writes to one register and line. This preserves the ordering between DLIs and
+   main code's timed writes. The Copper program has a value slot for each dynamic MOVE,
+   independent of whether the current value is equal to the one above it. Each slot names its
+   source, including both source bytes for mode 2's mixed colour, and its word in the list.
+   The runtime sets up a list when that buffer is safe to write. It patches values in that same
+   buffer on later builds with the same structure. The Copper and COP1LC may own two distinct
+   buffers, and neither can be modified while it is owned. The DLI generators retain their own
+   stores and the read instants of point 4. HPOS and SIZE are shared with the collision walk.
+   A bounded handler whose indexed memory reads are statically inside the kept range and whose
+   chip accesses are timed stores has a second lowering. It writes each timed store's elapsed
+   cycle, register and byte to the DLI's frame input, and latches the byte as the ordinary entry
+   does. It uses the same guest instruction lowering, counter and stack. The full recorder and
+   replay remain available for the other handlers and cache diagnostics.
 
 ## IR and semantics
 
