@@ -17,8 +17,7 @@ from copper_decode import DecodeError
 
 
 PLANTS = {
-    "offset": ("words[s->word] = kAtariPalette[value];",
-               "words[s->word - 1] = kAtariPalette[value];"),
+    "offset": ("(uint8_t*)words + s->offset)", "(uint8_t*)words + s->offset - 2)"),
     "mixed": ("colourSource(slot.hi) & 0xF0", "lo & 0xF0"),
     "source": ("source[r] = offset;", "source[r] = (uint16_t)(offset + 4);"),
     "compact-timing": ("uint16_t end = pokeEnd(s);", "uint16_t end = (uint16_t)(pokeEnd(s) + 114);"),

@@ -230,8 +230,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   colour clock 29,868 / 71,051 of a cycle on PAL (313 lines of 227) and 29,868 / 59,833 on NTSC
   (263 lines of 227 and every other line's one more), rounded down, so the frame's last stays
   short of the next. A VERTB pending but not yet counted counts once the beam is in the new
-  frame's first half. `realNow` computes the whole-frame and beam terms directly with 16-bit
-  products. The standard is graphics.library's (`DisplayFlags`) at the takeover,
+  frame's first half. `realNow` uses a line-start table for each standard and 16-bit products
+  for the whole-frame count and horizontal beam position. The standard is graphics.library's
+  (`DisplayFlags`) at the takeover,
   which sets real time's frame, the presenter's top line and the sound's periods by it; the
   report's `display` line gives it.
 - **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
@@ -813,6 +814,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   its own-plane layout holds. `splitBands` also feeds
   HPOS and SIZE to the PM segments and DMACTL, GRACTL, PMBASE and PRIOR to the sprite builder.
   Each of the three lists receives the template on its first build with the current layout.
+  When the planes are shared, a free buffer can copy the emitted instructions from another
+  buffer with this layout and set the sprite pointers to its own blocks.
   Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
   The Copper's running list and its pending list retain their contents during a build.
   `COPPER_TEMPLATE_OFF` uses full emission with per-line suppression of equal values.
@@ -1055,14 +1058,17 @@ host model.
     four candidates for a missile with an empty clipped extent or all four bits latched.
     The cached pairs depend on the combined extents and the bits set since HITCLR.
   - The objects such a pair needs have their rows with a byte, a bit a row, found again only
-    when their page was marked, and widened to every row with a byte kept.
+    when their page was marked. A kept byte replaces that row's live bit on its own PM page.
   - A pair whose objects share no row stops there. For the first that does, the registers by
     line are built. The pair then tests only the shared rows, and passes over runs where its
     objects' widest spans do not meet.
+  - From the title's pacing wait to HITCLR, the collision bits are unobserved (T9). The
+    frame still checks DMA and delivers the DLIs, and PM stores still keep bytes ANTIC fetched.
 - **Loud stops:**
   - player or missile DMA on, in the top or after a DLI's write or jump, with double-line
     resolution or a PMBASE other than `$A0`;
   - a PM store, a collision read or HITCLR in an interrupt handler (none on the tapes);
+  - a collision read after a title wait and before HITCLR;
   - more HPOS and SIZE writes in a frame than the presenter holds.
 
   A line with DMA off has no object of that kind. MEASURED on every tape: no line with an

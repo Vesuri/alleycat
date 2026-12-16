@@ -96,6 +96,13 @@ A500's own checks and speed are item 25's.
          none dropped, and most of the title's waits spun; [runtime](runtime.md), [translator
          design](translator-design.md) and [design](design.md)'s feasibility tables brought to
          the result.
+         MEASURED on the A500 in 100-field title+120 windows, the preceding build ran 193 attract
+         steps and dropped 28 presentations. The current build ran 233 steps (2.33 a field),
+         published 98 Copper lists, dropped one presentation and spun on none of its 390 waits.
+         The pacing hook dropped 405,960 guest cycles. The presenter used 55,982 cycles a field,
+         including 12,642 self cycles in sprite row updates and 7,736 in Copper palette patches.
+         A repeat of the current build ran 207 steps, published 96 lists, dropped four
+         presentations and spun on none of 311 waits.
     - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make

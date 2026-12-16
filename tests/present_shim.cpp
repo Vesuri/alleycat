@@ -75,6 +75,7 @@ void present_memory(const uint8_t* ram, int markAll)
         for (int a = 0xA300; a < 0xA800; a++)
             if (s_guest[a] != ram[a]) {
                 uint8_t row = (uint8_t)a;
+                rt_pm_pending = row;
                 rt_pm_rows[row >> 3] |= (uint8_t)(1u << (row & 7));
             }
     memcpy(s_guest, ram, sizeof s_guest);

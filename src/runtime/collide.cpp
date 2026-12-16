@@ -27,9 +27,9 @@
 //   is not set yet goes on only if its objects' colour clocks over the frame meet (HPOS's extent
 //   at the widest SIZE, from the frame's input alone). Each object such a pair needs has its rows
 //   with a byte, a bit a row, found again from memory only when rt_pm_store has marked its page
-//   (rt_coll_dirty), and widened to every row with a byte kept. A pair whose objects share no
-//   row stops there; for the first that does, the registers by line are built (presentPmBegin),
-//   and the pair visits only the shared rows, in runs where its own HPOS and SIZE and the DMA
+//   (rt_coll_dirty), with that page's kept bytes replacing the corresponding row bits. A pair
+//   whose objects share no row stops there. For the first that does, presentPmBegin builds
+//   the registers by line. The pair visits only the shared rows, in runs where its HPOS, SIZE and DMA
 //   are the same: a run whose spans (each object's widest extent) do not meet is passed over,
 //   and the others test their lines until the pair meets.
 
@@ -75,6 +75,7 @@ inline int lineOf(int p) { return p - (kLines - kVbiLine); }
 
 int s_at = 0;           // the latest position an access of the frame was at: accesses keep order
 int s_walked = 0;       // the positions walked
+bool s_titleWait = false;    // the title's collision results are dead until HITCLR (T9)
 alignas(4) uint8_t s_pp[4];     // P0PL-P3PL
 alignas(4) uint8_t s_mp[4];     // M0PL-M3PL
 // a GRAF byte's colour clocks at width 1, 2 and 4: bit k is the k-th clock from HPOS
@@ -151,18 +152,42 @@ const uint32_t* objectRows(int k)
     uint32_t* bits = s_rows[k];
     if (rt_coll_dirty & bit) {
         const uint8_t* row = rt_guest + 0xA300 + 0x100 * k;
-        for (int w = 0; w < 8; w++)
-            bits[w] = 0;
-        for (int r = kFirst; r < kLast; r += 4) {
-            if (!*(const uint32_t*)(row + r))
-                continue;
-            for (int j = r; j < r + 4; j++)
-                if (row[j])
-                    bits[j >> 5] |= 1u << (j & 31);
+        for (int w = 0; w < 8; w++) {
+            const uint8_t* p = row + 32 * w;
+            uint32_t mask = 1, found = 0;
+            for (; mask; mask <<= 4, p += 4) {
+                if (!*(const uint32_t*)p)
+                    continue;
+                if (p[0])
+                    found |= mask;
+                if (p[1])
+                    found |= mask << 1;
+                if (p[2])
+                    found |= mask << 2;
+                if (p[3])
+                    found |= mask << 3;
+            }
+            bits[w] = found;
         }
         rt_coll_dirty = (uint8_t)(rt_coll_dirty & ~bit);
     }
     return bits;
+}
+
+// Replace a page's live row bits with what ANTIC actually fetched, for the rows kept so far.
+uint32_t s_keptMask[5][8], s_keptRows[5][8];
+uint16_t s_keptScanned = 0;
+
+void scanKeptRows()
+{
+    for (; s_keptScanned < rt_coll_n; s_keptScanned++) {
+        uint16_t index = rt_coll_list[s_keptScanned];
+        int page = index >> 8, word = (index & 255) >> 5;
+        uint32_t bit = 1u << (index & 31);
+        s_keptMask[page][word] |= bit;
+        if (rt_coll_shadow[index])
+            s_keptRows[page][word] |= bit;
+    }
 }
 
 // The rows [lo, hi) as bits.
@@ -533,7 +558,7 @@ const char* walk(int to)
     if (in.pmOver)
         return "the presenter: more HPOS and SIZE writes in a frame than it holds";
     frameScan(in);
-    if (s_scan.why || !s_scan.on)
+    if (s_scan.why || !s_scan.on || s_titleWait)
         return s_scan.why;
     // each object's colour clocks over the frame, from the input; the pairs whose bit is not
     // set yet and whose clocks meet, and the objects they need
@@ -544,19 +569,24 @@ const char* walk(int to)
     if (!pp && !mp)
         return 0;
     // the needed objects' rows that may hold a byte as ANTIC fetched it, in [first, last):
-    // memory's, and every row with a byte kept
-    uint32_t span[8], kept[8], rows[5][8];
+    // memory's, with any kept byte applied to its own page
+    uint32_t span[8], rows[5][8];
     rowSpan(first, last, span);
-    bool anyKept = rt_coll_klo < rt_coll_khi;
+    bool anyKept = rt_coll_n != 0;
     if (anyKept)
-        rowSpan(rt_coll_klo, rt_coll_khi, kept);
-    int wlo = first >> 5, whi = (last + 31) >> 5;
+        scanKeptRows();
     for (int k = 0; k < 5; k++) {
         if (!(need & (1 << k)))
             continue;
-        const uint32_t* r = objectRows(k == 4 ? 0 : k + 1);
-        for (int w = 0; w < 8; w++)
-            rows[k][w] = w >= wlo && w < whi ? (anyKept ? r[w] | kept[w] : r[w]) & span[w] : 0;
+        int page = k == 4 ? 0 : k + 1;
+        const uint32_t* r = objectRows(page);
+        if (anyKept) {
+            for (int w = 0; w < 8; w++)
+                rows[k][w] = ((r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]) & span[w];
+        } else {
+            for (int w = 0; w < 8; w++)
+                rows[k][w] = r[w] & span[w];
+        }
     }
     // a pair whose objects share a row is walked: the registers by line are built for the first
     bool begun = false;
@@ -640,11 +670,18 @@ void collideClear(int line, int cycle)
         s_walked = to;
     for (int k = 0; k < 4; k++)
         s_pp[k] = s_mp[k] = 0;
+    s_titleWait = false;
     g_collideStats.clears++;
 }
 
+void collideTitleWait() { s_titleWait = true; }
+
 uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
 {
+    if (s_titleWait) {
+        why = "collision read after the title wait and before HITCLR";
+        return 0;
+    }
     if (g_collideBefore)
         g_collideBefore(line, cycle);
     why = walk(drawnBefore(line, cycle));
@@ -659,6 +696,12 @@ const char* collideFrame()
     const char* why = walk(kLines);
     for (uint16_t k = 0; k < rt_coll_n; k++)
         rt_coll_valid[rt_coll_list[k]] = 0;
+    if (s_keptScanned) {
+        for (int p = 0; p < 5; p++)
+            for (int w = 0; w < 8; w++)
+                s_keptMask[p][w] = s_keptRows[p][w] = 0;
+        s_keptScanned = 0;
+    }
     rt_coll_klo = 256;
     rt_coll_khi = 0;
     rt_coll_n = 0;

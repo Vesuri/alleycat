@@ -122,6 +122,11 @@ if python3 tests/collide_diff.py build/collide/libcollide.dylib --compact; then
 else
 	bad "compact DLI positions"
 fi
+if python3 tests/collide_diff.py build/collide/libcollide.dylib --title-wait; then
+	ok "the title collision stop and the first line after HITCLR"
+else
+	bad "the title collision stop or the first line after HITCLR"
+fi
 plant compact-note present.cpp 'if (noted(kStepWrite, reg)) {' 'if (false && noted(kStepWrite, reg)) {'
 plant compact-overflow collide.cpp 'uint8_t reg = st.writeReg();' 'uint8_t reg = st.reg;'
 plant keep collide.cpp 'rt_coll_valid[i] = 1;' 'return;'
@@ -130,8 +135,8 @@ plant clear-keeps collide.cpp 's_pp[k] = s_mp[k] = 0;' '(void)k;'
 plant missile-bits collide.cpp '((d & 2) ? ones : 0) | ((d & 1) ? ones << w : 0)' '((d & 1) ? ones : 0) | ((d & 2) ? ones << w : 0)'
 plant pp-pair collide.cpp 's_pp[q] = (uint8_t)(s_pp[q] | (1 << p));' '(void)0;'
 plant clip-lo collide.cpp 'kClockLo = 0x22' 'kClockLo = 0x30'
-plant row-kept collide.cpp '? (anyKept ? r[w] | kept[w] : r[w]) & span[w] : 0;' '? r[w] & span[w] : 0;'
-plant row-scan collide.cpp 'if (!*(const uint32_t*)(row + r))' 'if (!*(row + r))'
+plant row-kept collide.cpp '((r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]) & span[w]' 'r[w] & span[w]'
+plant row-scan collide.cpp 'if (!*(const uint32_t*)p)' 'if (!*p)'
 plant dirty-skip collide.cpp 'rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));' '(void)0;'
 plant choice-extents collide.cpp 'c.ext[0] == e[0] && c.ext[1] == e[1] && c.ext[2] == e[2] &&' ''
 plant extent-narrow collide.cpp 'sc.xmax[n] + sc.width[n]' 'sc.xmax[n] + sc.width[n] / 2'

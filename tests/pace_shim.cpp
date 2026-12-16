@@ -64,6 +64,7 @@ uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
     return 0x5A;
 }
 void collideClear(int line, int cycle) { s_coll[0] = 3; s_coll[1] = line; s_coll[2] = cycle; }
+void collideTitleWait() {}
 
 extern "C" void rt_stop_service(const char* what)
 {

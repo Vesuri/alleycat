@@ -67,7 +67,7 @@ HEIGHT = {2: 8, 3: 10, 4: 8, 5: 16, 6: 8, 7: 16, 8: 8, 9: 4, 10: 4, 11: 2, 12: 1
           15: 1}
 
 PLANTS = {
-    "walk": ("if (c.walk != s_walk || c.first", "if (c.first"),
+    "walk": ("c.walk != s_walk || c.first", "c.first"),
     "first": ("c.first != d.first || ", ""),
     "steps": ("if (*cached++ != *st++)", "if (*cached++ != *st++ && false)"),
     "x0": ("c.x0 != d.x0 ||", "(c.x0 != d.x0 && false) ||"),
@@ -88,7 +88,8 @@ PLANTS = {
     "frame-span": ("(int16_t)(end - lo); --i >= 0;)", "(int16_t)(end - lo); --i > 0;)"),
 }
 # Both exact reuse and reuse of timing alone rely on these keys and the DMA state.
-TWO_SITES = {"walk", "first", "x0", "entry", "out-state", "frame-walk", "frame-ndli", "frame-entry"}
+SITES = dict.fromkeys(("walk", "first", "x0", "entry"), 3)
+SITES.update(dict.fromkeys(("out-state", "frame-walk", "frame-ndli", "frame-entry"), 2))
 
 
 def build(src: Path, out: Path, *defines: str) -> None:
@@ -293,7 +294,7 @@ def main(argv=None) -> int:
         if a.plant:
             old, new = PLANTS[a.plant]
             s = PRESENT.read_text()
-            expected = 2 if a.plant in TWO_SITES else 1
+            expected = SITES.get(a.plant, 1)
             if s.count(old) != expected:
                 raise SystemExit(f"place-cache: FAIL the plant's text occurs {s.count(old)} times")
             src = td / "present.cpp"

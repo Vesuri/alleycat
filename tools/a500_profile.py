@@ -58,6 +58,13 @@ SCENES = {
 # and the title's attract steps, the first instruction after `DEC $9913` goes negative in
 # title_frame_code (`LDA #$50` at $577D, DERIVED from the code: one step every 81 passes).
 MARKS = (("attract steps", 0x577D),)
+TITLE_COUNTERS = {
+    "waits": "g_pace.waits[2]",
+    "spins": "g_pace.spins[2]",
+    "dropped_cycles": "g_pace.dropped[2]",
+    "built": "g_presentStats.frames",
+    "unchanged": "g_presentStats.unchanged",
+}
 SURFACES = ("main", "guest vbi", "dli", "collide", "present", "os vbi", "sound", "clock",
             "wait", "delivery", "other", "rom", "stop", "exception")
 OBJDUMP = os.environ.get("OBJDUMP", os.path.expanduser("~/.local/opt/bin/m68k-amiga-elf-objdump"))
@@ -385,15 +392,19 @@ def drive(scene: str, out: Path) -> int:
         g.cmd("delete")
         base = (g.value("(long)&rt_vbi_service") & 0xFFFFFFFF) - by["rt_vbi_service"]
         dli_cache = (g.value("(long)&rt_dli_cache") & 0xFFFFFFFF, g.value("sizeof(rt_dli_cache)"))
+        before = {key: g.value(expr) for key, expr in TITLE_COUNTERS.items()} if scene == "title" else {}
         t0 = time.time()
         g.cmd(f'monitor profile {fields} "" "{capture}"', timeout=3600)
         v1 = g.value("g_vbiCount")
+        title_counters = {key: (g.value(TITLE_COUNTERS[key]) - start) & 0xFFFFFFFF
+                          for key, start in before.items()}
         t.log(f"profiled fields={fields} vblank={v1} seconds={time.time() - t0:.0f}")
         red = Profile()
         red.feed(str(capture))
         capture.unlink()
         meta = dict(scene=scene, state=state, after=v - v0, vblank=(v, v1), base=base,
-                    syms=syms, prog=prog, dli_cache=dli_cache, elf_size=elf.stat().st_size)
+                    syms=syms, prog=prog, dli_cache=dli_cache, elf_size=elf.stat().st_size,
+                    title_counters=title_counters)
         with gzip.open(out, "wb") as f:
             pickle.dump(dict(meta=meta, red=red.__dict__), f)
         t.log(f"saved {out.name}")
@@ -413,8 +424,7 @@ def load(path: Path) -> tuple[dict, Profile, Attr]:
 def progress(red: Profile, m: dict) -> list[str]:
     """The guest's passes and attract steps in the window, and the frames: the vertical blanks
     the delivery served (rt_vbi_service), the frames handed to the presenter (presentSwap), those
-    dropped by a VBI that came while the presenter ran (presentRestart's calls less the swaps',
-    which call it too), and the copper lists built (emitCopper) and patched (patchCopper)."""
+    skipped while the presenter was busy, and the lists published, emitted and patched."""
     n = max(1, len(red.fields))
     at = {nm: a + m["base"] for a, nm, _ in m["syms"]}
 
@@ -432,9 +442,13 @@ def progress(red: Profile, m: dict) -> list[str]:
         if k:
             out.append(f"  {name} (${addr:04X}): {k} ({k / n:.2f} a field)")
     v, s = entries("rt_vbi_service"), entries("_Z11presentSwapv")
-    out.append(f"  frames: {v} vertical blanks served, {s} presented, "
-               f"{entries('_Z14presentRestartv') - s} dropped, "
-               f"{entries('_ZN12_GLOBAL__N_1L10emitCopperEib')} copper lists built")
+    out.append(f"  frames: {v} vertical blanks served, {s} sent to the presenter, {v - s} dropped, "
+               f"{entries('_Z11displayShowi')} published, "
+               f"{entries('_ZN12_GLOBAL__N_1L10emitCopperEib')} Copper lists emitted")
+    if counts := m.get("title_counters"):
+        out.append(f"  title: {counts['built']} built, {counts['unchanged']} unchanged, "
+                   f"{counts['spins']}/{counts['waits']} waits spun, "
+                   f"{counts['dropped_cycles']} guest cycles dropped")
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out

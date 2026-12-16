@@ -125,8 +125,10 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   the delivery the guest's VBI; runtime code that none owns, such as a chip entry, is other.
   The report lists the surfaces' cycles a field, the guest's progress (the passes at
   `reference/budget.tsv`'s pass heads, the title's attract steps at `$577D`) and the frames (the
-  vertical blanks served, the frames presented, those dropped while the presenter ran and the
-  copper lists built or patched), and the functions by self cycles, with their entries a field.
+  vertical blanks served, the frames handed to the presenter, those dropped while it ran, and
+  the Copper lists published, emitted or patched). For the title it also reports builds,
+  unchanged frames, waits, spins and guest cycles dropped over the capture. The function rows
+  give self and inclusive cycles and entries per field.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18

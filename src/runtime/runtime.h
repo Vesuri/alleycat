@@ -639,6 +639,7 @@ uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why);
 // At the vertical blank, before presentSwap: the rest of the frame collected; then the next
 // starts. Returns a loud stop's text, or 0.
 const char* collideFrame();
+void collideTitleWait();       // collision latches are unread from the title wait to HITCLR (T9)
 // Called first at each access above and at collideFrame (line 262), with the access's scanline
 // and cycle: the platform's evaluation of the DLIs before it (dlieval.cpp, T17); 0 on the host.
 extern void (*g_collideBefore)(int line, int cycle);

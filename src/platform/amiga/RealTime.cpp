@@ -24,23 +24,26 @@ const uint16_t kLineCck = 227;
 const uint16_t kFrame = 29868;
 const uint16_t kCck16Pal = 27549, kCck16Ntsc = 32715;
 
+struct BeamLines {
+    uint32_t at[512];
+    constexpr explicit BeamLines(bool ntsc) : at{} {
+        for (uint32_t v = 0; v < 512; v++)
+            at[v] = (v * kLineCck + (ntsc ? v >> 1 : 0)) * (ntsc ? kCck16Ntsc : kCck16Pal);
+    }
+};
+constexpr BeamLines kBeamPal(false), kBeamNtsc(true);
+
 constexpr GuestTime beamTime(uint32_t n, uint32_t vp, uint16_t req, uint16_t frameLines,
                              bool ntsc)
 {
     uint16_t v = (uint16_t)((vp >> 8) & 0x1FF);
     if ((req & 0x0020) && v < frameLines / 2u)
         n++;
-    uint32_t cck = (uint32_t)v * kLineCck + (uint8_t)vp;
-    if (ntsc)
-        cck += v >> 1;
     uint16_t rate = ntsc ? kCck16Ntsc : kCck16Pal;
-    uint32_t fine = (uint32_t)(uint16_t)cck * rate;
+    uint32_t fine = (ntsc ? kBeamNtsc : kBeamPal).at[v] + (uint32_t)(uint8_t)vp * rate;
     uint32_t whole = (uint32_t)(uint16_t)n * kFrame;
     if (n >> 16)
         whole += ((uint32_t)(uint16_t)(n >> 16) * kFrame) << 16;
-    // cck holds at most 17 bits. Its high bit adds rate whole cycles.
-    if (cck >> 16)
-        whole += rate;
     return {whole + (fine >> 16), (uint16_t)fine};
 }
 
@@ -66,7 +69,8 @@ static_assert(beamMatches(65535, (155 << 8) | 226, true, false, 65536, 155 * 227
 GuestTime realNow()
 {
     bool on = *kIntenar & 0x4000;
-    *kIntena = 0x4000;
+    if (on)
+        *kIntena = 0x4000;
     uint32_t n = g_vbiCount;
     uint32_t vp = *kVposr;
     uint16_t req = *kIntreqr;

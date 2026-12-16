@@ -139,12 +139,41 @@ def compact_case(lib):
     return None
 
 
+def title_wait_case(lib):
+    """HITCLR re-enables drawing even for a row fetched while the title's latches were dead."""
+    lib.collide_vbi.restype = ctypes.c_char_p
+    lib.collide_why.restype = ctypes.c_char_p
+    empty = bytes(LINES)
+    if lib.collide_vbi(empty, empty, b"", 0):
+        return "the fixture stopped before the title wait"
+    top = bytearray(0x50)
+    top[0], top[1], top[0x1D], top[0x40], top[0x47] = 0x50, 0x50, 2, 0x38, 0xA0
+    lib.collide_top(bytes(top))
+    row = 42
+    for addr in (0xA400 + row, 0xA500 + row):
+        lib.collide_store(addr, 0)
+        lib.collide_poke(addr, 0x80)
+    lib.collide_title_wait()
+    lib.collide_store(0xA400 + row, row)
+    lib.collide_poke(0xA400 + row, 0)
+    if lib.collide_read(0x0C, row, 27) != -1 or b"before HITCLR" not in (lib.collide_why() or b""):
+        return "a title collision read escaped the stop"
+    lib.collide_clear(row, 27)
+    if lib.collide_read(0x0C, row, 28) != 2:
+        return "HITCLR lost the collision from the byte already fetched on its line"
+    return None
+
+
 def main():
     argv = sys.argv[1:]
     shift = "--shift" in argv
     expect_fail = "--expect-fail" in argv
     pos = [a for a in argv if not a.startswith("--")]
     lib = ctypes.CDLL(pos[0])
+    if "--title-wait" in argv:
+        why = title_wait_case(lib)
+        print(f"collide: FAIL ({why})" if why else "collide: ok (title wait through HITCLR)")
+        return int(why is not None)
     if "--compact" in argv:
         why = compact_case(lib)
         if why:

@@ -359,6 +359,8 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     static const uint32_t ks[kPaceRows] = {kKAlley, kKRoom, kKTitle, kKFishbowl};
     static const uint16_t rs[kPaceRows] = {kRAlley, kRRoom, kRTitle, kRFishbowl};
     uint32_t k16 = ks[row];
+    if (row == 2)
+        collideTitleWait();
     presentPmWait();
     clockFold(a5, k16);
     rt_coll_next = 0;

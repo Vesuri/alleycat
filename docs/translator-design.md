@@ -324,12 +324,20 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   the CCR, so no flag is saved for it. It marks the PM scanline for the presenter, counting
   from the start of each page. The last such mark carries across a vertical blank because
   that blank can come after the entry unmasks it and before the translated store lands.
-  A pacing wait can retire the carried mark once it has collected it. The presenter keeps
+  A pacing wait can retire the carried mark once it has collected it. A negative pending
+  row then means the incoming row map is empty. The presenter keeps
   separate marks for the live bytes, the wait snapshot and each Copper buffer. A buffer's
   marks are cleared after it builds its sprite rows. A change to how those rows are placed
   or masked can require redrawing them even when their PM bytes match. When a build returns
   from the snapshot to live PM, it marks the display granule of each live byte that differs
   from the last selected snapshot. Existing display marks also remain eligible for conversion.
+  The title wait at `$5726` starts a period in which GTIA's collision results are dead.
+  DERIVED from the title path and its handlers at `$5859` and `$5ABA`, the title has no
+  collision read and leaving for play passes the HITCLR at `$55B4` before the alley's
+  first read at `$6B73`. The runtime may omit the frame-end collision walk until HITCLR.
+  It still checks the frame's DMA and keeps PM bytes that ANTIC already fetched, including a
+  byte fetched before HITCLR on a line drawn after it. A collision read during this period
+  stops.
   - A constant or indexed store in PM memory always calls.
   - A pointer store's test on the way to RAM compares with `$A300`, PM memory's start, not
     `$C000`. Below it the store goes on as it did. At or above it, a cold path sends `$C000` on

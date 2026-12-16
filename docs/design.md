@@ -78,26 +78,27 @@ budget", `make budget`).
 | other (screen changes, bonus, love screen, Oops!) | 1,179 | 21.1 | — | 80.9% | 201.7% (205.2%) | 141.3%, 322.5% | 208.2% |
 | pause | 1,523 | 25.8 | — | 1.5% | 15.2% | | |
 
-**With the measured runtime** (the same build's `make profile` title+120 and play+60 windows;
-the title's window holds part of its first conversions, which the build of the display's
-per-list planes reaches later: the title at the 485th vertical blank against the 429th before
-it, one run each):
+**With the measured runtime** from the same build's A500 title+120 and play+60 windows
+(`make profile`, then `RUNTIME=... make feasibility`). The load and pass budget use the
+reference's main-code pass counts, including the title's idle passes. The measured title
+throughput below includes the pacing hook's idle-pass skip.
 
-| Screen | Runtime a field | Of it | Load | Pass rate reached |
+| Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title | 132,800 | presenter 78,900, DLIs 23,900, OS VBI 14,300, clock 6,000 | 164.8% | 7% |
-| alley | 133,000 | DLIs 37,400, presenter 34,300, collisions 28,500, OS VBI 16,800 | 158.1% | 8% |
+| title | 104,911 | presenter 55,983, DLIs 21,469, collisions 7,796, OS VBI 2,932 | 161.2% | 29% |
+| alley | 127,058 | DLIs 46,985, presenter 42,608, collisions 15,147, clock 12,680 | 158.7% | 14% |
+
+The 100-field title window ran 233 attract steps, 2.33 a field against the reference's
+2.86. It published 98 Copper lists and skipped one frame while the presenter ran. A repeat
+ran 207 steps, published 96 lists and skipped four frames. Neither window had a pacing wait spin.
 
 - **The translated code fits every screen but the screen changes.** Alone it takes 53.0% of
   the A500 in the alley, 58.2% in the rooms and 70.4% on the title. The heaviest alley and room frames come near
   the limit or past it (p95 95% and 99%, the most 116% and 113%); O6's wait counts from the
   guest clock, so lighter passes make the time back, up to one NTSC frame of lag (O10).
-- **The runtime is what stands between the A500 and the pass rate.** What the translated
-  code leaves is about 42,000 cycles a field on the title and 66,700 in the alley (DERIVED).
-  The measured runtime is about three times that on the title and twice in the alley, so main
-  code runs at 7% and 8% of the pass rate. It goes to the DLIs'
-  replay, the presenter's rebuild of a frame whose players or colours changed, the collision
-  walk and the OS's VBI. Each step of item 25 cuts one of them, measured by the profiles.
+- The runtime consumes most of an A500 title or alley field. The presenter's cost on the title
+  includes sprite row updates and Copper palette patches. The alley's largest costs are DLI
+  evaluation and the presenter.
 - **Screen changes** clear and redraw the screen and the character sets as fast as they can.
   123,000 of the runtime estimate's 171,000 cycles a frame are screen and character-set
   granules: the presenter's conversions, item 25's.

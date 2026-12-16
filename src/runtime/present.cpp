@@ -719,11 +719,26 @@ bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmac
     uint16_t end = 0;
     for (int k = 0; k < ndli; k++) {
         const PresentDli& d = in.dli[k];
-        const DliPlaced& c = pc.dli[k];
+        DliPlaced& c = pc.dli[k];
         if (d.first < end || d.first + d.n > kPresentDliSteps ||
-            !sameTiming(c, (const PresentStep*)(pc.step + d.first), d, dmactl, hscrol,
-                        in.step + d.first))
+            c.walk != s_walk || c.first != d.first || c.n != d.n || c.x0 != d.x0 ||
+            c.dmactl != dmactl || c.hscrol != hscrol)
             return false;
+        const PresentStep* now = in.step + d.first;
+        Long* was = pc.step + d.first;
+        const Long valueMask = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? 0x0000FF00 : 0x00FF0000;
+        for (uint16_t i = d.n; i; i--, now++, was++) {
+            Long next = *(const Long*)now;
+            Long diff = *was ^ next;
+            if (!diff)
+                continue;
+            if ((diff & ~valueMask) || now->writeReg() == kDmactl || now->writeReg() == kHscrol) {
+                // Earlier palette values may already have been refreshed for this DLI.
+                c.walk = 0;
+                return false;
+            }
+            *was = next;
+        }
         end = (uint16_t)(d.first + d.n);
         dmactl = c.dmactlOut;
         hscrol = c.hscrolOut;
@@ -737,13 +752,6 @@ bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmac
         delta |= structural(reg) ? kStructure : kColours;
         if (reg < kPmRegs || reg == kPrior || reg == kDmactl || reg == kGractl || reg == kPmbase)
             delta |= kSpriteBands;
-    }
-    for (int k = 0; k < ndli; k++) {
-        const PresentDli& d = in.dli[k];
-        const Long* from = (const Long*)in.step + d.first;
-        Long* to = pc.step + d.first;
-        for (uint16_t i = d.n; i; i--)
-            *to++ = *from++;
     }
     return true;
 }
@@ -1545,7 +1553,7 @@ void showLines(int line, const Line& key, bool spanDirty, const SetUse* set0, co
 const int kSegs = 64;
 typedef PmSeg Seg;
 struct Segs {
-    Seg seg[kPmRegs][kSegs];
+    alignas(2) Seg seg[kPmRegs][kSegs];
     uint8_t n[kPmRegs];
 };
 Segs s_spr;     // buildSprites'
@@ -1651,6 +1659,7 @@ alignas(4) uint8_t s_pmListRows[kPresentLists][kPmRowBytes];   // source changes
 alignas(4) uint8_t s_pmObjectRows[kPresentLists][5][kPmRowBytes]; // PM page, missiles first
 uint8_t s_pmLast[0x500];                                     // the last source selected by the presenter
 bool s_pmAll = true;
+bool s_pmWaitDirty = false;
 
 inline void pmMark(uint8_t* rows, int row)
 {
@@ -1662,32 +1671,48 @@ inline bool pmMarked(const uint8_t* rows, int row)
     return rows[row >> 3] & (1u << (row & 7));
 }
 
+struct PmRowOffsets {
+    uint32_t packed[256];
+    constexpr PmRowOffsets() : packed{} {
+        for (int bits = 1; bits < 256; bits++) {
+            int shift = 0;
+            for (int row = 0; row < 8; row++)
+                if (bits & (1 << row)) {
+                    packed[bits] |= (uint32_t)(row + 1) << shift;
+                    shift += 4;
+                }
+        }
+    }
+};
+constexpr PmRowOffsets kPmRowOffsets;
+
 template <class Use>
 void pmRows(const uint8_t* rows, Use use)
 {
-    const Long* words = (const Long*)rows;
-    for (int k = 0; k < kPmRowBytes / 4; k++) {
-        if (!words[k])
+    for (int base = 0; base < 256; base += 32, rows += 4) {
+        if (!*(const Long*)rows)
             continue;
-        for (int b = 4 * k; b < 4 * k + 4; b++) {
-            uint8_t bits = rows[b];
-            for (int s = 8 * b; bits; s++, bits >>= 1)
-                if (bits & 1)
-                    use(s);
-        }
+        for (int b = 0; b < 4; b++)
+            for (uint32_t offsets = kPmRowOffsets.packed[rows[b]]; offsets; offsets >>= 4)
+                use(base + 8 * b + (int)(offsets & 15) - 1);
     }
 }
 
 void collectPmRows(bool atWait)
 {
+    if (rt_pm_pending < 0 && !s_pmAll)
+        return;
     Long* incoming = (Long*)rt_pm_rows;
     Long* live = (Long*)s_pmLiveRows;
     Long* wait = (Long*)s_pmWaitRows;
     for (int k = 0; k < kPmRowBytes / 4; k++) {
         Long rows = s_pmAll ? 0xFFFFFFFF : incoming[k];
+        if (!rows)
+            continue;
         live[k] |= rows;
         wait[k] |= rows;
         incoming[k] = 0;
+        s_pmWaitDirty = true;
     }
     s_pmAll = false;
     if (atWait)
@@ -1702,26 +1727,24 @@ void selectPmRows(bool snapped, bool restoreLive)
     uint8_t* other = snapped ? s_pmLiveRows : s_pmSnapRows;
     s_pmChanged = false;
     pmRows(rows, [&](int row) {
-        uint8_t changed = 0;
+        bool changed = false;
+        int byte = row >> 3;
+        uint8_t bit = (uint8_t)(1u << (row & 7));
         for (int k = 0x400 + row; k >= 0; k -= 0x100) {
             uint8_t v = s_pmBase[0x300 + k];
-            bool differs = v != s_pmLast[k];
-            changed = (uint8_t)((changed << 1) | differs);
-            if (differs && restoreLive)
+            if (v == s_pmLast[k])
+                continue;
+            if (restoreLive)
                 rt_dirty[kPmGranules + (k >> 3)] = 0xFF;
             s_pmLast[k] = v;
+            for (auto& object : s_pmObjectRows)
+                object[k >> 8][byte] |= bit;
+            changed = true;
         }
         if (changed) {
-            int byte = row >> 3;
-            uint8_t bit = (uint8_t)(1u << (row & 7));
-            for (int l = 0; l < kPresentLists; l++) {
-                pmMark(s_pmListRows[l], row);
-                uint8_t pages = changed;
-                for (int p = 0; pages; p++, pages >>= 1)
-                    if (pages & 1)
-                        s_pmObjectRows[l][p][byte] |= bit;
-            }
-            pmMark(other, row);
+            for (auto& list : s_pmListRows)
+                list[byte] |= bit;
+            other[byte] |= bit;
             s_pmChanged = true;
         }
     });
@@ -1909,19 +1932,25 @@ int sprSig(const PresentInput& in, int simple)
             s_sprSig[n++] = b->reg;
             s_sprSig[n++] = b->value;
         }
+        if (n & 1)
+            s_sprSig[n++] = 0;
     }
     const int highest = simple < 0 ? kPmRegs : kPresentSprites;
     for (int r = 0; r < highest; r++) {
         if (simple >= 0 && !(simple & (1 << r)))
             continue;
         int k = s_spr.n[r];
-        if (n + 1 + 2 * k > kSprSig)
+        if (n + 2 + 2 * k > kSprSig)
             return -1;
         s_sprSig[n++] = (uint8_t)k;
-        for (int j = 0; j < k; j++) {
-            s_sprSig[n++] = s_spr.seg[r][j].from;
-            s_sprSig[n++] = s_spr.seg[r][j].value;
-        }
+        s_sprSig[n++] = 0;
+        typedef uint16_t __attribute__((may_alias)) Word;
+        static_assert(sizeof(Seg) == sizeof(Word), "a PM segment is one word");
+        const Word* from = (const Word*)s_spr.seg[r];
+        Word* to = (Word*)(s_sprSig + n);
+        for (int j = k; j; j--)
+            *to++ = *from++;
+        n += 2 * k;
     }
     return n;
 }
@@ -2000,6 +2029,10 @@ void presentScreenStore(uint16_t addr, uint16_t pos)
 void presentPmWait()
 {
     collectPmRows(true);
+    s_pmFresh = true;
+    if (!s_pmWaitDirty)
+        return;
+    s_pmWaitDirty = false;
     uint8_t* snap = s_pmSnap + 0x300;
     const uint8_t* g = rt_guest + 0xA300;
     uint8_t* marks = rt_dirty + kPmGranules;
@@ -2018,7 +2051,6 @@ void presentPmWait()
     });
     for (int k = 0; k < kPmRowBytes / 4; k++)
         ((Long*)s_pmWaitRows)[k] = 0;
-    s_pmFresh = true;
 }
 
 namespace {
@@ -2445,16 +2477,19 @@ void patchSpriteObject(int list, int sp, const uint8_t* dirty, uint8_t& count, E
         if (row < 0 || row >= kPresentLines)
             return;
         uint16_t word = expand(line);
+        uint16_t& old = words[2 * row];
+        if (word == old)
+            return;
+        bool was = old != 0;
+        old = word;
+        if (word && was)
+            return;
         uint32_t bit = kBit32[row & 31];
         uint32_t& occupancy = rows[row >> 5];
-        bool was = occupancy & bit;
-        if (!word && !was)
-            return;
-        words[2 * row] = word;
-        if (word && !was) {
+        if (word) {
             occupancy |= bit;
             count++;
-        } else if (!word) {
+        } else {
             occupancy &= ~bit;
             count--;
         }
@@ -2688,9 +2723,11 @@ int s_moves;            // the MOVEs since that WAIT
 // The source of a colour byte is a top register or a band value. Mode 2 merges the low
 // nibble of one with the high nibble of another. The slot is the MOVE's data word.
 struct ColourSlot {
-    uint16_t word, lo, hi;
+    int16_t offset, lo, hi;
     uint8_t colour, line;                 // line 0: the top's initial colours
 };
+static_assert(sizeof(PresentInput) < 32768 && 2 * kPresentCopperWords < 32768,
+              "Copper template slots and sources use signed word indexes");
 const int kColourSlots = 512;
 struct CopperTemplate {
     ColourSlot colour[kColourSlots];
@@ -2702,6 +2739,7 @@ struct CopperTemplate {
     uint32_t splitSerial;
     uint8_t delays[kPresentLines], dlis[kPresentLines];
     uint16_t ncolour, nband, care, top, ownGen, moves;
+    uint16_t sprites;                       // the eight pairs of sprite pointer MOVEs
     uint8_t npos, ndelay, ndli;
     bool irq, on, fifth, valid;
 };
@@ -2812,10 +2850,18 @@ static_assert(kRegColours.m[kColpf0 + 1 - kColpm0] == (1u << 2 | 1u << 5),
               "COLPF1 gives colours 2 and 5 (mode 2's)");
 
 alignas(4) uint8_t s_col[kPresentColours];     // copied as longs into the change record
+PresentChange* s_nextChange;
+
+void clearChanges()
+{
+    g_presentStats.changes = 0;
+    s_nextChange = g_presentChanges;
+}
+
 void recordChange(int line)
 {
-    if (g_presentStats.changes < kPresentMaxChanges) {
-        PresentChange& ch = g_presentChanges[g_presentStats.changes];
+    if (s_nextChange < g_presentChanges + kPresentMaxChanges) {
+        PresentChange& ch = *s_nextChange++;
         ch.line = (uint8_t)line;
         static_assert(kPresentColours == 4 * sizeof(Long), "the colours are four longs");
         Long* d = (Long*)ch.colour;
@@ -2828,7 +2874,7 @@ void recordChange(int line)
     g_presentStats.changes++;
 }
 
-inline uint8_t colourSource(uint16_t source)
+inline uint8_t colourSource(int16_t source)
 {
     return ((const uint8_t*)s_in)[source];
 }
@@ -2851,7 +2897,8 @@ void templateColours(int line, const uint16_t* source, bool fifth, uint16_t care
             continue;
         uint16_t lo = source[colourReg(i, fifth) - kColpm0];
         uint16_t hi = i == 5 ? source[kColpf0 + 2 - kColpm0] : lo;
-        ColourSlot slot = {(uint16_t)(s_cop - s_copBase + 1), lo, hi, (uint8_t)i, (uint8_t)line};
+        ColourSlot slot = {(int16_t)(2 * (s_cop - s_copBase + 1)), (int16_t)lo, (int16_t)hi,
+                           (uint8_t)i, (uint8_t)line};
         if (s_template.ncolour < kColourSlots)
             s_template.colour[s_template.ncolour++] = slot;
         else
@@ -2934,7 +2981,7 @@ const char* emitCopper(int list, bool on)
     s_copEnd = s_cop + kPresentCopperWords - 2;
     s_copLine = -1;
     s_moves = 0;
-    g_presentStats.changes = 0;
+    clearChanges();
     g_presentStats.lineMoves = 0;
     MOVE(kDiwstrt, (g_presentTop << 8) | 0x81);
     MOVE(kDiwstop, ((g_presentTop + kPresentLines) & 0xFF) << 8 | (kWindowStop & 0xFF));
@@ -2955,6 +3002,8 @@ const char* emitCopper(int list, bool on)
         MOVE(kBpl1pth + 4 * p + 2, a);
         s_ptHigh[p] = (uint16_t)(a >> 16);
     }
+    if (s_recordTemplate)
+        s_template.sprites = (uint16_t)(s_cop - s_copBase + 1);
     for (int sp = 0; sp < kPresentSprites; sp++) {
         uint32_t a = g_present.spritesChip[list] + (uint32_t)(sp * kPresentSpriteWords * 2);
         MOVE(kSpr0pth + 4 * sp, a >> 16);
@@ -3123,7 +3172,7 @@ __attribute__((noinline)) void patchCopper(int list)
 {
     uint16_t* words = g_present.copper[list];
     const CopperTemplate& t = s_template;
-    g_presentStats.changes = 0;
+    clearChanges();
     uint8_t line = 0;
     bool changed = true;
     for (const ColourSlot* s = t.colour, *e = s + t.ncolour; s < e; s++) {
@@ -3134,7 +3183,7 @@ __attribute__((noinline)) void patchCopper(int list)
             changed = false;
         }
         uint8_t value = slotColour(*s);
-        words[s->word] = kAtariPalette[value];
+        *(uint16_t*)((uint8_t*)words + s->offset) = kAtariPalette[value];
         changed |= s_col[s->colour] != value;
         s_col[s->colour] = value;
     }
@@ -3149,6 +3198,34 @@ __attribute__((noinline)) void patchCopper(int list)
     g_presentStats.bands = s_nband;
     g_presentStats.steps = s_in->nsteps;
 }
+
+// When every list shows the shared planes, only the sprite pointers distinguish the list
+// addresses. Copy an emitted template into a free buffer and repoint it to that buffer's sprites.
+bool copyCopperTemplate(int list)
+{
+    if (s_nown)
+        return false;
+    int from = 0;
+    while (from < kPresentLists && !s_templateReady[from])
+        from++;
+    if (from == kPresentLists)
+        return false;
+    uint16_t n = g_presentStats.copperWords[from];
+    uint16_t* words = g_present.copper[list];
+    typedef uint32_t __attribute__((aligned(2), may_alias)) EvenLong;
+    const EvenLong* src = (const EvenLong*)g_present.copper[from];
+    EvenLong* dst = (EvenLong*)words;
+    for (uint16_t k = n / 2; k; k--)
+        *dst++ = *src++;
+    uint16_t* sprite = words + s_template.sprites;
+    uint32_t addr = g_present.spritesChip[list];
+    for (int sp = 0; sp < kPresentSprites; sp++, sprite += 4, addr += kPresentSpriteWords * 2) {
+        sprite[0] = (uint16_t)(addr >> 16);
+        sprite[2] = (uint16_t)addr;
+    }
+    g_presentStats.copperWords[list] = n;
+    return true;
+}
 #endif
 
 const char* buildCopper(int list, bool on)
@@ -3159,7 +3236,8 @@ const char* buildCopper(int list, bool on)
             s_templateReady[l] = false;
         keepTemplate(on);
     }
-    if (s_templateReady[list]) {
+    if (s_templateReady[list] || copyCopperTemplate(list)) {
+        s_templateReady[list] = true;
         patchCopper(list);
         g_copperPatched++;
         return 0;

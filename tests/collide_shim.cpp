@@ -15,6 +15,7 @@ extern "C" {
 void collide_poke(int addr, int value) { rt_guest[addr & 0xFFFF] = (uint8_t)value; }
 void collide_store(int addr, int line) { collideStore((uint16_t)addr, line); }
 void collide_clear(int line, int cycle) { collideClear(line, cycle); }
+void collide_title_wait() { collideTitleWait(); }
 // the value, or -1 with the stop's text in collide_why
 int collide_read(int reg, int line, int cycle)
 {
