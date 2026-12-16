@@ -1067,23 +1067,34 @@ host model.
   - It also marks the page stored into, so that the walk finds that object's rows again.
   - SIOV's sector copies mark every page.
 - **The walk's cost:**
-  - The frame scan starts with the top's HPOS and SIZE and extends their bounds through the
-    writes. It scans the steps the presenter notes for it, including HPOS and SIZE writes and
-    DMACTL, GRACTL and PMBASE writes and jumps. It uses the first 255 notes in a frame
-    (`PresentInput.noted`) and scans every step past them. The fishbowl's DLIs supply about 110
-    HPOS writes a frame.
+  - The frame scan starts with the top's HPOS, SIZE and DMA registers. A generation changes
+    when the frame restarts, takes its top, or a deferred VBI store changes a collision register
+    there. Each subsequent scan in that generation consumes only new position writes and DLI
+    notes, including DMACTL, GRACTL and PMBASE writes and jumps. The first 255 notes
+    (`PresentInput.noted`) index the collision steps. On overflow, a separate cursor scans the
+    unindexed tail once. The fishbowl's DLIs supply about 110 HPOS writes a frame.
   - A frame with player and missile DMA off everywhere is not walked.
-  - A pair whose bit is already set is passed over, and so is one whose objects' colour clocks
-    over the whole frame do not meet (HPOS's extent at the widest SIZE). The scan skips all
-    four candidates for a missile with an empty clipped extent or all four bits latched.
-    The cached pairs depend on the combined extents and the bits set since HITCLR.
+  - The cached candidates depend on the objects' combined HPOS extents and widest SIZE values.
+    The walk masks them with the latches when it reads them. Each player pair has one latch bit
+    that both PnPL registers expose. HITCLR clears the latches and advances the draw boundary.
+    It keeps the cached candidates and the PM bytes ANTIC already fetched.
   - The objects such a pair needs have their rows with a byte, a bit a row, found again only
     when their page was marked. A kept byte replaces that row's live bit on its own PM page.
+    The walk intersects only the words that cover the newly drawn rows.
   - A pair whose objects share no row stops there. For the first that does, the registers by
     line are built. The pair then tests only the shared rows, and passes over runs where its
     objects' widest spans do not meet.
   - From the title's pacing wait to HITCLR, the collision bits are unobserved (T9). The
     frame still checks DMA and delivers the DLIs, and PM stores still keep bytes ANTIC fetched.
+  - MEASURED in the PAL A500's 20-field play+60 window, `frameScan` averaged 5,518 cycles
+    on the parent and 4,182 on this build (23 and 29 calls). Candidate selection averaged 3,081
+    and 2,570 cycles (12 and 6 calls). The walk averaged 4,606 and 3,295 cycles (41 and 51
+    calls), and HITCLR used 541 and 520 self cycles (six and eight calls). The windows
+    replayed 416 and 475 DLIs. In the play-to-pause keys captures, the walk inside a collision
+    read averaged 2,148 and 1,488 cycles (244 and 208 calls). The overall collision surface
+    took 14,685 and 11,927 cycles a field across 223 and 250 fields, with 4,500 and 4,525 DLIs
+    respectively. The captures used the same input and reached pause with different presentation
+    workloads. [Profile scenes](amiga-build.md#profiles)
 - **Loud stops:**
   - player or missile DMA on, in the top or after a DLI's write or jump, with double-line
     resolution or a PMBASE other than `$A0`;
@@ -1405,7 +1416,7 @@ through the emulated hardware, as `tools/a500_tape.py`'s events do:
 The runs are in FS-UAE's deterministic mode: out of it, when the injected input lands depends on
 the host's timing, and two runs differ (MEASURED: a random tape's Oops! at the 2,222nd vertical
 blank in one run and the 2,221st in the next). In it a route repeats to the vertical blank
-(MEASURED: three runs of this build, the states at the same vertical blanks; reading more of the
+(MEASURED: three runs, the states at the same vertical blanks; reading more of the
 guest's memory between frames does not change the course).
 
 `make test-route` (`tools/amiga_route.sh`) runs the route to the title again and the quit, and
@@ -1415,14 +1426,14 @@ PAL A500.
 
 1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
    program's failure, a goal missed with neither the driver's, its record saying where.
-   MEASURED at the VBIs: room 1 at 1,277, Oops! at 1,876, a life lost at 2,548, game over
-   at 5,701 and the title again at 5,842.
+   MEASURED at the VBIs: room 1 at 535, Oops! at 1,106, a life lost at 1,507, game over
+   at 2,804 and the title again at 2,932.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
-   real time) and the cycles dropped, which must be none. MEASURED: ahead at 88.4% of the
-   alley's waits, 94.2% of the room's and 99.3% of the title's, with zero cycles dropped.
+   real time) and the cycles dropped, which must be none. MEASURED: ahead at 90.5% of the
+   alley's waits, 94.3% of the room's and 99.3% of the title's, with zero cycles dropped.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the alley 20.63 over 4,845 frames and room 1 17.53 over
-   575. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
+   beside the reference's. MEASURED: the alley 21.27 over 1,972 frames and room 1 17.46 over
+   546. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
    budget`). The rooms' work differs by room and by what happens in them, so these are not a
    matched workload and carry no tolerance; the alley's matched figure is `make test-input`'s.
    The route has no fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a

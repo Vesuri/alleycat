@@ -488,6 +488,8 @@ extern PresentInput g_presentIn[2];
 // The frame being collected's input: entries.s's dli_record appends its steps there, at the
 // offsets present.cpp checks.
 extern "C" PresentInput* rt_present_cur;
+// Advances when the collecting frame restarts or its top changes for collision purposes.
+extern uint32_t g_presentCollisionGeneration;
 inline PresentInput& presentCollecting()
 {
     return *rt_present_cur;

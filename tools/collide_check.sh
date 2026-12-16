@@ -89,6 +89,7 @@ fi
 # make some tape differ.
 plant_run() {
 	local src="$out/plant-$1.cpp" lib="$out/plant-$1.dylib" c=src/runtime/collide.cpp p=src/runtime/present.cpp
+	local fixture=""
 	if ! python3 - "$3" "$4" "src/runtime/$2" "$src" <<'PY'
 import sys
 old, new, src, dst = sys.argv[1:]
@@ -100,8 +101,12 @@ PY
 	then bad "plant $1: its text is not in $2 once"; return; fi
 	if [ "$2" = collide.cpp ]; then c="$src"; else p="$src"; fi
 	build "$lib" "$c" "$p" || { bad "plant $1 does not build"; return; }
-	if [ "$1" = compact-note ] || [ "$1" = compact-overflow ]; then
-		if python3 tests/collide_diff.py "$lib" --compact --expect-fail > "$out/plant-$1.log" 2>&1; then
+	case "$1" in
+		compact-note|compact-overflow) fixture=--compact ;;
+		top-generation) fixture=--top-change ;;
+	esac
+	if [ -n "$fixture" ]; then
+		if python3 tests/collide_diff.py "$lib" "$fixture" --expect-fail > "$out/plant-$1.log" 2>&1; then
 			ok "plant $1 fails ($(tail -1 "$out/plant-$1.log"))"
 		else
 			bad "plant $1 (see $out/plant-$1.log)"
@@ -127,13 +132,22 @@ if python3 tests/collide_diff.py build/collide/libcollide.dylib --title-wait; th
 else
 	bad "the title collision stop or the first line after HITCLR"
 fi
+if python3 tests/collide_diff.py build/collide/libcollide.dylib --top-change; then
+	ok "top changes invalidate the scan without losing the HITCLR boundary"
+else
+	bad "top changes or HITCLR within one frame"
+fi
 plant compact-note present.cpp 'if (noted(kStepWrite, reg)) {' 'if (false && noted(kStepWrite, reg)) {'
 plant compact-overflow collide.cpp 'uint8_t reg = st.writeReg();' 'uint8_t reg = st.reg;'
+plant top-generation present.cpp 'if (noted(kStepWrite, reg))
+            g_presentCollisionGeneration++;' 'if (false)
+            g_presentCollisionGeneration++;'
 plant keep collide.cpp 'rt_coll_valid[i] = 1;' 'return;'
 plant row-ahead collide.cpp '(int16_t)(addr & 0xFF) > rt_coll_row' '(int16_t)(addr & 0xFF) > rt_coll_row + 1'
-plant clear-keeps collide.cpp 's_pp[k] = s_mp[k] = 0;' '(void)k;'
+plant clear-keeps collide.cpp '    s_pp = 0;
+    s_mp = 0;' '    (void)0;'
 plant missile-bits collide.cpp '((d & 2) ? ones : 0) | ((d & 1) ? ones << w : 0)' '((d & 1) ? ones : 0) | ((d & 2) ? ones << w : 0)'
-plant pp-pair collide.cpp 's_pp[q] = (uint8_t)(s_pp[q] | (1 << p));' '(void)0;'
+plant pp-pair collide.cpp 'read[q][bits] |= (uint8_t)(1 << p);' '(void)0;'
 plant clip-lo collide.cpp 'kClockLo = 0x22' 'kClockLo = 0x30'
 plant row-kept collide.cpp '((r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]) & span[w]' 'r[w] & span[w]'
 plant row-scan collide.cpp 'if (!*(const uint32_t*)p)' 'if (!*p)'
@@ -141,7 +155,7 @@ plant dirty-skip collide.cpp 'rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((
 plant choice-extents collide.cpp 'c.ext[0] == e[0] && c.ext[1] == e[1] && c.ext[2] == e[2] &&' ''
 plant extent-narrow collide.cpp 'sc.xmax[n] + sc.width[n]' 'sc.xmax[n] + sc.width[n] / 2'
 plant span-narrow collide.cpp 'width = kPlayerWidth[o.size->value & 3];' 'width = kPlayerWidth[o.size->value & 3] / 2;'
-plant scan-hpos collide.cpp 'if (v > xmax[r])' 'if (v > xmax[r] + 64)'
+plant scan-hpos collide.cpp 'if (v > sc.xmax[reg])' 'if (v > sc.xmax[reg] + 64)'
 plant run-pos collide.cpp 'int next = o.pos + 1 < o.posEnd ? o.pos[1].from : kLast;' 'int next = kLast;'
 plant pm-before-vbi present.cpp 'line = c.shown ? 255 : kPresentFirst;' 'line = kPresentFirst;'
 plant dli-placed present.cpp 's_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0)' 's_tLine[i] + 2'

@@ -66,7 +66,7 @@ const int kClockLo = 0x22, kClockHi = 0xDE;     // the colour clocks GTIA draws 
 const uint8_t kWidth[4] = {1, 2, 1, 4};
 const uint8_t kPlayerWidth[4] = {8, 16, 8, 32};
 // player pairs (p, q), p < q
-const uint8_t kPairP[6] = {0, 0, 0, 1, 1, 2}, kPairQ[6] = {1, 2, 3, 2, 3, 3};
+constexpr uint8_t kPairP[6] = {0, 0, 0, 1, 1, 2}, kPairQ[6] = {1, 2, 3, 2, 3, 3};
 
 // A frame position: scanlines since the VBI that starts the frame being collected.
 inline int position(int line) { return line >= kVbiLine ? line - kVbiLine : line + (kLines - kVbiLine); }
@@ -76,8 +76,25 @@ inline int lineOf(int p) { return p - (kLines - kVbiLine); }
 int s_at = 0;           // the latest position an access of the frame was at: accesses keep order
 int s_walked = 0;       // the positions walked
 bool s_titleWait = false;    // the title's collision results are dead until HITCLR (T9)
-alignas(4) uint8_t s_pp[4];     // P0PL-P3PL
-alignas(4) uint8_t s_mp[4];     // M0PL-M3PL
+uint8_t s_pp;               // one bit per unordered player pair
+uint16_t s_mp;              // four player bits per missile, in M0PL-M3PL order
+
+// Each set player-pair bit is visible from both of its PnPL registers.
+struct PlayerLatches {
+    uint8_t read[4][64];
+    constexpr PlayerLatches() : read{} {
+        for (int bits = 1; bits < 64; bits++) {
+            for (int k = 0; k < 6; k++) {
+                if (!(bits & (1 << k)))
+                    continue;
+                uint8_t p = kPairP[k], q = kPairQ[k];
+                read[p][bits] |= (uint8_t)(1 << q);
+                read[q][bits] |= (uint8_t)(1 << p);
+            }
+        }
+    }
+};
+constexpr PlayerLatches kPlayerLatches;
 // a GRAF byte's colour clocks at width 1, 2 and 4: bit k is the k-th clock from HPOS
 struct Expand {
     uint32_t m[3][256];
@@ -190,19 +207,6 @@ void scanKeptRows()
     }
 }
 
-// The rows [lo, hi) as bits.
-void rowSpan(int lo, int hi, uint32_t* out)
-{
-    for (int w = 0; w < 8; w++) {
-        int a = lo - 32 * w, b = hi - 32 * w;
-        if (a < 0)
-            a = 0;
-        if (b > 32)
-            b = 32;
-        out[w] = a >= b ? 0 : (b - a == 32 ? ~0u : ((1u << (b - a)) - 1) << a);
-    }
-}
-
 // An object of a pair: a player (0-3) or a missile (4-7), its registers' segments as it walks.
 struct Obj {
     int n;                      // 0-3 players, 4-7 missiles
@@ -288,40 +292,54 @@ inline bool dmaOn(const uint8_t* regs, const char*& why)
 // (frameScan). From the top's DMA registers: whether the DMA is on at any write, and a stop;
 // over the top and the writes: each object's HPOS extent and widest SIZE.
 struct Scan {
-    const PresentInput* in;     // the input scanned, 0 for none
-    uint16_t frame;             // its frame
-    uint16_t steps;             // its steps and its HPOS and SIZE writes taken: the steps by
-    uint8_t npm;                // index, past its list (over), else by its list (noted)
-    uint8_t noted;
-    uint8_t over;
-    uint8_t top[13];            // the top's HPOS and SIZE registers when taken
-    uint8_t dma[3];             // its DMACTL, GRACTL and PMBASE when taken
+    uint32_t generation;        // the collecting frame's top when taken
+    uint16_t steps;             // the cursors in the steps, position writes and collision notes
+    uint8_t npm, noted;
     uint8_t regs[0x50];         // the DMA registers as the top and the steps taken leave them
-    bool on;
+    bool on, extentsChanged;
     const char* why;
     alignas(4) uint8_t xmin[8];
     uint8_t xmax[8], width[8];
 };
 Scan s_scan = {};
 
+inline void scanPosition(Scan& sc, uint8_t reg, uint8_t v)
+{
+    if (v < sc.xmin[reg]) {
+        sc.xmin[reg] = v;
+        sc.extentsChanged = true;
+    }
+    if (v > sc.xmax[reg]) {
+        sc.xmax[reg] = v;
+        sc.extentsChanged = true;
+    }
+}
+
 void scanWrite(Scan& sc, uint8_t reg, uint8_t v)
 {
-    if (reg < 8) {
-        if (v < sc.xmin[reg])
-            sc.xmin[reg] = v;
-        if (v > sc.xmax[reg])
-            sc.xmax[reg] = v;
-    } else if (reg < 12) {
+    if (reg < 8)
+        scanPosition(sc, reg, v);
+    else if (reg < 12) {
         uint8_t w = kPlayerWidth[v & 3];
-        if (w > sc.width[reg - 8])
+        if (w > sc.width[reg - 8]) {
             sc.width[reg - 8] = w;
+            sc.extentsChanged = true;
+        }
     } else {
-        for (int n = 0; n < 4; n++) {
-            uint8_t m = (uint8_t)(2 * kWidth[(v >> (2 * n)) & 3]);
-            if (m > sc.width[4 + n])
+        for (int n = 0; n < 4; n++, v >>= 2) {
+            uint8_t m = (uint8_t)(2 * kWidth[v & 3]);
+            if (m > sc.width[4 + n]) {
                 sc.width[4 + n] = m;
+                sc.extentsChanged = true;
+            }
         }
     }
+}
+
+void scanDma(Scan& sc, uint8_t reg, uint8_t v)
+{
+    sc.regs[reg] = v;
+    sc.on = dmaOn(sc.regs, sc.why) || sc.on;
 }
 
 void scanStep(Scan& sc, const PresentStep& st)
@@ -330,39 +348,25 @@ void scanStep(Scan& sc, const PresentStep& st)
     if (!write && st.kind != kStepJump)
         return;
     uint8_t reg = st.writeReg();
-    if (reg == kDmactl || reg == kGractl || reg == kPmbase) {
-        sc.regs[reg] = st.value;
-        sc.on = dmaOn(sc.regs, sc.why) || sc.on;
-    } else if (write && reg <= 12)
+    if (reg == kDmactl || reg == kGractl || reg == kPmbase)
+        scanDma(sc, reg, st.value);
+    else if (write && reg <= 12)
         scanWrite(sc, reg, st.value);
 }
 
-// The scan of `in` up to its writes now: from the start when the input or the top it began with
-// differs. Its own function, out of walk, for the registers of its loops.
+// The scan starts at the top once per generation and resumes at its cursors on later accesses.
 __attribute__((noinline)) void frameScan(const PresentInput& in)
 {
     Scan& sc = s_scan;
-    const uint8_t dma[3] = {in.top[kDmactl], in.top[kGractl], in.top[kPmbase]};
-    bool same = sc.in == &in && sc.frame == in.frame && sc.steps <= in.nsteps &&
-                sc.npm <= in.npm && sc.over == in.notedOver;
-    for (int i = 0; same && i < 13; i++)
-        same = sc.top[i] == in.top[i];
-    for (int i = 0; same && i < 3; i++)
-        same = sc.dma[i] == dma[i];
-    if (!same) {
-        sc.in = &in;
-        sc.frame = in.frame;
-        sc.over = in.notedOver;
+    if (sc.generation != g_presentCollisionGeneration) {
+        sc.generation = g_presentCollisionGeneration;
         sc.steps = 0;
         sc.noted = 0;
         sc.npm = 0;
-        for (int i = 0; i < 13; i++)
-            sc.top[i] = in.top[i];
-        for (int i = 0; i < 3; i++)
-            sc.dma[i] = dma[i];
-        sc.regs[kDmactl] = dma[0];
-        sc.regs[kGractl] = dma[1];
-        sc.regs[kPmbase] = dma[2];
+        sc.extentsChanged = true;
+        sc.regs[kDmactl] = in.top[kDmactl];
+        sc.regs[kGractl] = in.top[kGractl];
+        sc.regs[kPmbase] = in.top[kPmbase];
         sc.why = 0;
         sc.on = dmaOn(sc.regs, sc.why);
         for (int n = 0; n < 8; n++)
@@ -375,33 +379,25 @@ __attribute__((noinline)) void frameScan(const PresentInput& in)
     }
     for (; sc.npm < in.npm; sc.npm++)
         scanWrite(sc, in.pm[sc.npm].reg, in.pm[sc.npm].value);
-    // the steps: those the input noted (present.cpp), or every one past its list. A noted step
-    // is a write or jump of the DMA registers or a write of HPOS or SIZE (present.cpp, noted);
-    // the HPOS writes, most of them, are taken here
-    if (!in.notedOver) {
-        const uint16_t* nt = in.noted;
-        const PresentStep* step = in.step;
-        uint8_t* xmin = sc.xmin;
-        uint8_t* xmax = sc.xmax;
-        uint8_t k = sc.noted, n = in.nnoted;
-        for (; k < n; k++) {
-            const PresentStep& st = step[nt[k]];
-            uint8_t r = st.writeReg();
-            if (r >= 8) {
-                scanStep(sc, st);
-                continue;
-            }
-            uint8_t v = st.value;
-            if (v < xmin[r])
-                xmin[r] = v;
-            if (v > xmax[r])
-                xmax[r] = v;
-        }
-        sc.noted = k;
-        return;
+    // The notes include every collision-visible step up to the last index they hold.
+    uint16_t n = in.nnoted;
+    for (uint16_t k = sc.noted; k < n; k++) {
+        const PresentStep& st = in.step[in.noted[k]];
+        uint8_t r = st.writeReg();
+        if (r < 8)
+            scanPosition(sc, r, st.value);
+        else if (r <= 12)
+            scanWrite(sc, r, st.value);
+        else
+            scanDma(sc, r, st.value);
     }
-    for (; sc.steps < in.nsteps; sc.steps++)
-        scanStep(sc, in.step[sc.steps]);
+    sc.noted = (uint8_t)n;
+    if (in.notedOver) {
+        uint16_t tail = (uint16_t)(in.noted[kPresentNoted - 1] + 1);
+        for (uint16_t k = sc.steps > tail ? sc.steps : tail; k < in.nsteps; k++)
+            scanStep(sc, in.step[k]);
+    }
+    sc.steps = in.nsteps;
 }
 
 // Each object's colour clocks over the whole frame at most, [lo, hi) (0-3 players, 4-7
@@ -417,13 +413,11 @@ void frameExtents(const Scan& sc, uint8_t* lo, uint8_t* hi)
     }
 }
 
-// The pairs walk tests and the objects they need, kept while what they come from is the last
-// choice's: the scan's extents, including the top's HPOS and SIZE, and the bits set so far.
+// The overlapping pairs and the objects they need. A walk masks out its latched pairs.
 typedef uint32_t __attribute__((may_alias)) Long;
 struct Choice {
     bool valid;
     Long ext[6];                // the scan's xmin, xmax and width
-    Long pp, mp;                // s_pp, s_mp
     uint8_t pairs, need;        // walk's pp and need
     uint16_t mps;               // its mp
 };
@@ -437,10 +431,9 @@ bool sameChoice()
 {
     const Choice& c = s_choice;
     const Long* e = (const Long*)s_scan.xmin;
-    return c.valid &&
+    return c.valid && (!s_scan.extentsChanged || (
            c.ext[0] == e[0] && c.ext[1] == e[1] && c.ext[2] == e[2] &&
-           c.ext[3] == e[3] && c.ext[4] == e[4] && c.ext[5] == e[5] &&
-           c.pp == *(const Long*)s_pp && c.mp == *(const Long*)s_mp;
+           c.ext[3] == e[3] && c.ext[4] == e[4] && c.ext[5] == e[5]));
 }
 
 __attribute__((noinline)) void choosePairs()
@@ -451,20 +444,18 @@ __attribute__((noinline)) void choosePairs()
     uint16_t mp = 0;
     for (int k = 0; k < 6; k++) {
         int p = kPairP[k], q = kPairQ[k];
-        if (!(s_pp[p] & (1 << q)) && xlo[p] < xhi[q] && xlo[q] < xhi[p]) {
+        if (xlo[p] < xhi[q] && xlo[q] < xhi[p]) {
             pp = (uint8_t)(pp | (1 << k));
             need = (uint8_t)(need | (1 << p) | (1 << q));
         }
     }
     for (int k = 0; k < 4; k++) {
-        uint8_t pending = (uint8_t)(~s_mp[k] & 0x0F);
         uint8_t lo = xlo[4 + k], hi = xhi[4 + k];
-        // This missile cannot add a bit if all its bits are set or its extent is off screen.
-        if (!pending || lo >= hi)
+        if (lo >= hi)
             continue;
         uint8_t matches = 0;
-        for (int p = 0; pending; p++, pending >>= 1)
-            if ((pending & 1) && lo < xhi[p] && xlo[p] < hi)
+        for (int p = 0; p < 4; p++)
+            if (lo < xhi[p] && xlo[p] < hi)
                 matches = (uint8_t)(matches | (1 << p));
         if (matches) {
             mp |= (uint16_t)(matches << (4 * k));
@@ -475,8 +466,6 @@ __attribute__((noinline)) void choosePairs()
     const Long* e = (const Long*)s_scan.xmin;
     for (int i = 0; i < 6; i++)
         c.ext[i] = e[i];
-    c.pp = *(const Long*)s_pp;
-    c.mp = *(const Long*)s_mp;
     c.pairs = pp;
     c.need = need;
     c.mps = mp;
@@ -486,7 +475,7 @@ __attribute__((noinline)) void choosePairs()
 // Pair (a, b), a a player, b a player or a missile, on the lines of `rows` (both may hold bytes
 // there): in runs where their HPOS, SIZE and the DMA are the same, a line in a run whose spans
 // meet is tested, until the pair meets. True if it met.
-bool pairMeets(int a, int b, const uint32_t* rows)
+bool pairMeets(int a, int b, const uint32_t* rows, int firstWord, int lastWord)
 {
     Obj oa, ob;
     int nd;
@@ -494,7 +483,7 @@ bool pairMeets(int a, int b, const uint32_t* rows)
     const PmDma* dmaEnd = 0;
     int end = -1;               // the current run's end; -1 before the first
     bool meet = false;
-    for (int w = 0; w < 8; w++) {
+    for (int w = firstWord; w <= lastWord; w++) {
         uint32_t m = rows[w];
         for (int line = 32 * w; m; line++, m >>= 1) {
             while (!(m & 0xFF)) {
@@ -560,18 +549,22 @@ const char* walk(int to)
     frameScan(in);
     if (s_scan.why || !s_scan.on || s_titleWait)
         return s_scan.why;
-    // each object's colour clocks over the frame, from the input; the pairs whose bit is not
-    // set yet and whose clocks meet, and the objects they need
+    // Reuse pairs until their extents change. HITCLR and overlaps only change the latches.
     if (!sameChoice())
         choosePairs();
-    uint8_t pp = s_choice.pairs, need = s_choice.need;
-    uint16_t mp = s_choice.mps;
+    s_scan.extentsChanged = false;
+    uint8_t pp = (uint8_t)(s_choice.pairs & ~s_pp), need = s_choice.need;
+    uint16_t mp = (uint16_t)(s_choice.mps & ~s_mp);
     if (!pp && !mp)
         return 0;
     // the needed objects' rows that may hold a byte as ANTIC fetched it, in [first, last):
     // memory's, with any kept byte applied to its own page
     uint32_t span[8], rows[5][8];
-    rowSpan(first, last, span);
+    int firstWord = first >> 5, lastWord = (last - 1) >> 5;
+    for (int w = firstWord; w <= lastWord; w++)
+        span[w] = ~0u;
+    span[firstWord] <<= first & 31;
+    span[lastWord] &= ~0u >> ((-last) & 31);
     bool anyKept = rt_coll_n != 0;
     if (anyKept)
         scanKeptRows();
@@ -581,10 +574,10 @@ const char* walk(int to)
         int page = k == 4 ? 0 : k + 1;
         const uint32_t* r = objectRows(page);
         if (anyKept) {
-            for (int w = 0; w < 8; w++)
+            for (int w = firstWord; w <= lastWord; w++)
                 rows[k][w] = ((r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]) & span[w];
         } else {
-            for (int w = 0; w < 8; w++)
+            for (int w = firstWord; w <= lastWord; w++)
                 rows[k][w] = r[w] & span[w];
         }
     }
@@ -598,7 +591,7 @@ const char* walk(int to)
             continue;
         const uint32_t* rq = rows[k < 6 ? kPairQ[k] : 4];
         uint32_t both[8], any = 0;
-        for (int w = 0; w < 8; w++)
+        for (int w = firstWord; w <= lastWord; w++)
             any |= both[w] = rows[p][w] & rq[w];
         if (!any)
             continue;
@@ -610,15 +603,13 @@ const char* walk(int to)
         }
         if (k < 6) {
             int q = kPairQ[k];
-            if (pairMeets(p, q, both)) {
-                s_pp[p] = (uint8_t)(s_pp[p] | (1 << q));
-                s_pp[q] = (uint8_t)(s_pp[q] | (1 << p));
-            }
+            if (pairMeets(p, q, both, firstWord, lastWord))
+                s_pp = (uint8_t)(s_pp | (1 << k));
             continue;
         }
         for (int m = 0; m < 4; m++)
-            if ((ms & (1 << (4 * m + p))) && pairMeets(p, 4 + m, both))
-                s_mp[m] = (uint8_t)(s_mp[m] | (1 << p));
+            if ((ms & (1 << (4 * m + p))) && pairMeets(p, 4 + m, both, firstWord, lastWord))
+                s_mp = (uint16_t)(s_mp | (1 << (4 * m + p)));
     }
     return 0;
 }
@@ -668,8 +659,8 @@ void collideClear(int line, int cycle)
     int to = drawnBefore(line, cycle);
     if (to > s_walked)
         s_walked = to;
-    for (int k = 0; k < 4; k++)
-        s_pp[k] = s_mp[k] = 0;
+    s_pp = 0;
+    s_mp = 0;
     s_titleWait = false;
     g_collideStats.clears++;
 }
@@ -686,7 +677,8 @@ uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
         g_collideBefore(line, cycle);
     why = walk(drawnBefore(line, cycle));
     g_collideStats.reads++;
-    return reg < 0x0C ? s_mp[reg - 0x08] : s_pp[reg - 0x0C];
+    return reg < 0x0C ? (uint8_t)((s_mp >> (4 * (reg - 0x08))) & 0x0F) :
+                        kPlayerLatches.read[reg - 0x0C][s_pp];
 }
 
 const char* collideFrame()

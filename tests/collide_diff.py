@@ -110,15 +110,16 @@ def events(refdir):
 
 
 def compact_case(lib):
-    """HPOSP1 moves into player 0. The last write must be seen even past the notes' limit."""
+    """Positions and DMA writes remain visible when the scan crosses the notes' limit."""
     lib.collide_vbi.restype = ctypes.c_char_p
+    lib.collide_why.restype = ctypes.c_char_p
     empty = bytes(LINES)
     top = bytearray(0x50)
     top[0], top[1], top[0x1D], top[0x40], top[0x47] = 0x50, 0xA0, 2, 0x38, 0xA0
     for count in (1, 9):
         lines = bytes(32 + k * 3 for k in range(count))
         row = lines[-1] + 4
-        if lib.collide_vbi(empty, empty, lines, count):
+        if lib.collide_vbi(empty, empty, lines + bytes((row + 4,)), count + 1):
             return "the frame stopped before its first DLI"
         lib.collide_top(bytes(top))
         for addr in (0xA400 + row, 0xA500 + row):
@@ -133,9 +134,43 @@ def compact_case(lib):
                 stream.extend((0x80, elapsed, position, 1))
             lib.present_dli_compact(bytes(stream), 32)
             lib.collide_dli_end()
+            if count > 1 and i in (count - 3, count - 2):
+                if lib.collide_read(0x0C, lines[i + 1], 0) != 0:
+                    return "a compact write changed a row before the final DLI"
         if lib.collide_read(0x0C, row + 1, 0) != 2:
             return f"player 0 missed player 1 with {32 * count} compact writes"
         lib.collide_clear(row + 2, 0)
+        if count == 9:
+            lib.collide_dli_begin(bytes(top), 32)
+            lib.collide_dli_step(0, 2, 0x47, 0x80, 4)
+            lib.collide_dli_step(4, 2, 0x47, 0xA0, 4)
+            lib.collide_dli_end()
+            if lib.collide_read(0x0C, row + 6, 0) != -1 or b"PMBASE" not in (lib.collide_why() or b""):
+                return "the overflowing scan missed a transient unsupported PMBASE"
+    return None
+
+
+def top_change_case(lib):
+    """A deferred VBI store changes the top after the first collision scan."""
+    lib.collide_vbi.restype = ctypes.c_char_p
+    empty = bytes(LINES)
+    if lib.collide_vbi(empty, empty, b"", 0):
+        return "the fixture stopped before the top change"
+    top = bytearray(0x50)
+    top[0], top[1], top[0x1D], top[0x40], top[0x47] = 0x50, 0xA0, 2, 0x38, 0xA0
+    lib.collide_top(bytes(top))
+    for row in (42, 44):
+        for addr in (0xA400 + row, 0xA500 + row):
+            lib.collide_store(addr, 0)
+            lib.collide_poke(addr, 0x80)
+    if lib.collide_read(0x0C, 42, 27) != 0:
+        return "the first read found a collision before the top changed"
+    lib.collide_pm_vbi(1, 0x50)
+    if lib.collide_read(0x0C, 42, 28) != 2 or lib.collide_read(0x0D, 42, 28) != 1:
+        return "the scan kept the old top or lost one player's latch"
+    lib.collide_clear(44, 27)
+    if lib.collide_read(0x0C, 44, 27) != 0 or lib.collide_read(0x0C, 44, 28) != 2:
+        return "HITCLR lost the boundary between the cleared and the new overlap"
     return None
 
 
@@ -174,6 +209,14 @@ def main():
         why = title_wait_case(lib)
         print(f"collide: FAIL ({why})" if why else "collide: ok (title wait through HITCLR)")
         return int(why is not None)
+    if "--top-change" in argv:
+        why = top_change_case(lib)
+        if why:
+            print(f"collide: {'ok, the plant fails' if expect_fail else 'FAIL'} ({why})")
+            return int(not expect_fail)
+        print("collide: FAIL the top-generation plant survived" if expect_fail else
+              "collide: ok (top changes and HITCLR within one frame)")
+        return int(expect_fail)
     if "--compact" in argv:
         why = compact_case(lib)
         if why:

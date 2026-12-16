@@ -338,6 +338,13 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   It still checks the frame's DMA and keeps PM bytes that ANTIC already fetched, including a
   byte fetched before HITCLR on a line drawn after it. A collision read during this period
   stops.
+  The collision scan keeps a generation for the collecting frame's top. Restarting or taking
+  the top advances it, as does a deferred VBI write that changes a collision register there.
+  Within a generation, the scan advances through the appended HPOS and SIZE writes and the
+  indexed DLI notes. If the notes overflow, it scans the unindexed tail from the last note or
+  its previous step cursor, whichever is later. A new generation starts from the new top.
+  Candidate pairs depend only on the resulting extents. The latches filter those candidates
+  at each walk, and HITCLR clears the latches while keeping the scan and fetched PM bytes.
   - A constant or indexed store in PM memory always calls.
   - A pointer store's test on the way to RAM compares with `$A300`, PM memory's start, not
     `$C000`. Below it the store goes on as it did. At or above it, a cold path sends `$C000` on

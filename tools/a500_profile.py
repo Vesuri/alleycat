@@ -726,6 +726,30 @@ def progress(red: Profile, m: dict) -> list[str]:
         if evaluated := entries("g_76E3"):
             cycles = red.inclusive()[at["g_76E3"]]
             out.append(f"  $76E3 handler evaluations: {evaluated}, {cycles / evaluated:,.1f} cycles each")
+        inclusive = red.inclusive()
+        for label, symbol in (
+            ("frame scan", "_ZN12_GLOBAL__N_1L9frameScanERK12PresentInput"),
+            ("candidate selection", "_ZN12_GLOBAL__N_1L11choosePairsEv"),
+            ("walk", "_ZN12_GLOBAL__N_1L4walkEi"),
+            ("read", "_Z11collideReadhiiRPKc"),
+        ):
+            if calls := entries(symbol):
+                cycles = inclusive[at[symbol]]
+                out.append(f"  collision {label}: {calls} calls, {cycles / calls:,.1f} inclusive cycles each")
+        walk = at.get("_ZN12_GLOBAL__N_1L4walkEi")
+        for label, symbol in (("read", "_Z11collideReadhiiRPKc"), ("VBI", "_Z12collideFramev")):
+            caller = at.get(symbol)
+            if walk is not None and caller is not None:
+                calls = sum(n for (stack, pc), n in red.nat.items() if pc == walk and caller in stack)
+                if calls:
+                    cycles = sum(c for stack, c in red.stacks.items() if walk in stack and caller in stack)
+                    out.append(f"  collision walk at {label}: {calls} calls, {cycles / calls:,.1f} cycles each")
+        # The clock tail-calls collideClear, so the trace has no separate call frame for it.
+        if calls := entries("_Z12collideClearii"):
+            start = at["_Z12collideClearii"]
+            end = min(pc for pc in at.values() if pc > start)
+            cycles = sum(c for pc, c in red.self.items() if start <= pc < end)
+            out.append(f"  collision HITCLR: {calls} calls, {cycles / calls:,.1f} self cycles each")
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out

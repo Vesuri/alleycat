@@ -110,29 +110,22 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED in the 20-field A500 window at play+60, there were 25 alley passes at `$55E3`,
-      17 VBIs served, 8 presentations dropped and 6 lists published late. The parent window
-      had 5 passes, 18 VBIs, 8 drops and 7 late lists. The windows replayed 416 and 451 DLIs
-      respectively and built different frames. The [replay costs](runtime.md#the-vbi) include
-      the cache misses in each window. The original keys capture ran 233 whole fields with
-      121 passes, 25 fields without a VBI, 91 dropped presentations and 51 late publications.
+      MEASURED in the 20-field A500 window at play+60, there were 27 alley passes at `$55E3`,
+      19 VBIs served, 8 presentations dropped and 7 lists published late. The parent window
+      had 25 passes, 17 VBIs, 8 drops and 6 late lists. The windows replayed 475 and 416 DLIs
+      respectively and built different frames. The [collision costs](runtime.md#collisions)
+      include the play-to-pause keys capture. It ran 250 whole fields with 176 passes,
+      47 fields without a VBI, 125 dropped presentations and 58 late publications.
       The joystick and steered fence-approach captures use the same field accounting. Compare
       parent and candidate on the same inputs and boundaries. Where RANDOM changes the work,
       compare like calls or builds and include the workload counts.
       [Profile scenes and ledger](amiga-build.md#profiles)
 
-      With the current short capture, `make feasibility` estimates 206.9% load at the
-      reference pass rate. DERIVED from that estimate, the budget gap is about 152,000
+      With the current short capture, `make feasibility` estimates 209.3% load at the
+      reference pass rate. DERIVED from that estimate, the budget gap is about 155,000
       cycles per PAL field. The model prices the VCOUNT hook and wait setup per pass.
       Remeasure these prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
 
-      4. **Reduce work at collision reads and HITCLR.** Measure `frameScan`, candidate
-         selection and the walk per access. Replace repeated comparisons of the top
-         registers with a generation that changes when the top or its frame changes.
-         Advance the extents and DMA state from the newly appended collision notes and
-         position writes, including the overflow path. Keep the fetched PM bytes, DMA checks,
-         draw boundary and latch results across HITCLR. Require every reference collision
-         read and the shifted-player control in `make test-collide`.
       5. **Reuse the alley's Copper layout.** Compare `placeDlis` and `buildCopper` for
          matched unchanged, recoloured and rebuilt frames. Give stable replay records a
          timing identity so placement can keep its source slots without comparing every

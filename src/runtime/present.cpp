@@ -101,6 +101,7 @@ static_assert(sizeof(void*) != 4 || (offsetof(PresentTarget, listPlanesChip) == 
               "PresentTarget's layout, as amiga/boot.gdb reads it");
 PresentInput g_presentIn[2] = {};
 PresentInput* rt_present_cur = &g_presentIn[0];
+uint32_t g_presentCollisionGeneration = 1;
 // entries.s's dli_record (PI_*)
 static_assert(offsetof(PresentInput, regs) == 0x50, "PI_REGS");
 static_assert(offsetof(PresentInput, step) == 0x160, "PI_STEP");
@@ -3302,6 +3303,7 @@ extern "C" void rt_present_top()
     copy50(c.top, rt_chip_latch);
     copy50(c.regs, rt_chip_latch);
     c.topTaken = 1;
+    g_presentCollisionGeneration++;
 }
 
 void presentDliBegin(uint8_t x0)
@@ -3500,8 +3502,11 @@ void presentColWrite(int line, int cycle, uint8_t reg, uint8_t value)
 void presentPmVbi(uint8_t reg, uint8_t value)
 {
     PresentInput& c = presentCollecting();
-    if (c.topTaken)
+    if (c.topTaken && c.top[reg] != value) {
         c.top[reg] = value;
+        if (noted(kStepWrite, reg))
+            g_presentCollisionGeneration++;
+    }
 }
 
 void presentRestart()
@@ -3521,6 +3526,7 @@ void presentRestart()
     c.stepOver = 0;
     c.shown = 0;
     c.frame++;
+    g_presentCollisionGeneration++;
     c.nnoted = 0;
     c.notedOver = 0;
 }

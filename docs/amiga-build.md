@@ -151,6 +151,9 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   to the cache entry until the batch closes the record or takes the miss path. The report
   counts warm hits, hits that encode the entry, misses and handler evaluations. The comparison
   pairs warm hits by DLI index and step count, using the smaller count for each pair.
+  The collision rows give call counts and per-call costs for the scan, candidate selection and
+  walk, and price the walk separately at a read and at the VBI. HITCLR uses self cycles because
+  the clock tail-calls it. The collision read's inclusive cost includes DLI evaluation.
   `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
