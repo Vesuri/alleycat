@@ -380,20 +380,24 @@ only if NMIEN enables DLIs when it is evaluated, with VDSLST's handler then; a V
 translated handler stops. `rt_dli_eval_call` runs the handler with constants: A, X and Y 0, N
 set, V, D and C clear, Z set, I set, `a4` 3 bytes below main code's S as last seen
 (`rt_main_a4`: at the VBI and at main code's collision and PM accesses),
-`a5` 0 for its timed writes' count (T16 point 8), and `a2` the log or the Copper generator's
-timed-store stream. Around it, the frame's
+`a5` 0 for its timed writes' count (T16 point 8), and `a2` the access log or the next step slot
+in the frame input. Around it, the frame's
 registers are taken if not yet (`rt_present_top`), the registers changed outside DLIs since the
 last become the DLI's jumps (`presentDliBegin`), and the DLI's steps are closed
 (`rt_present_dli`). RANDOM in a handler is on the guest clock; VCOUNT, and WSYNC other than by
 its timed entry, are loud stops.
 
-**The Copper generators** (T17 point 6). On the direct display path, the bounded handlers in
-`dli_poke_table` use their second lowering. Each store appends its end cycle, latch index and
-byte through `a2`, with bit 7 of the index marking an indexed store. It also writes the latch,
-except for WSYNC. `presentDliPokes` puts those values in the collecting frame's step slots,
-with their runs and collision notes, from the same read instant and handler stores as the
-full recorder. The title's `$5ABA` and the love screen's `$49F4` qualify. The replay path
-serves the other handlers and machines with fast memory.
+**The Copper generators** (T17 point 6). Each of the seven cacheable handlers has a second
+lowering in `dli_poke_table`. On the direct display path, handlers whose proof rules out
+collision-register writes use it when the frame input has room. Each timed store latches
+the byte, except for WSYNC, and writes one step slot through `a2`. The first word holds its
+end cycle with bit 15 set, the third byte is its value, and the fourth is its register with
+bit 7 set for indexed stores. Placement expands the time between stores only when a DLI's
+timing changes. The guard on a dynamic indexed read uses the same kept bytes as the access
+log, so both lowerings use the same read instant. Sound and RANDOM use their runtime entries.
+The collision walk can read HPOS and SIZE from either step format, including on overflow of
+the notes. The A500 uses batched replay for handlers that write collision registers. Machines
+with fast memory use replay and the ordinary recorder.
 
 **The keeps** (T17 point 4, `keep.cpp`). The translator's tables `keep_read_ranges` (the
 DLIs' read set) and `keep_screen_ranges` (the screen) mark a bitmap, `rt_keep_map`, at
@@ -765,10 +769,12 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   it, and at a DLI's scanline a WAIT and the copper
   interrupt (`MOVE INTREQ,#$8010`), as ANTIC raises the NMI at the last line of the
   instruction. A template reserves the MOVEs a line's writes can affect for the playfield and
-  the sprites in use. Its sources are top registers and colour bands in line order, including
-  both nibbles of mode 2's mixed colour. Equal values still have slots, so their next change
-  can use the same list. SPRxPOS and BPLCON1 have slots at their respective moves. Plane
-  pointers are fixed for a buffer while its own-plane layout holds. `splitBands` also feeds
+  the sprites in use. Its palette slots name byte offsets in the frame input, from the top
+  registers, placed DLI writes or main code's colour writes, including both sources for mode
+  2's mixed colour. Equal values still have slots, so their next change can use the same list.
+  Stable DLI placement with palette changes can keep the previous band split. SPRxPOS and
+  BPLCON1 have slots at their respective moves. Plane pointers are fixed for a buffer while
+  its own-plane layout holds. `splitBands` also feeds
   HPOS and SIZE to the PM segments and DMACTL, GRACTL, PMBASE and PRIOR to the sprite builder.
   Each of the three lists receives the template on its first build with the current layout.
   Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
@@ -899,19 +905,21 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    bands appended out of line order; and the walk, the DLIs' count, the entry's DMACTL and
    HSCROL, a DLI's steps' count, its first cycle and its steps left out of the last call's.
    `tests/copper_template_diff.py` decodes all three lists, on both plane paths, against full
-   emission. Its controls plant an offset error, a wrong mixed colour, a stale SPRxPOS or
-   BPLCON1 value, and a missed display-list mark. `make test-blocks` checks the generators' timed-store stream,
-   latch, registers and guest stores against the original handler on the 6502 core, with a
-   one-cycle timing plant.
-6. Sixty-seven plants, each of which must fail: the kept screen bytes not read, and not marked
+   emission using ordinary steps. Its controls plant a wrong Copper offset, a wrong mixed
+   colour, a wrong source offset, compact timing drift, stale band splits after a timing change
+   and after main code stops writing colours, a stale SPRxPOS or BPLCON1 value, and a missed
+   display-list mark. `make test-blocks` checks the generators' timed stores, latch, registers
+   and guest stores against the original handler on the 6502 core. Its two controls shift the
+   timing and bypass the indexed read guard.
+6. Sixty-five plants, each of which must fail: the kept screen bytes not read, and not marked
    again where memory differs, a screen store's keep of lines not yet fetched, a byte's unkept
    line not found (`presentScreenShown`); a list's planes left stale by another list's
    copy, no own planes on the HSCROL lines, the pointers' change a line late, a walk that moves the own planes not counted, the copy path's
    slots not every line's, the waits' PM memory not read, its changes not marked, and the stores left out not
    marked back on guest memory; mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour
-   change taken for none, the bands split again only on a walk, a repeated colour band split
-   as a change, COLBK's change below the top never moved, a register's colours cut to the
+   change taken for none, a repeated colour band dropped, COLBK's change below the top never
+   moved, a register's colours cut to the
    playfield's, the fifth player's colours not counted, the bands' compare skipped, the bands'
    generation not advanced, half compared, half kept, a skipped conversion; for players and
    missiles, HSTART one pixel off, the pair colours swapped, no fifth player, the missile bits'
@@ -1466,10 +1474,10 @@ MEASURED: both states equal the reference outside the named ranges. At boot-load
 and page one below S differ. At game-entry RTCLOK, ATRACT, CDTMV1 and page one below S also
 differ. The boot makes 255 sector reads, as on the reference. From game-entry the frame wait
 returns after 1 vertical blank, RTCLOK +1. The loading screen: 92,160 pixels, no difference. The
-title, at the 498th vertical blank after 100 DLIs: 86,346 pixels (93.7%), no difference, its
+title, at the 503rd vertical blank after 108 DLIs: 85,660 pixels (92.9%), no difference, its
 DLIs, evaluated, on the list's scanlines 75, 91, 119 and 209, as on the reference, with no
-copper request; 4,096 pixels were
+copper request; 4,800 pixels were
 left out for the different screen memory. Its real video: 349,440 screenshot pixels at offset
 (26, 36), 344 of them the cat's sprite pixels (86 in the frame), no difference. At the quit,
-guest time was 2,170 cycles behind real time. VCOUNT and WSYNC are not reached, and the report does not count
+guest time was 78,068 cycles behind real time. VCOUNT and WSYNC are not reached, and the report does not count
 SETVBV calls; `make test-os` holds the deferred VBI's path.

@@ -776,13 +776,37 @@ def poke_handlers(pg: Program, rng: random.Random, counts: Counter) -> list[str]
     end, stack = D.NATIVE, D.NATIVE - 4
     c.write(stack, end.to_bytes(4, "big") + b"\x4e\x71")
     c.stubs[end] = lambda _c: True
+    stop = pg.stub_at["rt_dli_read_stop"]
+    c.write(stop, b"\x4e\x71")
+    c.stubs[stop] = lambda _c: True
+    random_byte = 0xA6
+    random_addr = 0xD20A
+
+    def random_read(core):
+        core.w("d7", (core.r("d7") & ~0xFF) | random_byte)
+        return False
+
+    def sound_write(reg):
+        def write(core):
+            core.write(POKE_LATCH + reg, bytes((core.r("d7") & 0xFF,)))
+            return False
+        return write
+
+    for name, stub in {chips.RANDOM: random_read,
+                       **{e: sound_write(reg) for e, reg in chips.DLI_SOUND.items()}}.items():
+        addr = pg.stub_at[name]
+        c.write(addr, b"\x4e\x75")
+        c.stubs[addr] = stub
     g = pg.prog.cfgs["game"]
     initial = pg.images["game"].mem
     for h, entry in sorted(pg.poke_at.items()):
+        code = flow.closure(pg.prog.p["game"], [h])
+        instruction_bytes = {a + j for a in code for j in range(g.insns[a].size)}
         for case in range(64):
             mem = bytearray(initial)
-            for a in pg.prog.dli_reads:
+            for a in pg.prog.dli_reads - instruction_bytes:
                 mem[a] = rng.getrandbits(8)
+            mem[random_addr] = random_byte
             # Include each small counter value to cover every title branch, plus high bytes.
             mem[0x02A8] = case if case < 32 else rng.getrandbits(8)
             o.load(mem)
@@ -791,19 +815,30 @@ def poke_handlers(pg: Program, rng: random.Random, counts: Counter) -> list[str]
             latch = bytearray(0x50)
             timed = set()
             cycle = 0
+            expected_pc = end
             for _ in range(HANDLER_STEPS):
-                i = g.insns[r.pc]
+                i = g.insns.get(r.pc)
+                if r.pc not in code or i is None:
+                    return [f"Copper generator ${h:04X}: the 6502 left its code at ${r.pc:04X}"]
                 length = K.base(i.mnem, i.mode)
                 cycle += length
-                if i.mnem in STORES:
+                if i.mode in MEMORY_MODES and i.mnem != "JMP":
                     ea = X.effective(None, i.mode, i.operand, r.x, r.y)
-                    if chips.in_chips(ea):
-                        reg = (ea & 31) if ea >> 8 == 0xD0 else (ea & 15) | 0x40
+                    if i.mnem not in STORES and not chips.in_chips(ea) and ea not in pg.prog.dli_reads:
+                        expected_pc = stop
+                        break
+                    if i.mnem in STORES and chips.in_chips(ea):
+                        e = emit.chip_entry(ea, "w")
                         byte = getattr(r, i.mnem[-1].lower())
-                        expected += struct.pack(">HBB", cycle, reg | (0x80 if length == 5 else 0), byte)
                         timed.add(ea)
-                        if reg != 0x4A:
-                            latch[reg] = byte
+                        if e in chips.DLI_SOUND:
+                            latch[chips.DLI_SOUND[e]] = byte
+                        else:
+                            reg = (ea & 31) if ea >> 8 == 0xD0 else (ea & 15) | 0x40
+                            expected += struct.pack(">HBB", cycle | 0x8000, byte,
+                                                    reg | (0x80 if length == 5 else 0))
+                            if reg != 0x4A:
+                                latch[reg] = byte
                 if o.step(r) != X.A8_OK:
                     return [f"Copper generator ${h:04X}: 6502 fault at ${i.addr:04X}"]
                 if i.mnem == "RTI":
@@ -827,14 +862,17 @@ def poke_handlers(pg: Program, rng: random.Random, counts: Counter) -> list[str]
             want_regs = (r.a, r.x, r.y, r.s)
             got_regs = (*(c.r(reg) & 255 for reg in ("d0", "d1", "d2")),
                         c.r("a4") - D.GUEST - 0x101)
-            if fault or c.r("pc") != end:
-                return [f"Copper generator ${h:04X} case {case}: {fault or 'no RTI'}"]
+            if fault or c.r("pc") != expected_pc:
+                exit_name = "indexed read stop" if expected_pc == stop else "RTI"
+                return [f"Copper generator ${h:04X} case {case}: {fault or f'no {exit_name}'}"]
             if c.r("a2") != D.DLILOG + len(expected) or c.read(D.DLILOG, len(expected)) != expected:
                 return [f"Copper generator ${h:04X} case {case}: timed store stream differs"]
             if (c.read(POKE_LATCH, 0x50) != latch or c.read(D.GUEST, 0x10000) != wanted_mem or
                     got_regs != want_regs):
                 return [f"Copper generator ${h:04X} case {case}: registers, latch or memory differ"]
             counts["Copper generator runs"] += 1
+            if expected_pc == stop:
+                counts["Copper generator read stops"] += 1
     return []
 
 
@@ -894,7 +932,8 @@ def main(argv=None) -> int:
     for b in run.bad:
         print("MISMATCH " + b)
     k = run.counts
-    print(f"blocks: {k['Copper generator runs']} Copper generator runs against the 6502")
+    print(f"blocks: {k['Copper generator runs']} Copper generator runs against the 6502, "
+          f"{k['Copper generator read stops']} indexed read stops")
     print(f"blocks: {len(todo)} executed leaders x {a.per} and {len(focus)} depth-2 RTS blocks x "
           f"{DISPATCH_RUNS} and {len(edge)} pointer-store blocks x {len(STACK_EDGES)} stack-page "
           f"edges x {STACK_RUNS}: {k['blocks']} blocks, {k['bad']} mismatches")
@@ -918,7 +957,7 @@ def main(argv=None) -> int:
             "clock: VBI handler blocks", "clock reads timed", "DLI writes timed", "PM bytes checked",
             "kept bytes checked",
             "DLI log entries checked", "DLI handler runs", "DLI handler bounds reached",
-            "Copper generator runs")
+            "Copper generator runs", "Copper generator read stops")
     missing = [x for x in need if not k[x]]
     ok = k["blocks"] and not k["bad"] and not missing
     if missing:

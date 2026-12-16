@@ -51,7 +51,8 @@ REG = {"A": "d0", "X": "d1", "Y": "d2"}
 INDEX = {"abx": "d1", "aby": "d2", "zpx": "d1", "zpy": "d2"}
 INTENA = "rt_intena"  # T13: the runtime's INTENA address (Amiga $DFF09A), writable in user mode
 MASK, UNMASK = f"move.w\t#$4000,{INTENA}", f"move.w\t#$c000,{INTENA}"
-STOPS = ("rt_stop_brk", "rt_stop_site", "rt_stop_dispatch", "rt_stop_stack", "rt_stop_code")
+STOPS = ("rt_stop_brk", "rt_stop_site", "rt_stop_dispatch", "rt_stop_stack", "rt_stop_code",
+         "rt_dli_read_stop")
 # page one: the guest stack, whose pending return addresses no return site checks (T10)
 STACK_PAGE = (0x0100, 0x01FF)
 OS_EFFECT = Effect(frozenset({"d0", "d1", "d2", "d6", "d7", "a0", "a1"}), True, True,
@@ -120,6 +121,7 @@ class Ctx:
     log: bool = False                          # T17 point 5: a cacheable DLI handler's code
                                                # logs its operand accesses through a2
     poke: int | None = None                    # Copper generator: cycles after a timed write
+    poke_read: tuple[tuple[int, int], ...] | None = None  # allowed index intervals for a read
     inline_chips: bool = True                  # T8: chips.INLINE registers as moves (not in
                                                # DLI code, whose chip accesses go by entry)
     random_store: tuple | None = None          # T17 point 5: a logged store of RANDOM's value,
@@ -362,6 +364,8 @@ class Body:
         i = self.i
         k = self.kind(rw)
         m, o = i.mode, i.operand
+        if rw != "w" and self.ctx.poke_read is not None:
+            self.guard_poke_read(INDEX[m])
         if k == "const":
             return k, guest(o)
         if k == "chip":
@@ -429,7 +433,8 @@ class Body:
         """Store the byte in register src to the operand (STA, STX, STY)."""
         i = self.i
         k, op = self.prepare("w")
-        if self.ctx.poke is not None and k in ("chip", "chipx"):
+        if self.ctx.poke is not None and (k == "chipx" or
+                                        (k == "chip" and chips.entry(i.operand, "w") in chips.DLI_TIMED)):
             self.poke_write(src, k == "chipx")
             return
         if k == "chip":
@@ -491,28 +496,41 @@ class Body:
         self.stats["PM store check"] += 1
         self.stats["stack page check"] += 1
 
+    def guard_poke_read(self, index: str) -> None:
+        """Reject accesses outside the same kept set the original access log checks."""
+        ok, bad = self.local(), self.local()
+        for first, last in self.ctx.poke_read:
+            if first:
+                self.emit(f"cmpi.b\t#{hx(first)},{index}")
+                self.emit(f"bcs.w\t{bad}")
+            self.emit(f"cmpi.b\t#{hx(last)},{index}")
+            self.emit(f"bls.w\t{ok}")
+        self.emit(f"bra.w\t{bad}")
+        self.at(ok)
+        self.cold += [f"{bad}:", "\tjmp\trt_dli_read_stop"]
+
     def poke_write(self, src: str, indexed: bool) -> None:
-        """The template's timed store (T17): end cycle, register (bit 7 for 5 cycles), byte.
+        """The template's timed store (T17): tagged end cycle, byte, register.
 
         The path proof restricts indexed writes here to GTIA. WSYNC has a slot but no latch.
         """
         self.emit("move.w\ta5,d7")
-        if self.ctx.poke:
-            self.emit(f"subi.w\t#{self.ctx.poke},d7")
+        self.emit(f"subi.w\t#{hx(self.ctx.poke + 0x8000)},d7")
         self.emit("move.w\td7,(a2)+")
         if indexed:
             self.emit("andi.w\t#$1f,d6")
             self.emit("lea\trt_chip_latch,a0")
             self.emit(f"move.b\t{src},(0,a0,d6.w)")
             self.emit("ori.b\t#$80,d6")
+            self.emit(f"move.b\t{src},(a2)+")
             self.emit("move.b\td6,(a2)+")
         else:
             addr = self.i.operand
             reg = (addr & 0x1F) if addr < 0xD100 else (0x40 | (addr & 0x0F))
             if reg != 0x4A:
                 self.emit(f"move.b\t{src},rt_chip_latch+{hx(reg)}")
+            self.emit(f"move.b\t{src},(a2)+")
             self.emit(f"move.b\t#{hx(reg)},(a2)+")
-        self.emit(f"move.b\t{src},(a2)+")
 
     def rmw(self, op: Callable[[str], None]) -> str:
         """A read-modify-write of the operand (INC, DEC, the memory shifts); returns the kind

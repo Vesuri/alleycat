@@ -110,6 +110,19 @@ void present_dli_step(int at, int kind, int reg, int value, int cycles)
     presentDliStep((uint16_t)at, (uint8_t)kind, (uint8_t)reg, (uint8_t)value, (uint8_t)cycles);
 }
 void present_dli_end() { rt_present_dli(); }
+void present_dli_compact(const uint8_t* records, uint16_t n)
+{
+    PresentInput& in = presentCollecting();
+    PresentStep* out = in.step + in.nsteps;
+    for (uint16_t i = 0; i < n; i++) {
+        PresentStep s = {records[0], records[1], records[2], records[3]};
+        records += sizeof(PresentStep);
+        if (s.writeReg() != 0x4A)
+            rt_chip_latch[s.writeReg()] = s.value;
+        *out++ = s;
+    }
+    presentDliPokes(out, true);
+}
 const char* present_frame(int list)
 {
     presentSwap();

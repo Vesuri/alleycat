@@ -297,6 +297,8 @@ PLANTS = [
      lambda: patched(E.Program, "dli_writes", late_dli_write)),
     ("copper-poke", "poke", "a Copper generator's timed write's count one cycle off (T17)",
      lambda: patched(L.Body, "poke_write", late_poke)),
+    ("copper-read-guard", "poke", "a Copper generator's indexed read guard removed (T17)",
+     lambda: patched(L.Body, "guard_poke_read", lambda self, index: None)),
     ("dli-log", "program", "a cacheable DLI handler's indexed reads not logged (T17 point 5)",
      lambda: patched(L.Body, "log", unlogged_index)),
     ("dli-bound", "program", "each cacheable DLI handler's log bound one less (T17 point 5)",

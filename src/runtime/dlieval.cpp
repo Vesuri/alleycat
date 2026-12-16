@@ -44,6 +44,7 @@ struct DliEvalRow {
 extern "C" const DliEvalRow dli_eval_table[];
 extern "C" const uint16_t dli_eval_count;
 extern "C" const void* const dli_poke_table[];     // parallel to dli_eval_table
+extern "C" const uint8_t dli_poke_notes[];
 
 uint32_t g_dliEvaluated = 0;
 uint32_t g_dliReplayed = 0;
@@ -102,8 +103,6 @@ static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
                   offsetof(PresentInput, at) == kDliCodeAt && kPresentDliSteps == kDliCodeSteps,
               "dlicode.h's PresentInput");
 LogEntry s_log[kDliLogMax];             // a run's log (a handler not cacheable logs nothing)
-static_assert(sizeof(DliPoke) == 4, "the template generator writes a word and two bytes");
-DliPoke s_pokes[kDliLogMax];            // bounded by translator/emit.py's dli_pokes
 const void* s_pokeLabel;
 
 }  // namespace
@@ -143,11 +142,13 @@ const DliEvalRow* row(uint16_t handler)
 
 void runPokes()
 {
-    uint32_t end = rt_dli_eval_call(s_pokeLabel, rt_main_a4 - 3, s_pokes);
-    if (end < (uint32_t)s_pokes || end > (uint32_t)(s_pokes + kDliLogMax) ||
-        ((end - (uint32_t)s_pokes) & 3))
+    PresentInput& in = presentCollecting();
+    PresentStep* first = in.step + in.nsteps;
+    uint32_t end = rt_dli_eval_call(s_pokeLabel, rt_main_a4 - 3, first);
+    uint32_t bytes = end - (uint32_t)first;
+    if (bytes > kPresentPokeLimit * sizeof(PresentStep) || (bytes & 3))
         rt_stop_service("the DLIs: a Copper generator passed its store bound");
-    presentDliPokes(s_pokes, (const DliPoke*)end);
+    presentDliPokes((PresentStep*)end, false);
     g_dliPoked++;
 }
 
@@ -420,8 +421,13 @@ static void evalTo(int line, int cycle)
                 rt_stop_service("the DLIs: VDSLST is no translated handler");
             st.bound = r->bound;
 #if !defined(DLI_CACHE_OFF) && !defined(DLI_CACHE_CHECK)
-            if (g_present.ownLines == kPresentOwnLines)
-                s_pokeLabel = dli_poke_table[r - dli_eval_table];
+            if (g_present.ownLines == kPresentOwnLines) {
+                unsigned index = (unsigned)(r - dli_eval_table);
+                // The handlers that write collision registers are cheaper in batched
+                // replay on the A500. Their records bind to the same Copper slots.
+                if (!dli_poke_notes[index])
+                    s_pokeLabel = dli_poke_table[index];
+            }
 #endif
         }
         const void* label = st.label;
@@ -430,7 +436,8 @@ static void evalTo(int line, int cycle)
         PresentInput& c = presentCollecting();
         CacheEntry* e = st.bound && c.dlis < kPresentMaxDli ? &s_cache[k] : 0;
         presentDliBegin(kPresentDliX0);
-        if (s_pokeLabel)
+        if (s_pokeLabel && c.dlis < kPresentMaxDli &&
+            c.nsteps <= kPresentDliSteps - kPresentPokeLimit)
             runPokes();
         else if (e && e->label == label && replay(label, *e))
             g_dliReplayed++;
@@ -439,6 +446,12 @@ static void evalTo(int line, int cycle)
         rt_present_dli();
         g_dliEvaluated++;
     }
+}
+
+// Generated indexed reads outside the keeps fail at the access.
+extern "C" void rt_dli_read_stop()
+{
+    rt_stop_service("the DLIs: a Copper generator read a byte outside its read set (the keeps)");
 }
 
 // Main code's NMIEN write that turns the DLIs on or off (entries.s), at a5: the DLIs before it

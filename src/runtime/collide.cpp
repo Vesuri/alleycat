@@ -302,13 +302,15 @@ void scanWrite(Scan& sc, uint8_t reg, uint8_t v)
 
 void scanStep(Scan& sc, const PresentStep& st)
 {
-    if (st.kind != kStepWrite && st.kind != kStepJump)
+    bool write = st.kind == kStepWrite || st.compact();
+    if (!write && st.kind != kStepJump)
         return;
-    if (st.reg == kDmactl || st.reg == kGractl || st.reg == kPmbase) {
-        sc.regs[st.reg] = st.value;
+    uint8_t reg = st.writeReg();
+    if (reg == kDmactl || reg == kGractl || reg == kPmbase) {
+        sc.regs[reg] = st.value;
         sc.on = dmaOn(sc.regs, sc.why) || sc.on;
-    } else if (st.kind == kStepWrite && st.reg <= 12)
-        scanWrite(sc, st.reg, st.value);
+    } else if (write && reg <= 12)
+        scanWrite(sc, reg, st.value);
 }
 
 // The scan of `in` up to its writes now: from the start when the input or the top it began with
@@ -358,7 +360,7 @@ __attribute__((noinline)) void frameScan(const PresentInput& in)
         uint8_t k = sc.noted, n = in.nnoted;
         for (; k < n; k++) {
             const PresentStep& st = step[nt[k]];
-            uint8_t r = st.reg;
+            uint8_t r = st.writeReg();
             if (r >= 8) {
                 scanStep(sc, st);
                 continue;

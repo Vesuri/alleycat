@@ -67,14 +67,22 @@ A500's own checks and speed are item 25's.
          19 patches after. The timing model ran 58 times before and zero after. The DLI surface
          took 33,593 and 26,355 cycles a field. Sprite and conversion work differed between the
          windows. The title made 42 and 41 attract steps, with 64 and 66 dropped presentations.
-         Remaining: bind the generated stores to the template's value sources at structure
-         changes, so a matching frame skips expanding the store stream into steps, placing and
-         comparing bands, and replaying cache entries. Keep each DLI's read instant and the HPOS
-         and SIZE stream the collision model uses. Extend the generator path from the title to
-         the remaining screens. Check with `make test-present`, its Copper differential and
-         plants, `make test-blocks`, `make test-collide`, `make test-host` and `make test-amiga`.
-         The target remains under 10,000 cycles a field for the title's build and DLIs, with no
-         frame dropped.
+         Copper palette slots now bind directly to the frame input where placement resolves
+         each write. All seven cacheable handlers can emit compact timed stores into that input.
+         Stable palette changes reuse placement and the band split. The A500 runs the compact
+         lowering where the handler's proof rules out collision-register writes. It uses batched
+         replay for the other handlers, which bind to the same Copper slots.
+         MEASURED by `make profile` over 100 A500 fields from title+120 on each build, DLI
+         work fell from 26,355 to 20,029 cycles a field. `presentDliPokes` took 2,683 and 511
+         cycles a call, and `buildCopper` took 23,795 and 15,964 cycles a call including its
+         callees. The title made 41 and 63 attract steps and presented 22 and 28 frames, with
+         66 and 63 dropped. The current `presentBuild` took 50,393 cycles a field including
+         28,803 in `buildSprites`. `presentConvert` took another 43,948. The target remains
+         under 10,000 cycles a field for the title's build and DLIs, with no frame dropped.
+         Steps 5 and 6 cover the sprite and conversion work.
+         The 20-field alley profile at play+60 took 48,407 and 43,155 DLI cycles a field with
+         these two builds, presenting 13 frames in both windows. The trial that ran all seven
+         compact handlers on the A500 dropped all 19 presentations due in its alley window.
       5. The sprites by marked rows: `rt_pm_store` marks rows, each list rebuilds the sprite
          rows marked since its last build and the control words only when the layout changes,
          HPOS by slots; the waits' PM snapshot (`presentPmWait`, about 22,000 cycles a call)
@@ -97,8 +105,8 @@ A500's own checks and speed are item 25's.
       and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
       (below), and the title's main code misses a trigger held 4 frames. Accept: `make
       test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
-    - `make test-amiga`'s A500 boot probe reached the title at the 498th vertical blank on the
-      Copper template build (MEASURED, one run). Accept: the probe under 600 in five runs, at
+    - `make test-amiga`'s A500 boot probe captured the title at the 503rd vertical blank on the
+      compact DLI build (MEASURED, one run). Accept: the probe under 600 in five runs, at
       an unchanged limit.
     - First targets, by the owner's decision, through translator optimisations
       ([design](design.md), "Feasibility"):

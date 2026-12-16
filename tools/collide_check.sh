@@ -100,6 +100,14 @@ PY
 	then bad "plant $1: its text is not in $2 once"; return; fi
 	if [ "$2" = collide.cpp ]; then c="$src"; else p="$src"; fi
 	build "$lib" "$c" "$p" || { bad "plant $1 does not build"; return; }
+	if [ "$1" = compact-note ] || [ "$1" = compact-overflow ]; then
+		if python3 tests/collide_diff.py "$lib" --compact --expect-fail > "$out/plant-$1.log" 2>&1; then
+			ok "plant $1 fails ($(tail -1 "$out/plant-$1.log"))"
+		else
+			bad "plant $1 (see $out/plant-$1.log)"
+		fi
+		return
+	fi
 	if diff_run "plant-$1" "$lib" --expect-fail; then
 		ok "plant $1 fails ($(grep -h '^collide: [a-z0-9-]*: [0-9]' "$out/plant-$1.log" | sed 's/.*reads (.*), \([0-9]*\) differ.*/\1/' | paste -sd+ - | bc) reads differ)"
 	else
@@ -109,6 +117,13 @@ PY
 . "$root/tools/jobs.sh"
 job_init "$out/jobs" '^collide: FAIL'
 plant() { job "plant-$1" plant_run "$@"; }
+if python3 tests/collide_diff.py build/collide/libcollide.dylib --compact; then
+	ok "compact DLI positions with and past the collision notes"
+else
+	bad "compact DLI positions"
+fi
+plant compact-note present.cpp 'if (noted(kStepWrite, reg)) {' 'if (false && noted(kStepWrite, reg)) {'
+plant compact-overflow collide.cpp 'uint8_t reg = st.writeReg();' 'uint8_t reg = st.reg;'
 plant keep collide.cpp 'rt_coll_valid[i] = 1;' 'return;'
 plant row-ahead collide.cpp '(int16_t)(addr & 0xFF) > rt_coll_row' '(int16_t)(addr & 0xFF) > rt_coll_row + 1'
 plant clear-keeps collide.cpp 's_pp[k] = s_mp[k] = 0;' '(void)k;'

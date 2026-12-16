@@ -469,6 +469,12 @@ uint16_t s_nkeep;
 // placeDlis' fillings of s_band, and the filling s_keep holds the same bands as: while the two
 // are equal, the frame presented's bands are the last frame built's
 uint32_t s_bandGen = 1, s_keepGen = 0;
+uint32_t s_bandLayoutGen = 1, s_bandDeltaBase;
+const uint8_t kStructure = 1, kColours = 2;
+#ifndef PLACE_CACHE_OFF
+const uint8_t kSpriteBands = 4;
+#endif
+uint8_t s_bandDelta;
 Band s_cband[kMaxBands];        // the frame being collected's (the collision model's)
 uint16_t s_ncband;
 
@@ -518,6 +524,52 @@ struct PlaceCache {
 PlaceCache s_place[2];
 uint16_t s_walk = 1;        // s_ir, s_fetched and s_dliAt's generation: a walk sets them anew
 
+uint16_t pokeEnd(const PresentStep& st)
+{
+    return (uint16_t)((st.kind & 0x7F) << 8 | st.reg);
+}
+
+// The timing model consumes runs and writes. Decode the compact suffix only on a placement
+// miss and keep its source indices in the original input. The largest bounded handler
+// executes 256 instructions, each at most seven base cycles.
+const int kDecodedSteps = 2 * kPresentPokeLimit + 256 * 7 / 255 + 0x50;
+PresentStep s_decoded[kDecodedSteps];
+uint8_t s_recordIndex[kDecodedSteps];
+static_assert(kDecodedSteps <= 256, "a decoded step's source index fits a byte");
+
+int decodePokes(const PresentStep* st, uint16_t n)
+{
+    uint16_t at = 0;
+    int ns = 0;
+    for (uint16_t i = 0; i < n; i++) {
+        const PresentStep& s = st[i];
+        if (!s.compact()) {
+            if (ns == kDecodedSteps)
+                return -1;
+            s_recordIndex[ns] = (uint8_t)i;
+            s_decoded[ns++] = s;
+            continue;
+        }
+        uint8_t cycles = (s.cycles & 0x80) ? 5 : 4;
+        uint16_t end = pokeEnd(s);
+        while (end > at + cycles) {
+            uint16_t gap = (uint16_t)(end - at - cycles);
+            uint8_t run = gap > 255 ? (uint8_t)255 : (uint8_t)gap;
+            if (ns == kDecodedSteps)
+                return -1;
+            s_decoded[ns++] = {kStepRun, 0, 0, run};
+            at = (uint16_t)(at + run);
+        }
+        uint8_t reg = s.writeReg();
+        if (ns == kDecodedSteps)
+            return -1;
+        s_recordIndex[ns] = (uint8_t)i;
+        s_decoded[ns++] = {reg == kWsync ? kStepWsync : kStepWrite, reg, s.value, cycles};
+        at = (uint16_t)(at + cycles);
+    }
+    return ns;
+}
+
 void newWalk()
 {
     if (!++s_walk)
@@ -558,7 +610,8 @@ bool sameTiming(const DliPlaced& c, const PresentStep* was, const PresentDli& d,
     const Long valueMask = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? 0x0000FF00 : 0x00FF0000;
     for (uint16_t i = d.n; i; i--, was++, now++) {
         Long diff = *(const Long*)was ^ *(const Long*)now;
-        if (diff && ((diff & ~valueMask) || now->reg == kDmactl || now->reg == kHscrol))
+        if (diff && ((diff & ~valueMask) || now->writeReg() == kDmactl ||
+                     now->writeReg() == kHscrol))
             return false;
     }
     return true;
@@ -610,7 +663,7 @@ bool sameFrame(const PlaceCache& pc, const PresentInput& in, int ndli, uint8_t d
 
 #ifndef PLACE_CACHE_OFF
 bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmactl,
-                  uint8_t hscrol, Band* out)
+                  uint8_t hscrol, Band* out, uint8_t& delta)
 {
     const PlaceFrame& f = pc.frame;
     if (f.walk != s_walk || f.ndli != ndli || f.dmactl != dmactl || f.hscrol != hscrol)
@@ -627,8 +680,16 @@ bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmac
         dmactl = c.dmactlOut;
         hscrol = c.hscrolOut;
     }
-    for (uint16_t i = 0; i < f.nout; i++)
-        out[i].value = in.step[f.source[i]].value;
+    for (uint16_t i = 0; i < f.nout; i++) {
+        uint8_t value = in.step[f.source[i]].value;
+        if (out[i].value == value)
+            continue;
+        out[i].value = value;
+        uint8_t reg = out[i].reg;
+        delta |= structural(reg) ? kStructure : kColours;
+        if (reg < kPmRegs || reg == kPrior || reg == kDmactl || reg == kGractl || reg == kPmbase)
+            delta |= kSpriteBands;
+    }
     for (int k = 0; k < ndli; k++) {
         const PresentDli& d = in.dli[k];
         const Long* from = (const Long*)in.step + d.first;
@@ -660,16 +721,25 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
         return 0;
     }
 #ifndef PLACE_CACHE_OFF
-    if (refreshFrame(pc, in, ndli, dmactl, hscrol, out)) {
-        if (out == s_band)
+    uint8_t delta = 0;
+    if (refreshFrame(pc, in, ndli, dmactl, hscrol, out, delta)) {
+        if (out == s_band) {
+            s_bandDeltaBase = s_bandGen;
+            s_bandDelta = (uint8_t)(delta & (kStructure | kColours));
             s_bandGen++;
+            if (delta & kSpriteBands)
+                s_bandLayoutGen++;
+        }
         g_presentStats.placedKept += ndli;
         nout = f.nout;
         return 0;
     }
 #endif
-    if (out == s_band)
+    if (out == s_band) {
         s_bandGen++;
+        s_bandLayoutGen++;
+        s_bandDeltaBase = 0;
+    }
     f.walk = 0;
     f.ndli = (uint8_t)ndli;
     f.dmactl = dmactl;
@@ -709,12 +779,17 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
                     else if (st[i].reg == kHscrol)
                         hscrol = (uint8_t)(st[i].value & 15);
                 }
-            const char* why = presentTimeDli(L, d.x0, st, d.n, dmactl, hscrol, s_tLine, s_tCycle);
+            const bool compact = d.n && st[d.n - 1].compact();
+            const PresentStep* timed = compact ? s_decoded : st;
+            int ntimed = compact ? decodePokes(st, d.n) : d.n;
+            if (ntimed < 0)
+                return "the presenter: a Copper generator passed its decoded step bound";
+            const char* why = presentTimeDli(L, d.x0, timed, ntimed, dmactl, hscrol, s_tLine, s_tCycle);
             if (why)
                 return why;
             uint16_t nb = 0;
-            for (uint16_t i = 0; i < d.n; i++) {
-                const PresentStep& s = st[i];
+            for (uint16_t i = 0; i < ntimed; i++) {
+                const PresentStep& s = timed[i];
                 if ((s.kind != kStepJump && s.kind != kStepWrite) || !presented(s.reg))
                     continue;
                 int at = s.kind == kStepJump ? L + 1 : s_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0);
@@ -727,7 +802,7 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
                     source[j] = source[j - 1];
                     j--;
                 }
-                source[j] = i;
+                source[j] = compact ? s_recordIndex[i] : i;
                 b[j].line = (uint8_t)at;
                 b[j].reg = s.reg;
             }
@@ -805,6 +880,7 @@ static_assert(kColpm0 + 4 == kColpf0 && kColpf0 + 3 == kColpf3 && kColpf3 + 1 ==
               kColbk + 1 == kPrior, "colourBytes' registers are COLPM0 to PRIOR");
 const int kColourRegs = kPrior - kColpm0 + 1;
 Band s_colBand[kMaxBands + kPresentColWrites];     // with main code's colour writes
+uint16_t s_colSource[kMaxBands + kPresentColWrites]; // byte offsets in PresentInput
 uint16_t s_ncolBand;
 const char* checkRegs(const uint8_t* regs)
 {
@@ -855,7 +931,6 @@ void sigRegs(const uint8_t* regs, uint8_t* out)
 }
 // What differs from a signature: kStructure (DMACTL to VSCROL), kColours (the rest)
 const int kSigStructure = 8;
-const uint8_t kStructure = 1, kColours = 2;
 uint8_t sigDiff(const uint8_t* regs, const uint8_t* sig)
 {
     uint8_t now[kSigRegs];
@@ -1115,7 +1190,9 @@ int compareLast()
     if (placeDlis(in, s_band, s_nband))
         return kRebuild;            // the walk finds the stop again
     if (s_keepGen != s_bandGen || s_nband != s_nkeep) {     // the same bands differ in nothing
-        if (sameBands())
+        if (s_bandDeltaBase == s_keepGen && s_nband == s_nkeep)
+            d |= s_bandDelta;
+        else if (sameBands())
             s_keepGen = s_bandGen;
         else
             d |= bandDiff(s_band, s_nband, s_keep, s_nkeep);
@@ -1629,18 +1706,20 @@ uint16_t s_nhpBand;
 
 // The frame's bands split into the lists that read them: s_hpBand, s_pmBand and s_colBand,
 // each in line order (a band of a register no list reads in none), again only when
-// placeDlis filled the bands since (s_bandGen), the frame is walked, or main code wrote colours
+// placeDlis changed their geometry or sprite values, the frame is walked, or main code wrote colours
 // in this frame or the last split's. s_colBand has main code's colour writes among the bands, a
 // band before main code's writes of its line. Counts, not pointer differences (a division by 3).
 uint32_t s_splitGen = 0;
+uint32_t s_splitSerial;
 uint16_t s_splitN;
 uint16_t s_splitCol;
 void splitBands()
 {
     const PresentInput& in = *s_in;
-    if (s_splitGen == s_bandGen && s_splitN == s_nband && !in.ncol && !s_splitCol)
+    if (s_splitGen == s_bandLayoutGen && s_splitN == s_nband && !in.ncol && !s_splitCol)
         return;
-    s_splitGen = s_bandGen;
+    s_splitGen = s_bandLayoutGen;
+    s_splitSerial++;
     s_splitN = s_nband;
     s_splitCol = in.ncol;
     const PresentColWrite* w = in.col;
@@ -1648,10 +1727,14 @@ void splitBands()
     Band* hp = s_hpBand;
     Band* pm = s_pmBand;
     Band* col = s_colBand;
+    uint16_t band = 0, write = offsetof(PresentInput, col) + offsetof(PresentColWrite, value);
+    const uint16_t* source = s_place[0].frame.source;
     uint16_t nhp = 0, npm = 0, ncol = 0;
-    for (const Band* b = s_band, *e = s_band + s_nband;; b++) {
+    for (const Band* b = s_band, *e = s_band + s_nband;; b++, band++) {
         for (; w < we && (b == e || w->line < b->line); w++) {
             *col++ = {w->line, w->reg, w->value};
+            s_colSource[ncol] = write;
+            write += sizeof(PresentColWrite);
             ncol++;
         }
         if (b == e)
@@ -1659,6 +1742,8 @@ void splitBands()
         uint8_t r = b->reg, k = (uint8_t)(r - kColpm0);
         if (k < kColourRegs) {      // the colours first: most bands
             *col++ = *b;
+            s_colSource[ncol] = (uint16_t)(offsetof(PresentInput, step) +
+                source[band] * sizeof(PresentStep) + offsetof(PresentStep, value));
             ncol++;
             if (r != kPrior)
                 continue;
@@ -2269,6 +2354,8 @@ struct CopperTemplate {
     uint16_t delay[kPresentLines];
     uint16_t positions[kMaxPos];
     uint16_t bands[kMaxBands + kPresentColWrites];
+    uint16_t sources[kMaxBands + kPresentColWrites];
+    uint32_t splitSerial;
     uint8_t delays[kPresentLines], dlis[kPresentLines];
     uint16_t ncolour, nband, care, top, ownGen, moves;
     uint8_t npos, ndelay, ndli;
@@ -2397,12 +2484,12 @@ void recordChange(int line)
     g_presentStats.changes++;
 }
 
-uint8_t colourSource(uint16_t source)
+inline uint8_t colourSource(uint16_t source)
 {
-    return source < 0x50 ? s_in->top[source] : s_colBand[source - 0x50].value;
+    return ((const uint8_t*)s_in)[source];
 }
 
-uint8_t slotColour(const ColourSlot& slot)
+__attribute__((always_inline)) inline uint8_t slotColour(const ColourSlot& slot)
 {
     uint8_t lo = colourSource(slot.lo);
     return slot.lo == slot.hi ? lo : (uint8_t)((lo & 15) | (colourSource(slot.hi) & 0xF0));
@@ -2598,13 +2685,15 @@ const char* emitCopper(int list, bool on)
         if (nb == s) {
             uint16_t changed = 0;
             for (; cb < ce && cb->line == s; cb++, cbIndex++) {
+                uint16_t offset = s_colSource[cbIndex];
+                uint8_t value = colourSource(offset);
                 if (s_recordTemplate) {
                     int r = cb->reg - kColpm0;
-                    source[r] = (uint16_t)(0x50 + cbIndex);
-                    regs[cb->reg] = cb->value;
+                    source[r] = offset;
+                    regs[cb->reg] = value;
                     changed = (uint16_t)(changed | kRegColours.m[r]);
-                } else if (regs[cb->reg] != cb->value) {
-                    regs[cb->reg] = cb->value;
+                } else if (regs[cb->reg] != value) {
+                    regs[cb->reg] = value;
                     changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);
                 }
             }
@@ -2636,15 +2725,18 @@ const char* emitCopper(int list, bool on)
 #ifndef COPPER_TEMPLATE_OFF
 bool templateMatches(bool on)
 {
-    const CopperTemplate& t = s_template;
+    CopperTemplate& t = s_template;
     if (!t.valid || t.on != on || t.irq != g_presentDliIrq || t.top != g_presentTop ||
         t.ownGen != s_ownGen || t.nband != s_ncolBand || t.care != s_care ||
         t.npos != s_npos || t.ndelay != s_ndelay || t.ndli != s_sigReq ||
         t.fifth != bool(s_in->top[kPrior] & 0x10))
         return false;
-    for (uint16_t k = 0; k < t.nband; k++)
-        if (t.bands[k] != colourBandKey(s_colBand[k]))
-            return false;
+    if (t.splitSerial != s_splitSerial) {
+        for (uint16_t k = 0; k < t.nband; k++)
+            if (t.bands[k] != colourBandKey(s_colBand[k]) || t.sources[k] != s_colSource[k])
+                return false;
+        t.splitSerial = s_splitSerial;
+    }
     for (uint8_t k = 0; k < t.npos; k++)
         if (t.positions[k] != positionKey(s_pos[k]))
             return false;
@@ -2670,8 +2762,11 @@ void keepTemplate(bool on)
     t.ndelay = s_ndelay;
     t.ndli = s_sigReq;
     t.fifth = s_in->top[kPrior] & 0x10;
-    for (uint16_t k = 0; k < t.nband; k++)
+    t.splitSerial = s_splitSerial;
+    for (uint16_t k = 0; k < t.nband; k++) {
         t.bands[k] = colourBandKey(s_colBand[k]);
+        t.sources[k] = s_colSource[k];
+    }
     for (uint8_t k = 0; k < t.npos; k++)
         t.positions[k] = positionKey(s_pos[k]);
     for (uint8_t k = 0; k < t.ndelay; k++)
@@ -2839,27 +2934,37 @@ void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8
         c.regs[reg] = value;
 }
 
-void presentDliPokes(const DliPoke* p, const DliPoke* end)
+void presentDliPokes(PresentStep* end, bool notes)
 {
     PresentInput& c = presentCollecting();
-    if (c.dlis >= kPresentMaxDli)
-        return;
-    uint16_t at = c.at;
-    for (; p < end; p++) {
-        uint8_t reg = p->reg & 0x7F;
-        uint8_t cycles = (p->reg & 0x80) ? 5 : 4;
-        while (p->end > at + cycles) {
-            uint16_t gap = (uint16_t)(p->end - at - cycles);
-            uint8_t run = gap > 255 ? (uint8_t)255 : (uint8_t)gap;
-            addStep(c, kStepRun, 0, 0, run);
-            at = (uint16_t)(at + run);
-        }
-        addStep(c, reg == kWsync ? kStepWsync : kStepWrite, reg, p->value, cycles);
-        at = (uint16_t)(at + cycles);
-        if (reg != kWsync)
+    PresentStep* first = c.step + c.nsteps;
+    if (notes) {
+        for (const PresentStep* p = first; p < end; p++) {
+            uint8_t reg = p->writeReg();
+            if (reg == kWsync)
+                continue;
             c.regs[reg] = p->value;
+            if (noted(kStepWrite, reg)) {
+                if (c.nnoted == kPresentNoted)
+                    c.notedOver = 1;
+                else
+                    c.noted[c.nnoted++] = (uint16_t)(p - c.step);
+            }
+        }
+    } else {
+        // The proof rules out collision-visible writes. Take the latch's jump registers
+        // in groups, as presentDliBegin compares them before the next handler.
+        typedef uint32_t __attribute__((aligned(2), may_alias)) EvenLong;
+        for (int r = kColpm0; r <= kColbk; r += 4)
+            *(EvenLong*)(c.regs + r) = *(const EvenLong*)(rt_chip_latch + r);
+        *(uint16_t*)(c.regs + kDmactl) = *(const uint16_t*)(rt_chip_latch + kDmactl);
+        *(uint16_t*)(c.regs + kHscrol) = *(const uint16_t*)(rt_chip_latch + kHscrol);
+        c.regs[kPmbase] = rt_chip_latch[kPmbase];
+        c.regs[kChbase] = rt_chip_latch[kChbase];
     }
-    c.at = at;
+    if (first != end)
+        c.at = pokeEnd(end[-1]);
+    c.nsteps = (uint16_t)(end - c.step);
 }
 
 extern "C" void rt_present_dli_w(uint32_t end, uint32_t w)
@@ -3239,7 +3344,7 @@ const char* build(int list)
         return 0;
     }
     s_sigValid = false;
-    s_splitGen = 0;     // a walked frame splits its bands anew (s_bandGen is never 0)
+    s_splitGen = 0;     // a walked frame splits its bands anew
     s_sigOver = false;
     s_nranges = 0;
     s_rangesOver = false;

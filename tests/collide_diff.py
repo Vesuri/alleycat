@@ -109,12 +109,50 @@ def events(refdir):
                                     key=lambda e: (e[0], e[1]))
 
 
+def compact_case(lib):
+    """HPOSP1 moves into player 0. The last write must be seen even past the notes' limit."""
+    lib.collide_vbi.restype = ctypes.c_char_p
+    empty = bytes(LINES)
+    top = bytearray(0x50)
+    top[0], top[1], top[0x1D], top[0x40], top[0x47] = 0x50, 0xA0, 2, 0x38, 0xA0
+    for count in (1, 9):
+        lines = bytes(32 + k * 3 for k in range(count))
+        row = lines[-1] + 4
+        if lib.collide_vbi(empty, empty, lines, count):
+            return "the frame stopped before its first DLI"
+        lib.collide_top(bytes(top))
+        for addr in (0xA400 + row, 0xA500 + row):
+            lib.collide_store(addr, 0)
+            lib.collide_poke(addr, 0x80)
+        for i in range(count):
+            lib.collide_dli_begin(bytes(top), 32)
+            stream = bytearray()
+            for j in range(32):
+                elapsed = (j + 1) * 4
+                position = 0x50 if i == count - 1 and j == 31 else 0xA0
+                stream.extend((0x80, elapsed, position, 1))
+            lib.present_dli_compact(bytes(stream), 32)
+            lib.collide_dli_end()
+        if lib.collide_read(0x0C, row + 1, 0) != 2:
+            return f"player 0 missed player 1 with {32 * count} compact writes"
+        lib.collide_clear(row + 2, 0)
+    return None
+
+
 def main():
     argv = sys.argv[1:]
     shift = "--shift" in argv
     expect_fail = "--expect-fail" in argv
     pos = [a for a in argv if not a.startswith("--")]
     lib = ctypes.CDLL(pos[0])
+    if "--compact" in argv:
+        why = compact_case(lib)
+        if why:
+            print(f"collide: {'ok, the plant fails' if expect_fail else 'FAIL'} ({why})")
+            return 0 if expect_fail else 1
+        print("collide: FAIL the compact plant survived" if expect_fail else
+              "collide: ok (compact writes with and past the collision notes)")
+        return int(expect_fail)
     refdir = pos[1]
     name = os.path.basename(refdir.rstrip("/"))
     lib.collide_why.restype = ctypes.c_char_p

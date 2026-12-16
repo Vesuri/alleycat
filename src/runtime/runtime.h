@@ -431,9 +431,15 @@ typedef PresentPmWrite PresentColWrite; // reg: the latch's index, $12-$1A
 // DLI (the latch against the registers the frame's steps leave), which takes effect from the
 // line after the DLI's.
 const uint8_t kStepRun = 0, kStepInsn = 1, kStepWrite = 2, kStepWsync = 3, kStepJump = 4;
+const uint8_t kStepCompact = 0x80;
 struct PresentStep {
     uint8_t kind, reg, value, cycles;
+    // Compact writes share the value byte. The first word is the tagged elapsed cycle at
+    // the end of the store. The last byte carries the register and the indexed-store flag.
+    bool compact() const { return kind & kStepCompact; }
+    uint8_t writeReg() const { return compact() ? (uint8_t)(cycles & 0x7F) : reg; }
 };
+const int kPresentPokeLimit = 32;  // translator/emit.py bounds each generated store stream
 // A DLI's steps, and the machine cycle of its scanline its first step starts at.
 struct PresentDli {
     uint16_t first, n;
@@ -540,12 +546,8 @@ extern "C" void rt_present_dli_begin();
 // A step of the running DLI's handler, `at` cycles after its start (a gap since the last step
 // becomes a run).
 void presentDliStep(uint16_t at, uint8_t kind, uint8_t reg, uint8_t value, uint8_t cycles);
-// One timed write emitted by the template generator. Bit 7 of reg marks an indexed store.
-struct DliPoke {
-    uint16_t end;
-    uint8_t reg, value;
-};
-void presentDliPokes(const DliPoke* p, const DliPoke* end);
+// Finish the compact writes already emitted into the collecting input at nsteps.
+void presentDliPokes(PresentStep* end, bool notes);
 // A timed write in a DLI's handler (entries.s): `end` the handler's cycles at the instruction's
 // end; `w` its cycles << 16 | the latch's index << 8 | the value, index $4A for WSYNC.
 extern "C" void rt_present_dli_w(uint32_t end, uint32_t w);

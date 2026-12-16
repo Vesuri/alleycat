@@ -951,11 +951,20 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    buffer on later builds with the same structure. The Copper and COP1LC may own two distinct
    buffers, and neither can be modified while it is owned. The DLI generators retain their own
    stores and the read instants of point 4. HPOS and SIZE are shared with the collision walk.
-   A bounded handler whose indexed memory reads are statically inside the kept range and whose
-   chip accesses are timed stores has a second lowering. It writes each timed store's elapsed
-   cycle, register and byte to the DLI's frame input, and latches the byte as the ordinary entry
-   does. It uses the same guest instruction lowering, counter and stack. The full recorder and
-   replay remain available for the other handlers and cache diagnostics.
+   A cacheable handler can use a second lowering. Its indexed reads are either statically
+   inside the kept ranges or checked against the same set before the read. Sound stores and
+   RANDOM keep their runtime entries and RANDOM receives the usual elapsed-cycle count.
+   Each timed store writes its elapsed
+   cycle, register and byte directly to the DLI's frame input, and latches the byte as the
+   ordinary entry does. A compact record occupies one step slot. Its first word contains the
+   end cycle with bit 15 set, its third byte is the value as in a regular step, and its last
+   byte is the register with bit 7 set for an indexed write. Placement expands the gaps only
+   on a timing miss and maps each output band to its original record's value byte. Collision
+   notes index the same input slots. Copper palette sources name byte offsets in the frame
+   input, including for top registers and writes by main code. On the direct display path the
+   runtime selects the compact entry for a handler whose proof rules out collision-register
+   writes. The handlers that write them use batched replay on the A500, with the same slot
+   binding. The full recorder and replay also serve the fast-memory path and cache diagnostics.
 
 ## IR and semantics
 

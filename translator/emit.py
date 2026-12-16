@@ -258,12 +258,12 @@ class Program:
         # T17 point 5: each DLI handler's log bound (0: not cacheable), and the code that logs;
         # the game image's only, as the runtime evaluates those (dli_eval_table)
         self.dli_log = {n: self.dli_cacheable(n) if n == "game" else {} for n in image.IMAGES}
-        self.poke_entries, self.poke_code = self.dli_pokes()
         # T17 point 4: the DLIs' read set, and the bytes main code's stores keep (it and the
         # screen ranges), the game image's only
         self.dli_reads = set().union(*[
             read_set(self.cfgs["game"], flow.closure(self.p["game"], [h]), bool(b))
             for h, b in self.dli_log["game"].items()] or [set()])
+        self.poke_entries, self.poke_code, self.poke_guards, self.poke_notes = self.dli_pokes()
         rest = self.dli_code["game"] - set().union(*[flow.closure(self.p["game"], [h])
                                                      for h in self.dli_log["game"]] or [set()])
         if rest:
@@ -458,24 +458,27 @@ class Program:
                     self.dli_random[(n, a)] = form
         return out
 
-    def dli_pokes(self) -> tuple[set[int], set[int]]:
-        """Handlers whose timed stores can use a bounded stream without an access log."""
+    def dli_pokes(self) -> tuple[set[int], set[int], dict, set[int]]:
+        """Bounded streams, guards for indexed reads, and handlers with collision notes."""
         n = "game"
         g = self.cfgs[n]
-        entries, code = set(), set()
+        entries, code, guards, notes = set(), set(), {}, set()
+        guarded, collision = set(), set()
         indexed = ("abx", "aby", "zpx", "zpy")
 
         def access(i, ea, rw):
             dli_store(i, ea, rw)
-            if rw == "r" and i.mode in indexed:
-                mask = 0xFF if i.mode in ("zpx", "zpy") else 0xFFFF
-                if ea is None or ((ea - i.operand) & mask) >= DLI_INDEX_MAX:
-                    raise dlipath.Unbounded("indexed read outside the proved keeps")
+            if rw == "r" and i.mode in indexed and (ea is None or ea not in self.dli_reads):
+                guarded.add(i.addr)
             if ea is None or not chips.in_chips(ea):
                 return None
-            if rw != "w" or chip_entry(ea, rw) not in chips.DLI_TIMED or \
-                    (i.mode in indexed and ea >> 8 != 0xD0):
+            e = chip_entry(ea, rw)
+            if (rw == "r" and e == chips.RANDOM) or (rw == "w" and e in chips.DLI_SOUND):
+                return None         # dli_cacheable already proved the RANDOM and sound accesses
+            if rw != "w" or e not in chips.DLI_TIMED or (i.mode in indexed and ea >> 8 != 0xD0):
                 raise dlipath.Unbounded("chip access outside the Copper store stream")
+            if 0xD000 <= ea <= 0xD00C or ea in (0xD01D, 0xD400, 0xD407):
+                collision.add(i.addr)
             return None
 
         def cost(i):
@@ -485,6 +488,8 @@ class Program:
             if not log_bound:
                 continue
             closure = flow.closure(self.p[n], [h])
+            guarded.clear()
+            collision.clear()
             try:
                 bound = dlipath.bound(g.insns, h, cost, access)
             except dlipath.Unbounded:
@@ -492,7 +497,15 @@ class Program:
             if 0 < bound <= DLI_LOG_MAX:
                 entries.add(h)
                 code.update(closure)
-        return entries, code
+                if collision:
+                    notes.add(h)
+                for a in guarded:
+                    i = g.insns[a]
+                    mask = 0xFF if i.mode in ("zpx", "zpy") else 0xFFFF
+                    valid = {x for x in range(256) if ((i.operand + x) & mask) in self.dli_reads}
+                    if len(valid) != 256:
+                        guards[a] = tuple(ranges_of(valid))
+        return entries, code, guards, notes
 
     def unit(self, n: str, poke: bool = False) -> Unit:
         g = self.cfgs[n]
@@ -548,6 +561,7 @@ class Program:
                 if poke:
                     c.log = False
                     c.poke = self.clock[n].remaining.get(a)
+                    c.poke_read = self.poke_guards.get(a)
                     c.target = lambda t: (prefix + label(n, t), self.tracked(n, t))
                 try:
                     lw = L.lower(i, c, fs if depth != 2 else State.canonical(self.tracked(n, a)))
@@ -779,7 +793,7 @@ class Program:
         out = ["; the assembly root (docs/translator-design.md T3)", ""]
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
-        out += ["\txdef\tdli_eval_table,dli_eval_count,dli_poke_table", ""]
+        out += ["\txdef\tdli_eval_table,dli_eval_count,dli_poke_table,dli_poke_notes", ""]
         out += ["\txdef\tdlist_mark_ranges,dlist_mark_count", ""]
         out += ["\txdef\tkeep_read_ranges,keep_read_count,keep_screen_ranges,keep_screen_count",
                 ""]
@@ -811,6 +825,7 @@ class Program:
         out += ["\teven", "dli_poke_table:"]
         out += [f"\tdc.l\t{'poke_' + label('game', a) if a in self.poke_entries else '0'}"
                 for a in ev]
+        out += ["dli_poke_notes:"] + [f"\tdc.b\t{int(a in self.poke_notes)}" for a in ev] + ["\teven"]
         # T17 point 4: the DLIs' read set and the screen ranges, each range first and last
         reads = ranges_of(self.dli_reads)
         out += ["", "; the DLIs' read set and the screen ranges, whose stores by main code the",

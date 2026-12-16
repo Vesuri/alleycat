@@ -239,7 +239,7 @@ done
 
 job copper-template case_run copper-template "the Copper template against full emission" \
 	tests/copper_template_diff.py --tmp "$out"
-for p in offset mixed position delay dlist-mark; do
+for p in offset mixed source compact-timing col-split split-gen position delay dlist-mark; do
 	job copper-template-$p case_run "copper-template-$p" "Copper template plant $p fails" \
 		tests/copper_template_diff.py --tmp "$out" --plant "$p" --expect-fail
 done
@@ -284,13 +284,8 @@ plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli+
 plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
 plant recolour 'return d || s_sigDliIrq != g_presentDliIrq ? kRecolour : kSame;' 'return d || s_sigDliIrq != g_presentDliIrq ? kRebuild : kSame;'
 plant band-colours 'int nb = cb < ce ? cb->line : kLast;' 'int nb = kLast;'
-plant band-same 'if (regs[cb->reg] != cb->value) {' 'if (regs[cb->reg] == cb->value) {' -DCOPPER_TEMPLATE_OFF
-plant split-gen 'if (s_splitGen == s_bandGen && s_splitN == s_nband' 'if (s_splitGen != 0 && s_splitN == s_nband'
-plant split-repeat '*col++ = *b;
-            ncol++;' 'if (col == s_colBand || (col - 1)->reg != b->reg) {
-                *col++ = *b;
-                ncol++;
-            }'
+plant band-same 'if (regs[cb->reg] != value) {' 'if (regs[cb->reg] == value) {' -DCOPPER_TEMPLATE_OFF
+plant split-repeat 'if (k < kColourRegs) {' 'if (k < kColourRegs && (col == s_colBand || (col - 1)->reg != r)) {'
 plant colour-care 'for (uint16_t care = (uint16_t)(s_care & changed); care;' 'for (uint16_t care = (uint16_t)(s_care & changed & 0xFFFE); care;' -DCOPPER_TEMPLATE_OFF
 plant reg-colours 'changed = (uint16_t)(changed | kRegColours.m[cb->reg - kColpm0]);' 'changed = (uint16_t)(changed | (kRegColours.m[cb->reg - kColpm0] & 0x003F));' -DCOPPER_TEMPLATE_OFF
 plant reg-fifth 'for (int f = 0; f < 2; f++)' 'for (int f = 0; f < 1; f++)'
@@ -298,9 +293,10 @@ plant same-bands 'if (sameBands())
             s_keepGen = s_bandGen;' 'if (sameBands() || true)
             s_keepGen = s_bandGen;'
 plant band-gen 's_bandGen++;' ';' '' 2
+# Force a full placement so the fallback band comparison sees the last DLI's colour change.
 plant same-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
         if (*a++ != *b++)' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)
-        if (*a++ != *b++)'
+        if (*a++ != *b++)' -DPLACE_CACHE_OFF
 plant keep-bands-half 'for (uint16_t k = bandLongs(s_nband); k; k--)
         *to++ = *from++;' 'for (uint16_t k = bandLongs(s_nband) >> 1; k; k--)
         *to++ = *from++;'
@@ -342,7 +338,6 @@ plant col-past '            c.colPast = 1;
         line = kPresentFirst;' '            return;
         }
         line = kPresentFirst;'
-plant col-split 's_splitN == s_nband && !in.ncol && !s_splitCol)' 's_splitN == s_nband)'
 plant col-sig 'bool colDiffers(const PresentInput& in)
 {' 'bool colDiffers(const PresentInput& in)
 {

@@ -236,7 +236,7 @@ class Runner:
         def setb(core, reg, v):
             core.w(reg, (core.r(reg) & ~0xFF) | (v & 0xFF))
 
-        if name in ("T_EXIT", "T_RET") or name.startswith("rt_stop") or name == "rt_native_top":
+        if name in ("T_EXIT", "T_RET", "rt_native_top") or name in L.STOPS:
             return lambda core: True
         if name == L.PM_STORE:
             return lambda core: pm_store_stub(core, self.pm_calls)
