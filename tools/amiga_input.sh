@@ -1,5 +1,5 @@
 #!/bin/bash
-# make test-input (docs/runtime.md, "Input"): the input tapes on the a1200-030 setup through
+# make test-input (docs/runtime.md, "Input"): the input tapes on AMIGA_SETUP (default a1200-030) through
 # tools/a500_tape.py, each against the reference's milestones, with a control that drops the
 # input the milestone needs:
 #   keys      the keys tape (reference/input/keys.txt): play, pause, attract-colours and resume,
@@ -28,12 +28,14 @@ case "$t" in
 *) echo "amiga-input: OUTDIR must be inside the repository"; exit 3 ;;
 esac
 port="${INPUT_PORT:-$((2745 + $(cd "$root/amiga" && pwd -P | tr -d '\n' | cksum | cut -d' ' -f1) % 400))}"
+setup="${AMIGA_SETUP:-a1200-030}"
+echo "amiga-input: setup $setup"
 
 tape() {   # name, port, a500_tape.py arguments after TAPE STOPS OUT
 	local name="$1" p="$2" tp="$3" stops="$4"
 	shift 4
 	mkdir -p "$t/$name"
-	( cd "$root/amiga" && DEBUG_PORT="$p" AMIGA_SETUP=a1200-030 FSUAE_RUN="$rel/$name/run" WARP=1 \
+	( cd "$root/amiga" && DEBUG_PORT="$p" AMIGA_SETUP="$setup" FSUAE_RUN="$rel/$name/run" WARP=1 \
 		JOY1_DEVICE=keyboard \
 		DRIVER="python3 -u ../tools/a500_tape.py $tp $stops $rel/$name/tape.txt $*" \
 		./diag_run.sh "${INPUT_SECONDS:-300}" ) > "$t/$name/diag.log" 2>&1

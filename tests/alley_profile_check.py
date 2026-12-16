@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Check the field boundaries and pass costs used by the A500 alley meter."""
+import gzip
+import pickle
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from a500_profile import Profile, alley_fields, completed_alley_passes, main_calls
+
+
+def cadence():
+    red = Profile()
+    red.fields = [{}] * 5
+    red.events = [
+        (0, "publish0"), (0, "return0"),       # work already in the presenter at capture start
+        (0, "vbi"), (0, "swap"), (0, "drop"),  # presentSwap calls presentRestart too
+        (0, "present"), (0, "built"), (0, "return0"),
+        (1, "vbi"), (1, "swap"), (1, "drop"), (1, "present"), (1, "built"),
+        (2, "vbi"), (2, "drop"),              # nested VBI drops its own presentation
+        (3, "publish0"), (3, "return0"),      # frame 2 publishes after its deadline
+        (4, "vbi"), (4, "swap"), (4, "drop"), (4, "present"), (4, "built"),
+    ]
+    fields = alley_fields(red)
+    assert fields[0]["carried"] == fields[0]["unchanged"] == 1 and not fields[0]["dropped"]
+    assert fields[1]["changed"] == 1 and not fields[1]["published"] and not fields[1]["pending"]
+    assert fields[2]["dropped"] == fields[3]["published"] == fields[3]["late"] == 1
+    assert not fields[3]["vbi"] and fields[4]["pending"] == 1
+
+
+def costs():
+    red = Profile()
+    red.fields = [{}] * 2
+    # The pass starts before the window. Its assembly hook can be the first frame in the stack.
+    red.at.update({((0x200,), 0x200): 10, ((0x200, 0x300), 0x300): 100,
+                   ((0x400, 0x500), 0x500): 20, ((0x400, 0x500, 0x600), 0x600): 30,
+                   ((0x400, 0x700), 0x700): 900,
+                   ((("irq", 0x900), 0x200, 0x300), 0x300): 1000})
+    red.nat.update({((0x200,), 0x200): 1, ((0x400, 0x500), 0x500): 1})
+    red.counts[0xA00] = 1
+    meta = dict(base=0, prog=(0xA00, 0xB00), syms=[
+        (0x200, "rt_hle_pace_alley", "entries.o"), (0x300, "rt_clock_alley", "clock.o"),
+        (0x400, "rt_hle_wait_alley", "entries.o"), (0x500, "rt_clock_wait", "clock.o"),
+        (0x600, "_Z7realNowv", "RealTime.o"), (0x700, "rt_clock_spin", "clock.o"),
+        (0x900, "rt_level3", "entries.o"), (0xA00, "g_560F", "program.o"),
+    ])
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "profile.pkl.gz"
+        with gzip.open(path, "wb") as out:
+            pickle.dump(dict(meta=meta, red=red.__dict__), out)
+        _, ent, body = main_calls(path, alley_pacing=True)
+        assert completed_alley_passes(path) == 0.5
+        assert ent == {"rt_hle_pace_alley": (0.5, 55), "rt_clock_wait": (0.5, 25)}
+        assert body == {"clock": 50}, body
+
+
+if __name__ == "__main__":
+    cadence()
+    costs()
+    print("alley-profile: ok (field boundaries and pacing cost attribution)")

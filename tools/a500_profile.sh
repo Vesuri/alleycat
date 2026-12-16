@@ -20,14 +20,15 @@ while [ $# -gt 0 ]; do
 done
 SCENES="${*:-title convert alley}"
 mkdir -p "$OUTDIR"
+OUTDIR="$(cd "$OUTDIR" && pwd)" || exit 1
 [ -f amiga/out/AlleyCat.elf ] || { echo "profile: no amiga/out/AlleyCat.elf (make amiga)"; exit 1; }
 rc=0
 for s in $SCENES; do
 	out="$OUTDIR/$NAME-$s.pkl.gz"
-	rm -f "$out"
+	rm -f "$out" "$OUTDIR/$NAME-$s.fields.csv"
 	# diag_run.sh splits DRIVER into words: the output path (which may hold spaces) goes by
 	# PROFILE_OUT
-	( cd amiga && WARP=1 JOY1_DEVICE=keyboard PROFILE_OUT="$out" \
+	( cd amiga && WARP=1 DETERMINISTIC="${DETERMINISTIC:-1}" JOY1_DEVICE=keyboard PROFILE_OUT="$out" \
 		DRIVER="python3 -u ../tools/a500_profile.py drive $s" ./diag_run.sh 1800 \
 		> "$OUTDIR/$NAME-$s.log" 2>&1 )
 	if [ ! -f "$out" ]; then
@@ -35,7 +36,7 @@ for s in $SCENES; do
 		rc=1
 		continue
 	fi
-	grep -E '^(start|profiled|stopped|missed)' "$OUTDIR/$NAME-$s.txt"
+	grep -E '^(start|profiled|stopped|missed|reached (pause|fence-approach))' "$OUTDIR/$NAME-$s.txt"
 	python3 tools/a500_profile.py report "$out" || rc=1
 done
 exit $rc

@@ -117,7 +117,14 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   vertical blanks more, then a number of fields profiled by FS-UAE's `monitor profile` (every
   instruction's cycles). `title` is title+120 for 100 fields, `convert` the title's first
   conversions (title+0, 40 fields), `alley` play+60 for 20 fields with the stick right. The
-  scenes' START is held 70 frames, since the title misses a press of 4 (item 22).
+  profile driver defaults to FS-UAE's deterministic mode. For the longer alley checks use
+  `make profile PROFILE_SCENES="alley alley-keys alley-joystick alley-fence"`.
+  `alley-keys` aligns at a whole-field boundary after play and captures through the
+  last whole field before pause. `alley-joystick` uses the joystick tape's play-relative
+  events with the same short window as `alley`. `alley-fence` follows the route driver
+  until the cat is moving right toward the first bin at X 48 or above, then profiles
+  20 fields with that input held. These diagnostics hold START for up to 70 VBIs and
+  release it before measuring play. The input tests use their original START and fire taps.
 - **The surfaces.** Each instruction's cycles go to the innermost function of its call stack (the
   stacks rebuilt by AmigaXDev's `amigaxdev.callprofile`) that a surface owns, by the runtime's
   names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,
@@ -129,6 +136,16 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   the Copper lists published, emitted or patched). For the title it also reports builds,
   unchanged frames, waits, spins and guest cycles dropped over the capture. The function rows
   give self and inclusive cycles and entries per field.
+- **Alley cadence.** The driver uses the harness's exact field boundaries and saves a
+  `*.fields.csv` ledger beside each reduction. The ledger counts VBI service and
+  accepted or dropped input frames. The presenter entry and return pair a completed build
+  with its changed or unchanged result. The traced COP1LC store counts a publication in
+  the field where the write occurred. A write in a later field than its source VBI is
+  late. Publications whose source preceded the capture are counted as carried, and
+  accepted frames whose presenter has yet to return are pending. The profile reports those
+  boundaries separately. It also reports passes, `$66BA` calls, VCOUNT turns per completed
+  delay call, waits, spins, dropped guest cycles and DLI, sprite and conversion workload.
+  `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18
@@ -154,6 +171,12 @@ surface in named scenes of the current build: the instrument of item 25's speed 
     in user mode under the code it interrupted, and the collision walk and the DLIs'
     evaluation, which visit each line once a frame, up to the access that needs it or at the
     VBI.
+
+  - the alley's native VCOUNT hook (`rt_hle_pace_alley`, including `rt_clock_alley`) and the
+    non-spinning setup in `rt_clock_wait` are valued per call and weighted by calls per
+    completed alley pass in the capture. The model uses the reference's pass rate with
+    those prices. Non-wait surfaces billed in the body of either call are removed from
+    the field cost. Wait polling and frame-wide services retain their existing treatment.
 
   The runtime's cycles a field are fixed, so the pass rate it gives is the pass budget they
   leave over the cycles a pass.

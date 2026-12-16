@@ -78,7 +78,7 @@ budget", `make budget`).
 | other (screen changes, bonus, love screen, Oops!) | 1,179 | 21.1 | — | 80.9% | 201.7% (205.2%) | 141.3%, 322.5% | 208.2% |
 | pause | 1,523 | 25.8 | — | 1.5% | 15.2% | | |
 
-**With the measured runtime** from the same build's A500 title+120 and play+60 windows
+**With the measured runtime** from the A500 title+120 and play+60 windows
 (`make profile`, then `RUNTIME=... make feasibility`). The load and pass budget use the
 reference's main-code pass counts, including the title's idle passes. The measured title
 throughput below includes the pacing hook's idle-pass skip.
@@ -86,11 +86,17 @@ throughput below includes the pacing hook's idle-pass skip.
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
 | title | 104,911 | presenter 55,983, DLIs 21,469, collisions 7,796, OS VBI 2,932 | 161.2% | 29% |
-| alley | 127,058 | DLIs 46,985, presenter 42,608, collisions 15,147, clock 12,680 | 158.7% | 14% |
+| alley | 124,818 | presenter 61,186, DLIs 41,420, collisions 12,112, clock 1,390 | 351.9% | 4% |
 
 The 100-field title window ran 233 attract steps, 2.33 a field against the reference's
 2.86. It published 98 Copper lists and skipped one frame while the presenter ran. A repeat
 ran 207 steps, published 96 lists and skipped four frames. Neither window had a pacing wait spin.
+
+The alley estimate prices the native VCOUNT hook and wait setup by observed calls per pass.
+In the 20-field play+60 window the nine delay hooks cost 12,013 cycles each including their
+wrapper, and two wait setups cost 12,457 each. At the reference's pass rate those services
+raise the estimate, which previously treated much of their work as a fixed field cost.
+The short window measured nine passes, and the 233-field keys window measured 121.
 
 - **The translated code fits every screen but the screen changes.** Alone it takes 53.0% of
   the A500 in the alley, 58.2% in the rooms and 70.4% on the title. The heaviest alley and room frames come near

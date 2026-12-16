@@ -1332,8 +1332,9 @@ the stub within 120 s is recorded `hung` and ends the run (MEASURED: 2 of about 
 once on the `a1200-030` setup out of FS-UAE's deterministic mode lost a stop after play, and one
 of them ran to its end when run again).
 
-`make test-input` (`tools/amiga_input.sh`) runs four tapes at once on the `a1200-030` setup, each
-on its own gdb port, and then `tools/amiga_input_check.py`:
+`make test-input` (`tools/amiga_input.sh`) runs four tapes at once, each on its own gdb port,
+and then `tools/amiga_input_check.py`. The default setup is `a1200-030`. Set
+`AMIGA_SETUP=a500` to run the same checks and controls on the PAL A500.
 
 1. The keys tape (the space bar at play+200 and play+1500) reaches `play`, `pause`,
    `attract-colours` and `resume`, and the program quits with return code 0. MEASURED: at the
@@ -1388,7 +1389,9 @@ blank in one run and the 2,221st in the next). In it a route repeats to the vert
 guest's memory between frames does not change the course).
 
 `make test-route` (`tools/amiga_route.sh`) runs the route to the title again and the quit, and
-`tools/amiga_route_check.py` (which holds the goals) judges it:
+`tools/amiga_route_check.py` (which holds the goals) judges it. The default setup is
+`a1200-030`. Set `AMIGA_SETUP=a500` to run the same goals, deadline and pacing checks on the
+PAL A500.
 
 1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
    program's failure, a goal missed with neither the driver's, its record saying where.

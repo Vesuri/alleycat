@@ -168,7 +168,7 @@ amiga: $(REFRUN) $(ATR)
 # ...) in named scenes, by FS-UAE instruction profiles of the current build (tools/a500_profile.sh,
 # docs/amiga-build.md "Profiles"); reports and reductions in tmp/profile/.
 profile: amiga
-	bash tools/a500_profile.sh
+	bash tools/a500_profile.sh $(PROFILE_SCENES)
 
 # POKEY on Paula: the dividers, the sweep and every tape's POKEY stream against atari800's own
 # sound engine, and the plants (tools/sound_check.sh, docs/runtime.md "The sound").

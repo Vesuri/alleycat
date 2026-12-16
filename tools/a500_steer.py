@@ -217,7 +217,7 @@ def reached(t: A.Tape, goal: str) -> bool:
     return any(s in t.reached for s in ROOMS) if goal == "room" else goal in t.reached
 
 
-def steer(t: A.Tape, g: A.Gdb, goals: list, max_vbi: int, out) -> bool:
+def steer(t: A.Tape, g: A.Gdb, goals: list, max_vbi: int, out, until_approach=False) -> bool:
     stop_exit = g.value("(long)&stop_exit") & 0xFFFFFFFF
     vbi_addr = g.value("(long)&rt_vbi_service") & 0xFFFFFFFF
     gm = g.value("*(unsigned int *)&rt_guest") & 0xFFFFFFFF
@@ -238,7 +238,9 @@ def steer(t: A.Tape, g: A.Gdb, goals: list, max_vbi: int, out) -> bool:
             k += 1
             s.phase, s.target, s.still = "intro", None, 0
         if k == len(goals) or v > max_vbi:
-            return True
+            if until_approach:
+                t.log(f"missed fence-approach vblank={v}")
+            return not until_approach
         n = v - p0
         pose = s.read(X, Y - X + 1)
         x, mode, mot, y = pose[0], pose[MODE - X], pose[MOTION - X], pose[Y - X]
@@ -246,6 +248,11 @@ def steer(t: A.Tape, g: A.Gdb, goals: list, max_vbi: int, out) -> bool:
         dropped = g.value("g_pace.dropped[0]")
         if goals[k] == "room":
             note = s.to_room(n, x, y, mot, mode)
+            # Anchor the profile during the approach to the first bin, before
+            # the driver's timed jump. The stick is already held right.
+            if until_approach and s.phase == "goto" and x >= 48 and s.stick == "right":
+                t.log(f"reached fence-approach vblank={v} x={x} y=${y:02X}")
+                return True
         elif goals[k] in ("life-lost", "game-over"):
             s.walk_ground(x, y, mot)
             note = ""

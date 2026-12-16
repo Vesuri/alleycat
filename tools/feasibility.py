@@ -372,8 +372,10 @@ def measured(out, prof):
             raise CostError('--runtime %s: no %s frames in the budget' % (scr, scr))
         s = out[('all', scr)][0]
         m, surf = a500_profile.runtime_per_field(Path(path))
+        if m.get('setup', 'a500') != 'a500':
+            raise CostError('--runtime %s: profile was captured on %s instead of a500' % (scr, m['setup']))
         try:
-            _, ent, body = a500_profile.main_calls(Path(path))
+            _, ent, body = a500_profile.main_calls(Path(path), alley_pacing=scr == "alley")
         except ValueError as e:
             raise CostError('--runtime %s: %s' % (scr, e))
         rt = sum(c for k, c in surf.items() if k not in a500_profile.NOT_RUNTIME)
@@ -383,6 +385,13 @@ def measured(out, prof):
         for e, k in s['calls_pass'].items():
             n, c = ent.get(e, (0, 0))
             cost[e] = (k, c / n if n else unit_call(), bool(n))
+        if scr == 'alley':
+            passed = a500_profile.completed_alley_passes(Path(path))
+            if not passed or not ent.get('rt_hle_pace_alley', (0, 0))[0]:
+                raise CostError('--runtime alley: no completed passes or native delay calls in the profile')
+            for entry in a500_profile.ALLEY_PACING:
+                n, c = ent.get(entry, (0, 0))
+                cost[entry] = (n / passed, c / n if n else 0, bool(n))
         calls_p = sum(k * c for k, c, _ in cost.values())
         per_pass = s['per_pass'] + calls_p
         main_s = per_pass * s['passes']

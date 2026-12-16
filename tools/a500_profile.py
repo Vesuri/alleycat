@@ -21,15 +21,16 @@ usage: a500_profile.py drive SCENE [OUT.pkl.gz]         (amiga/diag_run.sh's DRI
   (the pacing rows' and the clock's), interrupt delivery. Generated code under no owner is main
   code; under the interrupt delivery it is the guest's VBI. Kickstart, STOP and the exception
   gaps are their own lines.
-- **Deterministic.** The A500 model is cycle-exact and the input comes at vertical blanks, so two
-  runs of one build give the same cycles at every PC (`same`); that makes a scene a fixed-work
-  bench for the runtime, and `compare` gives a step's change by surface.
+- **Comparison.** The cycle-exact A500 profiles use deterministic mode by default.
+  `same` checks repetition at every PC. `compare` shows the change by surface and
+  reports the alley's work counts and costs per call.
 """
 from __future__ import annotations
 
 import argparse
 import bisect
 import collections
+import csv
 import gzip
 import json
 import os
@@ -46,13 +47,16 @@ sys.path.insert(0, os.environ.get("AMIGA_PYLIB", os.path.expanduser("~/.local/sh
 from amigaxdev.callprofile import Reduction  # noqa: E402
 
 # name: (input, stops, start state, VBIs after it, fields). The input is the scene's own, in
-# reference/input's form: START held 70 frames, since the title misses a press of 4 (item 22),
-# and the stick right from play+20.
-PLAY = "title+90 start down; title+160 start up; play+20 joy0 right; play+590 joy0 centre"
+# reference/input's form. The long START press gets the benchmark past the title.
+START = "title+90 start down; title+160 start up"
+PLAY = START + "; play+20 joy0 right; play+590 joy0 centre"
 SCENES = {
     "title": ("", "game-entry,title", "title", 120, 100),
     "convert": ("", "game-entry,title", "title", 0, 40),
     "alley": (PLAY, "game-entry,title,play", "play", 60, 20),
+    "alley-keys": (START, "game-entry,title,play", "play", 0, 0),
+    "alley-joystick": (START, "game-entry,title,play", "play", 60, 20),
+    "alley-fence": (START, "game-entry,title,play", "play", 0, 20),
 }
 # The guest's progress in a window: the main loops' passes (reference/budget.tsv's pass heads)
 # and the title's attract steps, the first instruction after `DEC $9913` goes negative in
@@ -64,6 +68,13 @@ TITLE_COUNTERS = {
     "dropped_cycles": "g_pace.dropped[2]",
     "built": "g_presentStats.frames",
     "unchanged": "g_presentStats.unchanged",
+}
+ALLEY_COUNTERS = {
+    "waits": "g_pace.waits[0]", "spins": "g_pace.spins[0]", "dropped_cycles": "g_pace.dropped[0]",
+    "calls66ba": "g_pace.calls66ba", "built": "g_presentStats.frames",
+    "unchanged": "g_presentStats.unchanged", "converted": "g_presentStats.converted",
+    "recoloured": "g_presentStats.recoloured", "sprites_kept": "g_presentStats.spritesKept",
+    "dlis": "(g_dliCount + g_dliEvaluated)", "replayed": "g_dliReplayed",
 }
 SURFACES = ("main", "guest vbi", "dli", "collide", "present", "os vbi", "sound", "clock",
             "wait", "delivery", "other", "rom", "stop", "exception")
@@ -184,8 +195,9 @@ class Profile(Reduction):
         super().__init__()
         self.at = collections.Counter()      # (stack, PC) -> cycles
         self.nat = collections.Counter()     # (stack, PC) -> executions
+        self.delay_turns = collections.Counter()
 
-    def feed(self, trace):
+    def feed(self, trace, end_pc=None):
         import struct
         from amigaxdev import barto
         from amigaxdev.callprofile import _opkind
@@ -197,7 +209,12 @@ class Profile(Reduction):
         sup = getattr(self, "_sup", None)       # the user stack while in supervisor mode
         mode = getattr(self, "_mode", None)
         stacks, selfc, counts, at, nat = self.stacks, self.self, self.counts, self.at, self.nat
+        marks = {pc: name for name, pc in self.marks.items()}
+        finished = False
         for f in t.fields:
+            if end_pc is not None and any(pc == end_pc for pc, _, _ in t.instructions(f)):
+                finished = True          # exclude the whole field that enters the pause
+                break
             off, end = f.insn_off, f.insn_end
             tot = nopc = gap = 0
             while off < end:
@@ -243,6 +260,12 @@ class Profile(Reduction):
                     stack, sps = stack + (("irq", pc),), sps + (sp,)
                 selfc[pc] += c
                 counts[pc] += 1
+                if (mark := marks.get(pc)) is not None:
+                    if mark.startswith("turns"):
+                        returned = u("<I", d, off - 68)[0]   # d0 at rt_clock_alley's RTS
+                        self.delay_turns[1 + (returned >> 8)] += 1
+                    else:
+                        self.events.append((len(self.fields), mark))
                 stacks[stack] += c
                 at[(stack, pc)] += c
                 nat[(stack, pc)] += 1
@@ -250,7 +273,7 @@ class Profile(Reduction):
             self.fields.append(dict(cycles=f.cycles, idle=f.idle, total=tot, nopc=nopc, gap=gap))
         self._stack, self._sps, self._pend, self.pos = stack, sps, pend, pos
         self._sup, self._mode = sup, mode
-        return t
+        return len(t.fields), finished
 
 
 def owner(at: Attr, st: tuple, pc) -> str:
@@ -323,12 +346,16 @@ def for_the_frame(at: Attr, fr) -> bool:
         "dliEvalTo" in name
 
 
-def main_calls(path: Path) -> tuple[dict, dict, dict]:
+ALLEY_PACING = ("rt_hle_pace_alley", "rt_clock_wait")
+
+
+def main_calls(path: Path, alley_pacing: bool = False) -> tuple[dict, dict, dict]:
     """The runtime calls main code makes in a profile (tools/feasibility.py --runtime): per
     entry, its calls a field and their bodies' cycles a field, and those cycles by surface. A
     body is every instruction under the call's frame but main code's, the guest VBI's and the
     waits' (NOT_RUNTIME), and but those under or in a function for_the_frame; a call is an
-    execution of the entry's first instruction in its frame."""
+    execution of the entry's first instruction in its frame. For the alley also price the
+    VCOUNT hook and the wait's setup call, whose sites are in the generated pacing row."""
     m, red, at = load(path)
     if not hasattr(red, "nat"):
         raise ValueError(f"{path}: no executions per stack (a profile from before they were "
@@ -339,22 +366,156 @@ def main_calls(path: Path) -> tuple[dict, dict, dict]:
     for (st, pc), c in red.at.items():
         if st not in memo:
             fr = call_frame(at, st)
-            memo[st] = (fr, fr is not None and any(
+            pacing = False
+            if alley_pacing and st and all(isinstance(f, int) for f in st):
+                root = fr if fr is not None else st[0]
+                if at.func(root)[0] == "rt_hle_pace_alley":
+                    fr, pacing = root, True
+                elif at.func(root)[0] == "rt_hle_wait_alley":
+                    setup = st[st.index(root) + 1:]
+                    if setup and at.func(setup[0])[0] == "rt_clock_wait":
+                        fr, pacing = setup[0], True
+            memo[st] = (fr, pacing, fr is not None and any(
                 for_the_frame(at, f) for f in st[st.index(fr):]))
-        fr, frame_work = memo[st]
+        fr, pacing, frame_work = memo[st]
         if fr is None:
             continue
         name = at.func(fr)[0]
         if pc == fr and st[-1] == fr:
             calls[name] += red.nat[(st, pc)]
         own = owner(at, st, pc)
-        if own in NOT_RUNTIME or frame_work or for_the_frame(at, pc):
+        if (own in NOT_RUNTIME and not (pacing and own == "wait")) or frame_work or for_the_frame(at, pc):
             continue
         body[name] += c
-        surf[own] += c
+        if own not in NOT_RUNTIME:
+            surf[own] += c
     names = set(calls) | set(body)
     return (m, {k: (calls[k] / n, body[k] / n) for k in names},
             {k: v / n for k, v in surf.items()})
+
+
+def completed_alley_passes(path: Path) -> float:
+    """Generated delay exits per captured field, for the observed hook calls per pass."""
+    m, red, _ = load(path)
+    address = next((pc + m["base"] for pc, name, _ in m["syms"] if name == "g_560F"), None)
+    return red.counts.get(address, 0) / max(1, len(red.fields))
+
+
+def alley_marks(elf, by, base):
+    marks = {name: base + by[symbol] for name, symbol in (
+        ("vbi", "rt_vbi_service"), ("swap", "_Z11presentSwapv"), ("drop", "_Z14presentRestartv"),
+        ("present", "rt_vbi_present"), ("built", "_Z14presentConvertv"),
+        ("passes", "g_55E3"), ("calls66ba", "g_5607"), ("delay_calls", "rt_hle_pace_alley"))}
+    for symbol, event, pattern in (
+        ("rt_vbi_present", "return", r"rts\s*$"),
+        ("rt_clock_alley", "turns", r"rts\s*$"),
+        ("_Z11displayShowi", "publish", r"move\.l\s+\S+,\s*(?:0x)?dff080\b"),
+    ):
+        insns = subprocess.check_output([OBJDUMP, "-d", f"--disassemble={symbol}", str(elf)], text=True)
+        pcs = [int(m[1], 16) for ln in insns.splitlines() if (m := re.match(
+            r"\s*([0-9a-f]+):\s+(?:[0-9a-f]{4}\s+)+" + pattern, ln))]
+        if not pcs or (event == "publish" and len(pcs) != 1):
+            raise ValueError(f"{symbol}: cannot locate {event} in {elf.name}")
+        marks.update({f"{event}{i}": base + pc for i, pc in enumerate(pcs)})
+    return marks
+
+
+FIELD_COLUMNS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unchanged",
+                 "pending", "published", "late", "carried", "passes", "calls66ba", "delay_calls")
+
+
+def alley_fields(red):
+    """Count build and publication events by physical field, with deadlines from their VBIs."""
+    rows = [dict.fromkeys(FIELD_COLUMNS, 0) for _ in red.fields]
+    for i, row in enumerate(rows):
+        row["field"] = i + 1
+    vbi = next_source = source = built = None
+    accepted = wrote = False
+    for field, event in red.events:
+        row = rows[field]
+        if event == "vbi":
+            row["vbi"] += 1
+            vbi, accepted = field, False
+        elif event == "swap":
+            next_source = vbi
+            accepted = True
+            if vbi is not None:
+                rows[vbi]["accepted"] += 1
+                rows[vbi]["pending"] += 1
+        elif event == "drop":
+            if vbi is not None and not accepted:   # presentSwap also calls presentRestart
+                rows[vbi]["dropped"] += 1
+        elif event == "present":
+            source, next_source = next_source, None
+            built, wrote = None, False
+        elif event == "built":
+            row["built"] += 1
+            built = field
+        elif event.startswith("publish"):
+            row["published"] += 1
+            wrote = True
+            if source is None:
+                row["carried"] += 1
+            elif field > source:
+                row["late"] += 1
+            if built is not None:
+                rows[built]["changed"] += 1
+        elif event.startswith("return"):
+            if built is not None and not wrote:
+                rows[built]["unchanged"] += 1
+            if source is not None:
+                rows[source]["pending"] -= 1
+            source = built = None
+        else:
+            row[event] += 1
+    return rows
+
+
+def sample(g, counters):
+    if not counters:
+        return {}
+    output = g.cmd('printf "' + " %u" * len(counters) + '\\n", ' + ", ".join(counters.values()))
+    values = output.split()
+    if len(values) != len(counters) or not all(v.isdecimal() for v in values):
+        raise ValueError(f"gdb could not sample profile counters: {output}")
+    return dict(zip(counters, map(int, values)))
+
+
+def deltas(before, after):
+    return {key: (after[key] - start) & 0xFFFFFFFF for key, start in before.items()}
+
+
+def capture_fields(g, red, capture, fields, end_pc=None):
+    try:
+        g.cmd(f'monitor profile {fields} "" "{capture}"', timeout=240)
+        got, stopped = red.feed(str(capture), end_pc)
+        if got != fields:
+            raise ValueError(f"FS-UAE captured {got} fields, requested {fields}")
+        return stopped
+    finally:
+        capture.unlink(missing_ok=True)
+
+
+def capture_keys(g, t, v0, red, capture, pause_pc, initial):
+    import a500_tape as A
+    events = [e for e in A.script(REPO / "reference/input/keys.txt", set())
+              if e["state"] == "play" and e["control"] == "key"][:2]
+    if len(events) != 2 or events[0]["value"] != "$21" or events[1]["value"] != "none":
+        raise ValueError("keys cadence needs the space-bar press and release")
+    key_sent = False
+    while len(red.fields) < 450:
+        v = g.value("g_vbiCount")
+        while events and v >= v0 + events[0]["n"]:
+            event = events.pop(0)
+            t.apply(event)
+            key_sent = True
+            t.log(f"applied {event['control']} {event['value']} vblank={v}")
+        before = sample(g, ALLEY_COUNTERS)
+        fields = 1 if key_sent else max(1, min(40, v0 + events[0]["n"] - v))
+        if capture_fields(g, red, capture, fields, pause_pc):
+            t.log(f"reached pause vblank={g.value('g_vbiCount')}")
+            return deltas(initial, before), v
+    raise ValueError("keys cadence did not reach pause within 450 emulated fields")
 
 
 def drive(scene: str, out: Path) -> int:
@@ -366,6 +527,9 @@ def drive(scene: str, out: Path) -> int:
         when, control, value = ev.split()
         st_, n = when.split("+")
         events.append({"state": st_, "n": int(n), "control": control, "value": value})
+    if scene == "alley-joystick":
+        events.extend(e for e in A.script(REPO / "reference/input/joystick.txt", set())
+                      if e["state"] == "play")
     run = Path(os.environ["ALLEYCAT_RUN"])
     if not run.is_absolute():
         run = REPO / "amiga" / run
@@ -374,41 +538,74 @@ def drive(scene: str, out: Path) -> int:
         elf = REPO / "amiga" / elf
     g = A.Gdb(int(os.environ["DEBUG_PORT"]), str(run), str(elf),
               os.environ.get("GDB", "m68k-amiga-elf-gdb"))
-    A.require_harness(g, "key", "input", "fields")
+    alley = scene.startswith("alley")
+    A.require_harness(g, "key", "input", "fields", "exact-fields", "gapless-profile")
     syms, by, prog = symbols(elf)
     log = out.with_suffix("").with_suffix(".txt")
     capture = out.with_suffix("").with_suffix(".bin")
     with open(log, "w") as o:
         t = A.Tape(g, st, events, stops.split(","), o)
-        t.stops = stops.split(",")
-        # run to the state, then AFTER more VBIs (the input's events applied on the way; the
-        # tape's limit ends the run at the state's VBI + AFTER, events still to come or not)
-        v = t.run(after, (state, after - 1), 6000)
+        # Advance with the tape to its state-relative VBI. For the short alley
+        # window stop one VBI earlier to align the counter reads at a sync.
+        limit = max(0, after - 1) if alley else after
+        v = t.run(limit, (state, limit - 1), 6000)
         if v < 0 or state not in t.reached:
             t.log(f"missed {state}")
             return 1
         v0 = t.reached[state]
+        if alley and ("key", f"{A.CONSOLE['start']:02x}") in t.held:
+            t.apply({"control": "start", "value": "up"})
+        if scene == "alley-fence":
+            import a500_steer
+            if not a500_steer.steer(t, g, ["room"], v0 + 1800, o, until_approach=True):
+                return 1
+        if alley:
+            # A state/VBI breakpoint may be mid-field. Cross a sync and take the
+            # next snapshot at a known field boundary for counters and instruction marks.
+            g.cmd("delete")
+            g.cmd("monitor fields 1", timeout=60)
+            v = g.value("g_vbiCount")
         t.log(f"start vblank={v} ({state}+{v - v0})")
-        g.cmd("delete")
+        if not alley:
+            g.cmd("delete")
         base = (g.value("(long)&rt_vbi_service") & 0xFFFFFFFF) - by["rt_vbi_service"]
         dli_cache = (g.value("(long)&rt_dli_cache") & 0xFFFFFFFF, g.value("sizeof(rt_dli_cache)"))
-        before = {key: g.value(expr) for key, expr in TITLE_COUNTERS.items()} if scene == "title" else {}
+        counters = ALLEY_COUNTERS if alley else TITLE_COUNTERS if scene == "title" else {}
+        before = sample(g, counters)
         t0 = time.time()
-        g.cmd(f'monitor profile {fields} "" "{capture}"', timeout=3600)
-        v1 = g.value("g_vbiCount")
-        title_counters = {key: (g.value(TITLE_COUNTERS[key]) - start) & 0xFFFFFFFF
-                          for key, start in before.items()}
-        t.log(f"profiled fields={fields} vblank={v1} seconds={time.time() - t0:.0f}")
         red = Profile()
-        red.feed(str(capture))
-        capture.unlink()
+        if alley:
+            red.marks = alley_marks(elf, by, base)
+        if scene == "alley-keys":
+            counts, v1 = capture_keys(g, t, v0, red, capture, base + by["g_72C2"], before)
+        else:
+            capture_fields(g, red, capture, fields)
+            v1 = g.value("g_vbiCount")
+            counts = deltas(before, sample(g, counters))
+        t.log(f"profiled fields={len(red.fields)} vblank={v1} seconds={time.time() - t0:.0f}")
         meta = dict(scene=scene, state=state, after=v - v0, vblank=(v, v1), base=base,
                     syms=syms, prog=prog, dli_cache=dli_cache, elf_size=elf.stat().st_size,
-                    title_counters=title_counters)
+                    setup=os.environ.get("AMIGA_SETUP", "a500"),
+                    deterministic=os.environ.get("DETERMINISTIC", "0") == "1")
+        if alley:
+            rows = alley_fields(red)
+            if not rows or not sum(r["passes"] for r in rows):
+                raise ValueError("the alley capture contains no main-loop passes")
+            meta["alley_counters"] = counts
+        elif scene == "title":
+            meta["title_counters"] = counts
+        t.quit(run)
+        quit_txt = run / "dh1/quit.txt"
+        if not quit_txt.exists() or quit_txt.read_text().split()[-1:] != ["0"]:
+            raise ValueError(f"{scene}: profile run did not quit cleanly")
+        if alley:
+            with log.with_suffix(".fields.csv").open("w", newline="") as fp:
+                ledger = csv.DictWriter(fp, FIELD_COLUMNS)
+                ledger.writeheader()
+                ledger.writerows(rows)
         with gzip.open(out, "wb") as f:
             pickle.dump(dict(meta=meta, red=red.__dict__), f)
         t.log(f"saved {out.name}")
-        t.quit(run)
     return 0
 
 
@@ -449,6 +646,26 @@ def progress(red: Profile, m: dict) -> list[str]:
         out.append(f"  title: {counts['built']} built, {counts['unchanged']} unchanged, "
                    f"{counts['spins']}/{counts['waits']} waits spun, "
                    f"{counts['dropped_cycles']} guest cycles dropped")
+    if counts := m.get("alley_counters"):
+        rows = alley_fields(red)
+        totals = {key: sum(row[key] for row in rows) for key in FIELD_COLUMNS if key != "field"}
+        missing = sum(row["vbi"] == 0 for row in rows)
+        out.append(f"  cadence: {len(rows)} complete fields, {totals['vbi']} VBIs served, "
+                   f"{missing} fields without a VBI, {totals['accepted']} accepted, "
+                   f"{totals['dropped']} dropped")
+        out.append(f"  cadence: {totals['built']} builds, {totals['changed']} changed, "
+                   f"{totals['unchanged']} unchanged, "
+                   f"{totals['pending']} pending, {totals['published']} published, "
+                   f"{totals['late']} late, {totals['carried']} from before the window")
+        out.append(f"  alley: {totals['passes']} passes, {totals['calls66ba']} $66BA calls, "
+                   f"{totals['delay_calls']} delay calls, {counts['spins']}/{counts['waits']} waits spun, "
+                   f"{counts['dropped_cycles']} guest cycles dropped")
+        out.append(f"  workload: {counts['dlis']} DLIs ({counts['replayed']} replays), "
+                   f"{counts['converted']} slots converted, {counts['recoloured']} recoloured, "
+                   f"{counts['sprites_kept']} sprite builds kept")
+        if turns := getattr(red, "delay_turns", None):
+            out.append("  delay turns per completed call: " +
+                       ", ".join(f"{n} × {k}" for k, n in sorted(turns.items())))
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out
@@ -492,6 +709,11 @@ def report(path: Path, top: int) -> int:
 def compare(a: Path, b: Path) -> int:
     ma, ra, aa = load(a)
     mb, rb, ab = load(b)
+    context = ("scene", "state", "setup", "deterministic")
+    if (any(ma.get(k) != mb.get(k) for k in context)
+            or (ma["scene"] != "alley-fence" and ma["after"] != mb["after"])):
+        print("a500_profile: compare: capture scenes, boundaries or emulator setups differ")
+        return 1
     na, nb = len(ra.fields), len(rb.fields)
     ba, bb = buckets(ra, aa), buckets(rb, ab)
     print(f"a500_profile: {ma['scene']} {a.name} ({na} fields) against {b.name} ({nb} fields), "
@@ -503,6 +725,19 @@ def compare(a: Path, b: Path) -> int:
             print(f"  {s:12} {x:10} {y:10} {y - x:+10} {d}")
     x, y = ra.total() // max(1, na), rb.total() // max(1, nb)
     print(f"  {'total':12} {x:10} {y:10} {y - x:+10}")
+    if ma.get("alley_counters") and mb.get("alley_counters"):
+        for meta, red in ((ma, ra), (mb, rb)):
+            print(" ", "before" if meta is ma else "after")
+            for ln in progress(red, meta):
+                print(ln)
+        print("  inclusive cycles per call (before, after)")
+        for symbol in ("rt_clock_alley", "rt_dli_run", "_Z12presentBuildi", "_Z14presentConvertv"):
+            results = []
+            for meta, red in ((ma, ra), (mb, rb)):
+                pc = next((p + meta["base"] for p, nm, _ in meta["syms"] if nm == symbol), None)
+                count = red.counts.get(pc, 0)
+                results.append(f"{red.inclusive()[pc] / count:,.0f} ({count} calls)" if count else "unreached")
+            print(f"    {symbol:22} {results[0]:>20} {results[1]:>20}")
     return 0
 
 

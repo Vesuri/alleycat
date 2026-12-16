@@ -110,30 +110,23 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      MEASURED with `9d85a40`'s runtime, `make profile` captured 20 fields at play+60 with the
-      stick right. There were 19 alley passes at `$55E3`, 18 vertical blanks served, 15 frames
-      handed to the presenter, 3 presentations dropped and 3 lists published. The DLIs took
-      46,984 cycles a field, the presenter 42,607, collisions and PM 21,974, and the clock 15,013.
-      `make feasibility` with this capture estimates 158.7% load at the reference pass rate.
-      DERIVED from that estimate, the budget gap is about 83,000 cycles per PAL field at the
-      current per-pass prices. Measure those prices again as the number of passes rises.
+      MEASURED in two identical 20-field A500 windows at play+60, there were 9 alley passes
+      at `$55E3`, 17 VBIs served, 6 presentations dropped and 6 lists published. Five
+      publications were late and one came from a build begun before the window. The
+      play-to-pause capture ran 233 whole fields with 121 passes, 25 fields without a VBI,
+      91 dropped presentations and 51 late publications. The joystick and steered
+      fence-approach captures use the same field accounting. Compare parent and candidate
+      on the same inputs and boundaries. Where RANDOM changes the work, compare like calls
+      or builds and include the workload counts. [Profile scenes and ledger](amiga-build.md#profiles)
 
-      1. **Measure field delivery and guest progress.** Extend `make profile`'s alley report
-         to count emulated fields, serviced VBIs, changed and unchanged builds, and actual
-         publications by field. Track late or dropped presentations and the alley's passes,
-         `$66BA` calls, waits, spins and dropped guest cycles. Exclude partial fields at the
-         capture boundaries. Keep play+60 as the short window and add a cadence capture
-         from play to pause on the keys tape. Use the joystick tape and the route's fence
-         approach to cover moving sprites and HSCROL. Use the same input and scene
-         boundaries on parent and candidate. If RANDOM changes the work, compare like
-         calls or builds and report the workload counters.
-         Enable selecting the `a500` setup in `tools/amiga_input.sh` and
-         `tools/amiga_route.sh`, which currently hard-code `a1200-030`.
-         In `make feasibility`, price work in the pacing hook per pass, including
-         `rt_clock_alley`, and frame work per field before setting the remaining cycle budget.
-      2. **Batch the alley delay's VCOUNT turns.** `rt_clock_alley` took 11,758 inclusive cycles
-         per call over 19 calls in the short capture. Use the guest clock and the
-         `$41` VCOUNT interval to jump to the first turn that reads it or to the last turn.
+      With the short capture, `make feasibility` estimates 351.9% load at the reference
+      pass rate. DERIVED from that estimate, the budget gap is about 357,000 cycles per PAL
+      field. The model prices the VCOUNT hook and wait setup per pass. Remeasure these
+      prices as pass and wait counts rise. [Feasibility](design.md#feasibility)
+
+      2. **Batch the alley delay's VCOUNT turns.** `rt_clock_alley` took 11,708 inclusive cycles
+         per call over nine calls of 20 turns each in the short capture. Use the guest clock
+         and the `$41` VCOUNT interval to jump to the first turn that reads it or to the last turn.
          Keep fractional time, frame and counter wrap, the exact exit state and guest cycles,
          and every translated `$66BA` call at the turn that reaches it. Judge the result by
          cycles per delay call at matched turn counts and run `make test-pace` against the
