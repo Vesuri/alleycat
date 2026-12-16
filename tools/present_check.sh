@@ -208,6 +208,11 @@ for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import keep_entr
 	job "keep-entry-$p" case_plant "keep-entry-$p" "rt_keep plant $p" tests/keep_entry_diff.py --tmp "$out" --plant "$p"
 done
 L=build/present/libpresent.dylib
+job text-row case_run text-row "the mode 6/7 row writer on the 68000" tests/present_text_diff.py "$L" --tmp "$out"
+for p in plane glyph; do
+	job text-row-$p case_run "text-row-$p" "mode 6/7 row writer plant $p fails" \
+		tests/present_text_diff.py "$L" --tmp "$out" --plant "$p" --expect-fail
+done
 job dli-record case_run dli-record "dli_record against rt_present_dli_w" tests/dli_record_diff.py $L
 for p in run-max at-clamp count wsync-kind regs room dlis keep-d2 note-dma note-index note-full slow-count; do
 	job dli-record-$p case_plant dli-record-$p "dli_record plant $p" tests/dli_record_diff.py $L --plant $p
@@ -284,6 +289,7 @@ plant copy-all '            s_own[s] = ++s_nown;' '            (void)0;'
 plant pm-snap 's_pmBase = s_pmSnap;' 's_pmBase = rt_guest + 0xA000;'
 plant pm-snap-marks 'marks[k >> 3] = 0xFF;' '(void)marks;'
 plant pm-live-marks 's_pmBase = rt_guest + 0xA000;' 's_pmBase = s_pmSnapped ? s_pmSnap : rt_guest + 0xA000;'
+plant pm-live-display 'rt_dirty[kPmGranules + (k >> 3)] = 0xFF;' '(void)k;'
 plant pm-pending-row 'pmMark(rt_pm_rows, rt_pm_pending);' '(void)rt_pm_pending;'
 plant pm-list-rows 'pmMark(s_pmListRows[l], row);' 'pmMark(s_pmListRows[0], row);'
 plant snap-unused 'if (snap.in == s_in && snap.frame == s_in->frame' 'if (false && snap.in == s_in && snap.frame == s_in->frame'

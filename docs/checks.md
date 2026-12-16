@@ -9,6 +9,7 @@ runs the fewest checks that cover it, and each check once.
 | Changed | Run |
 |---|---|
 | `src/runtime/present.cpp`, `runtime.h`, `palette.h` | `make test-present`, `make test-collide` (it builds `present.cpp`), `make test-amiga` |
+| `src/runtime/present_text.s` | `make test-present` (its mode 6/7 row differential), `make test-amiga` |
 | `src/runtime/collide.cpp` | `make test-collide`, `make test-amiga` |
 | `src/runtime/entries.s` | `make test-present` and `make test-collide` (their 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run`, the colour entries and `rt_pm_store`), `make test-pace` (its rows, the clock's entries and the interrupt entries `rt_level3` and `rt_level12`), `make test-sound` (the AUDC entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
 | `src/runtime/keep.cpp` | `make test-present` (`tests/keep_diff.py`), `make test-amiga` |

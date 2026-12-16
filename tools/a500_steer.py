@@ -23,8 +23,8 @@ thrown objects, does not change where it gets.
   41 per column), up held through the washing on the first clothesline until the cat is in; no
   room in 300 VBIs, or the cat back on the fence, and it looks again. A landing lower than wanted,
   or the cat back on the ground (a thrown object, another cat), starts the climb again.
-- **To life-lost and game-over:** the cat walks the ground between x 40 and 200 until the dog
-  catches it (after a respawn the cat sits still and the dog leaves it alone).
+- **To life-lost and game-over:** the cat walks the ground until the dog catches it. It turns
+  at either end of the alley or when its position stops changing on the ground.
 - **To anything else:** the stick centred: in a room the cat waits until the room ends (Oops!),
   and after game over the title comes back.
 
@@ -53,7 +53,7 @@ WIDTHS = [40, 48, 48, 40, 40, 48, 48, 40, 40, 48, 48] + [40] * 12
 STARTS = [sum(WIDTHS[:k]) for k in range(len(WIDTHS))]
 WINDOW_LINES = (3, 7, 11)               # the window rows' first mode lines, top to bottom
 WINDOW_BYTES = (3, 13, 23, 33)          # their frames' first byte, left to right
-LIVES, WALK_LEFT, WALK_RIGHT = 0x02A5, 40, 200
+LIVES, WALK_LEFT, WALK_RIGHT = 0x02A5, 48, 194
 GROUND, SHORT_BIN, TALL_BIN, FENCE = 0xD0, 0xC0, 0xAA, 0x80
 
 
@@ -147,6 +147,17 @@ class Steer:
         elif n >= self.wait:
             self.set("centre")
 
+    def walk_ground(self, x: int, y: int, mot: int) -> None:
+        self.still = self.still + 1 if x == self.lastx and y >= GROUND and mot == 0 else 0
+        self.lastx = x
+        if x <= WALK_LEFT:
+            self.set("right")
+        elif x >= WALK_RIGHT or self.stick not in ("left", "right"):
+            self.set("left")
+        elif self.still >= 12:
+            self.set("left" if self.stick == "right" else "right")
+            self.still = 0
+
     def jump(self, start: int, d: str, phase: str) -> None:
         """A jump: the stick to `d` at VBI `start` for 3 VBIs, then centred (`phase` waits for
         the landing)."""
@@ -212,24 +223,18 @@ def steer(t: A.Tape, g: A.Gdb, goals: list, max_vbi: int, out) -> bool:
                 t.reach(n, v)
         while k < len(goals) and reached(t, goals[k]):
             k += 1
-            s.phase, s.target = "intro", None
+            s.phase, s.target, s.still = "intro", None, 0
         if k == len(goals) or v > max_vbi:
             return True
         n = v - p0
-        x, = s.read(X)
-        mode, = s.read(MODE)
-        mot, = s.read(MOTION)
-        y, = s.read(Y)
+        pose = s.read(X, Y - X + 1)
+        x, mode, mot, y = pose[0], pose[MODE - X], pose[MOTION - X], pose[Y - X]
         lives, = s.read(LIVES)
         dropped = g.value("g_pace.dropped[0]")
         if goals[k] == "room":
             note = s.to_room(n, x, y, mot, mode)
         elif goals[k] in ("life-lost", "game-over"):
-            # the cat sits still after a respawn and the dog leaves it alone: walk the ground
-            if x < WALK_LEFT:
-                s.set("right")
-            elif x > WALK_RIGHT or s.stick not in ("left", "right"):
-                s.set("left")
+            s.walk_ground(x, y, mot)
             note = ""
         else:
             s.set("centre")

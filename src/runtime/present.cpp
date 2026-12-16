@@ -125,6 +125,59 @@ uint32_t g_copperPatched;
 
 namespace {
 
+constexpr uint16_t doublePixels(uint8_t bits)
+{
+    uint16_t doubled = 0;
+    for (int k = 0; k < 8; k++)
+        if (bits & (0x80 >> k))
+            doubled |= (uint16_t)(0xC000 >> (2 * k));
+    return doubled;
+}
+
+// A glyph row in each of the three planes, indexed by the character's colour
+// selector and the fetched glyph byte. Pad each entry so the 68000 can index it
+// with one shift.
+struct TextPlanes {
+    uint16_t words[4][256][4] = {};
+    constexpr TextPlanes()
+    {
+        for (int b = 0; b < 256; b++) {
+            uint16_t pixels = doublePixels((uint8_t)b);
+            for (int c = 0; c < 4; c++)
+                for (int p = 0; p < 3; p++)
+                    if ((c + 1) & (1 << p))
+                        words[c][b][p] = pixels;
+        }
+    }
+};
+constexpr int kTextColumns = 20;
+static_assert(kPresentPlane == 10080 && kPresentBytes == 42, "present_text.s plane layout");
+
+}  // namespace
+
+extern "C" const TextPlanes rt_present_text_planes = {};
+
+extern "C" void rt_present_text_row(uint8_t* row, const uint16_t* chars, const uint8_t* font);
+
+#ifndef __m68k__
+extern "C" void rt_present_text_row(uint8_t* row, const uint16_t* chars, const uint8_t* font)
+{
+    for (int p = 0; p < 3; p++) {
+        uint8_t* dest = row + p * kPresentPlane;
+        dest[0] = dest[kPresentBytes - 1] = 0;
+        for (int i = 0; i < kTextColumns; i++) {
+            uint16_t code = chars[i];
+            uint8_t glyph = font[8 * (code & 0x3F)];
+            uint16_t word = rt_present_text_planes.words[code >> 8][glyph][p];
+            dest[2 * i + 1] = (uint8_t)(word >> 8);
+            dest[2 * i + 2] = (uint8_t)word;
+        }
+    }
+}
+#endif
+
+namespace {
+
 // the latch's indexes (chips.cpp)
 const uint8_t kColpm0 = 0x12, kColpf0 = 0x16, kColpf3 = 0x19, kColbk = 0x1A, kPrior = 0x1B,
               kGractl = 0x1D;
@@ -216,7 +269,7 @@ void setDelay(int line, uint8_t d)
 
 // mode 4: a glyph byte's four pixels as the three planes' bytes, without and with bit 7's COLPF3
 uint32_t s_mode4[2][256];
-// modes 6 and 7: a glyph byte with each pixel doubled (and a normal-width player)
+// A normal-width player's byte with each pixel doubled.
 uint16_t s_double[256];
 // a double-width player's half: four bits, each four pixels
 uint16_t s_quad[16];
@@ -238,13 +291,8 @@ void buildTables()
             }
             s_mode4[inv][b] = planes;
         }
-    for (int b = 0; b < 256; b++) {
-        uint16_t d = 0;
-        for (int k = 0; k < 8; k++)
-            if (b & (0x80 >> k))
-                d |= (uint16_t)(0xC000 >> (2 * k));
-        s_double[b] = d;
-    }
+    for (int b = 0; b < 256; b++)
+        s_double[b] = doublePixels((uint8_t)b);
     for (int b = 0; b < 16; b++) {
         uint16_t q = 0;
         for (int k = 0; k < 4; k++)
@@ -1366,10 +1414,25 @@ void convert(int first, int h, const Line& key)
     uint32_t* used = s_used[first];
     for (int k = 0; k < 4; k++)
         used[k] = 0;
+    if (key.mode == 6 || key.mode == 7) {
+        uint16_t chars[kTextColumns];
+        for (int i = 0; i < kTextColumns; i++) {
+            uint8_t code = codes[i];
+            uint8_t glyph = code & 0x3F;
+            used[glyph >> 5] |= 1UL << (glyph & 31);
+            chars[i] = (uint16_t)(((code >> 6) << 8) | glyph);
+        }
+        int shift = key.mode == 7;
+        for (int r = 0; r < h; r++, p0 += kPresentBytes) {
+            const Part& pt = key.p[r < key.split ? 0 : 1];
+            const uint8_t* font = rt_guest + charBase(key.mode, pt.chbase) + (r >> shift);
+            rt_present_text_row(p0, chars, font);
+        }
+        return;
+    }
     if (key.mode != 8) {
-        uint8_t mask = key.mode <= 4 ? 0x7F : 0x3F;
         for (uint8_t i = 0; i < bytes; i++) {
-            uint8_t g = codes[i] & mask;
+            uint8_t g = codes[i] & 0x7F;
             used[g >> 5] |= 1UL << (g & 31);
         }
     }
@@ -1412,23 +1475,6 @@ void convert(int first, int h, const Line& key)
                 p0[b] = (uint8_t)t;
                 p1[b] = (uint8_t)(t >> 8);
                 p2[b] = (uint8_t)(t >> 16);
-            }
-            break;
-        }
-        case 6:
-        case 7: {
-            const uint8_t* font = rt_guest + (uint16_t)(cbase + (key.mode == 7 ? r >> 1 : r));
-            for (int i = 0; i < 40; i += 2) {
-                uint8_t c = codes[i >> 1];
-                uint16_t d = s_double[font[(c & 0x3F) << 3]];
-                uint8_t hi = (uint8_t)(d >> 8), lo = (uint8_t)d;
-                uint8_t idx = (uint8_t)((c >> 6) + 1);
-                p0[i + 1] = (idx & 1) ? hi : 0;
-                p0[i + 2] = (idx & 1) ? lo : 0;
-                p1[i + 1] = (idx & 2) ? hi : 0;
-                p1[i + 2] = (idx & 2) ? lo : 0;
-                p2[i + 1] = (idx & 4) ? hi : 0;
-                p2[i + 2] = (idx & 4) ? lo : 0;
             }
             break;
         }
@@ -1650,7 +1696,7 @@ void collectPmRows(bool atWait)
         pmMark(rt_pm_rows, rt_pm_pending);    // VERTB can fall between the mark and its store
 }
 
-void selectPmRows(bool snapped)
+void selectPmRows(bool snapped, bool restoreLive)
 {
     uint8_t* rows = snapped ? s_pmSnapRows : s_pmLiveRows;
     uint8_t* other = snapped ? s_pmLiveRows : s_pmSnapRows;
@@ -1659,7 +1705,10 @@ void selectPmRows(bool snapped)
         uint8_t changed = 0;
         for (int k = 0x400 + row; k >= 0; k -= 0x100) {
             uint8_t v = s_pmBase[0x300 + k];
-            changed = (uint8_t)((changed << 1) | (v != s_pmLast[k]));
+            bool differs = v != s_pmLast[k];
+            changed = (uint8_t)((changed << 1) | differs);
+            if (differs && restoreLive)
+                rt_dirty[kPmGranules + (k >> 3)] = 0xFF;
             s_pmLast[k] = v;
         }
         if (changed) {
@@ -3771,22 +3820,18 @@ const char* presentBuild(int list)
     s_maskList = -1;
     collectPmRows(false);
     // PM memory as the last pacing wait left it, when one came since the last build: a pass's
-    // redraw complete. Else guest memory, which is newer; back from the snapshot, every PM page
-    // marked, as the marks cleared since were against it.
+    // redraw complete. On a return to live memory, recover display marks only where its bytes
+    // differ from the snapshot. The wait and the sprite builder already track those rows.
+    bool restoreLive = !s_pmFresh && s_pmSnapped;
     if (s_pmFresh) {
         s_pmBase = s_pmSnap;
         s_pmFresh = false;
         s_pmSnapped = true;
     } else {
-        if (s_pmSnapped) {
-            uint32_t* p = (uint32_t*)(rt_dirty + kPmGranules);
-            for (int k = 0; k < kPmLongs; k++)
-                p[k] = 0xFFFFFFFF;
-        }
         s_pmBase = rt_guest + 0xA000;
         s_pmSnapped = false;
     }
-    selectPmRows(s_pmSnapped);
+    selectPmRows(s_pmSnapped, restoreLive);
     const char* why = build(list);
     s_buildList = !why && g_presentStats.built ? list : -1;
     return why;

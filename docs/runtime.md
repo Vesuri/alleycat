@@ -20,7 +20,7 @@ show as atari800 shows them.
 | `src/platform/amiga/Input.cpp` | the joystick, the console keys and the keyboard into the input state |
 | `src/platform/amiga/VbiDelivery.cpp` | the VBI delivery's C half: the quit, NMIEN, the OS's VBI, the deferred VBI's label, the sound's and the presenter's run, the DLI's handler |
 | `src/platform/amiga/Display.cpp` | the presenter's chip memory, its DMA and the copper interrupt, COP1LC |
-| `src/runtime/present.cpp`, `palette.h` | the presenter: the display-list walk, the conversions, the copper list |
+| `src/runtime/present.cpp`, `present_text.s`, `palette.h` | the presenter: the display-list walk, the conversions, the copper list |
 | `src/runtime/collide.cpp` | the collision model: P0PL–P3PL and M0PL–M3PL by scanline |
 | `src/runtime/sound.cpp` | the sound: POKEY's channels as Paula's voices |
 | `src/platform/amiga/Audio.cpp` | the sound's chip memory, Paula's channels and the LED filter |
@@ -612,9 +612,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   before it, in atari800's trace: the cat's two players are redrawn by two loops a few scanlines
   apart, and an Amiga frame that ended between them showed one player new and the other old.
   Each wait copies the marked rows and marks the changed display granules. A build with no
-  wait since the last one reads live PM memory. On that switch the converter still marks all
-  PM display granules, and the sprite builder compares the pending rows against its last
-  input. More is a stop.
+  wait since the last one reads live PM memory. On that switch the sprite builder compares
+  the pending rows against the last selected snapshot and marks only the display granules
+  whose bytes differ. The unchanged title text in player 2's PM page therefore keeps its
+  converted planes across the switch.
 - **The display:** three lowres bitplanes (O19). `displayAlloc` picks a path. **The direct
   path**, where there is no fast memory off the chip bus (the A500, whose slow memory at
   `$C00000` Exec lists as fast), or where the copy path's chip memory does not fit: the
@@ -645,7 +646,17 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   part of the line CHBASE, CHACTL and HSCROL as the DLIs leave them, at most one change within a
   mode line) or a granule
   they read is marked (T9): their screen bytes, or a glyph they use, as a bitmap per line
-  against the character set's marked glyphs. The conversions are lookup tables per glyph byte.
+  against the character set's marked glyphs. For modes 6 and 7 the presenter prepares the 20
+  fetched character codes once per mode line. Each scanline selects its character set and
+  glyph row, with each row used twice in mode 7. The 68000 routine in `present_text.s` expands
+  the selected glyph byte and colour through a table of three plane words. It writes bytes
+  because the visible data starts one byte into each plane slot.
+
+  MEASURED on the A500 over 80 fields from game-entry+110, spanning the first title
+  conversions. The mode 6/7 inner loop averaged 392 and 183 cycles per character row
+  across 3,840 and 2,240 character rows. In the 100-field title+120 windows, the old
+  converter drew 339 text scanlines and the new converter drew none. The title made 99
+  and 178 attract steps, presented 40 and 78 frames, and dropped 52 and 22.
 - **HSCROL** on modes 2 and 4 (the rooms' handlers write it): ANTIC fetches 48 bytes a line;
   slot byte b holds screen byte b + 3 − h/4 and BPLCON1's delay is 2(h mod 4) lowres pixels,
   moved by the copper where it changes. Slot bytes 0 and 41 are masked so that the playfield
@@ -856,7 +867,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    the stores since left out; with no wait since the last build, guest memory; the changes
    between two waits, and the stores left out once a build reads guest memory again, rebuild
    them. The title's three lists each take a row written after its mark survived a VBI, and a
-   build leaves the other buffers' sprite words intact. The kept screen bytes
+   build leaves the other buffers' sprite words intact. Returning to live PM converts no
+   title text when the bytes match. With one changed screen byte it converts that mode
+   line's eight rows even after the snapshot build has consumed the write's display mark.
+   The kept screen bytes
    (`presentScreenStore`): a mode line's byte stored after every
    line's fetch (scanline 247), changed and marked, shows as kept, and the next build shows
    memory; the same store at the VBI's scanline 248, before any fetch, keeps nothing; the byte
@@ -929,12 +943,17 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    display-list mark. `make test-blocks` checks the generators' timed stores, latch, registers
    and guest stores against the original handler on the 6502 core. Its two controls shift the
    timing and bypass the indexed read guard.
-6. Sixty-seven plants, each of which must fail: the kept screen bytes not read, and not marked
+   `tests/present_text_diff.py` runs the 68000 scanline writer and the portable presenter
+   against a pixel oracle for every glyph byte and colour. It checks the register and stack
+   contract and the bytes outside the scanline. Its controls change the glyph stride and a
+   plane's output offset.
+6. Sixty-eight plants, each of which must fail: the kept screen bytes not read, and not marked
    again where memory differs, a screen store's keep of lines not yet fetched, a byte's unkept
    line not found (`presentScreenShown`); a list's planes left stale by another list's
    copy, no own planes on the HSCROL lines, the pointers' change a line late, a walk that moves the own planes not counted, the copy path's
    slots not every line's, the waits' PM memory not read, its changes not marked, guest PM
-   memory missed after a snapshot, the row mark lost across a VBI or dropped from other lists;
+   memory missed after a snapshot, a differing live PM byte's display granule left clear,
+   the row mark lost across a VBI or dropped from other lists;
    mode 2's glyph, mode 2's colour, a DLI's line,
    the glyph marks, the recolour tier, the band lines' colours never compared, a band's colour
    change taken for none, a repeated colour band dropped, COLBK's change below the top never

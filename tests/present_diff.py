@@ -1130,8 +1130,40 @@ def pm_wait_check(lib, state, ram, pram, inp, spr0, spr1):
     out += sprites("then built again with no wait since", spr1)
     if state == "present-title":
         out += pm_buffer_check(lib, state, ram, pram, inp, spr0, spr1)
+        out += pm_display_check(lib, state, ram, inp)
     lib.present(ram, inp, True)
     return out
+
+
+def pm_display_check(lib, state, ram, inp):
+    """Returning to live PM reconverts only the mode line whose screen bytes changed."""
+    why = lib.present(ram, inp, True)
+    lib.L.present_pm_wait()
+    why = why or lib.run(inp)
+    before = lib.stats()[1]
+    why = why or lib.run(inp)
+    if why or lib.stats()[1] != before:
+        return [f"{state}: unchanged PM screen converted on return to live memory: {why or 'extra rows'}"]
+
+    # The title's first mode 6 line is in PM memory. Its first granule holds
+    # only bytes from that line, so a single write can mark exactly eight rows.
+    ms = next(ms for _, ir, ms in dl_ins(ram, inp.top) if ir & 15 == 6 and ms is not None)
+    addr = ms + 1
+    if not (0xA300 <= addr < 0xA800 and ms % 8 == 0):
+        return [f"{state}: the mode 6 fixture's first screen granule moved"]
+    updated = bytearray(ram)
+    updated[addr] ^= 0x40
+    lib.L.present_pm_wait()
+    lib.L.present_mark(addr)
+    why = lib.present(bytes(updated), inp, False)
+    if why or lib.L.present_marked(addr):
+        return [f"{state}: the snapshot build left the screen mark set: {why or hex(addr)}"]
+    before = lib.stats()[1]
+    why = lib.run(inp)
+    count = lib.stats()[1] - before
+    if why or count != 8:
+        return [f"{state}: live PM screen converted {count} rows after one changed byte: {why or 'expected 8'}"]
+    return []
 
 
 def pm_buffer_check(lib, state, ram, pram, inp, spr0, spr1):

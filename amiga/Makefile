@@ -72,6 +72,7 @@ FRAMEWORK_ASM_SRCS := \
     $(FRAMEWORK)/UtilAssembler.s
 
 RUNTIME_ASM_SRCS := $(RUNTIME)/entries.s
+PRESENT_ASM_OBJ := obj/present_text.o
 # The version string (GNU as: its section's retain flag).
 VERSION_OBJ := obj/version.o
 
@@ -79,7 +80,7 @@ CXX_OBJS           := $(addprefix obj/,$(notdir $(CXX_SRCS:.cpp=.o)))
 FRAMEWORK_ASM_OBJS := $(addprefix obj/,$(notdir $(FRAMEWORK_ASM_SRCS:.s=.o)))
 RUNTIME_ASM_OBJS   := $(addprefix obj/,$(notdir $(RUNTIME_ASM_SRCS:.s=.o)))
 SUPPORT_OBJS       := obj/gcc8_c_support.o obj/gcc8_a_support.o
-OBJECTS            := $(CXX_OBJS) $(SUPPORT_OBJS) $(FRAMEWORK_ASM_OBJS) $(RUNTIME_ASM_OBJS) $(VERSION_OBJ) \
+OBJECTS            := $(CXX_OBJS) $(SUPPORT_OBJS) $(FRAMEWORK_ASM_OBJS) $(RUNTIME_ASM_OBJS) $(PRESENT_ASM_OBJ) $(VERSION_OBJ) \
                       $(PROGRAM)
 
 vpath %.cpp $(AMIGA_SRC) $(RUNTIME) $(FRAMEWORK) $(REPO)/build/font
@@ -147,6 +148,9 @@ obj/gcc8_a_support.o: $(SUPPORT)/gcc8_a_support.s
 	$(AS) $(ASFLAGS) -o $@ $<
 
 $(VERSION_OBJ): $(AMIGA_SRC)/version.s
+	$(AS) $(ASFLAGS) -o $@ $<
+
+$(PRESENT_ASM_OBJ): $(RUNTIME)/present_text.s
 	$(AS) $(ASFLAGS) -o $@ $<
 
 $(FRAMEWORK_ASM_OBJS): obj/%.o: %.s
