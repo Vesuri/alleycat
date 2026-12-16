@@ -719,7 +719,8 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
        the count at which guest time can next be ahead of real time, so a pass that cannot be
        ahead costs 18 cycles and no call. The wait folds `a5` into guest time with the row's
        K, which becomes the current K, spins while guest time is ahead, drops the lag past one
-       frame, zeroes `a5` and sets `a3` to the lag / K. The VBI's fold lowers `a3` by what it
+       frame, zeroes `a5` and sets `a3` to the lag / K. The wait uses one real-time sample
+       to enter a paced screen or rebase a late wait. The VBI's fold lowers `a3` by what it
        folds.
      - **Unpaced screens.** Screens without a row (screen changes, the bonus, the love
        screen, Oops!) wait on RTCLOK at the 68000's own speed, so their guest time would run

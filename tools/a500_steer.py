@@ -18,13 +18,16 @@ thrown objects, does not change where it gets.
   where HSCROL scrolls the clotheslines): a window's frame starts at byte 3, 13, 23 or 33 of mode
   lines 3, 7 and 11, its pane textured inverse characters while shut and plain $40 while open.
 - **To a room:** wait for the cat to stand after its walk-in (mode 6, or still for 20 VBIs); to
-  x 68-72 and still, up-left onto the short bin, up-right onto the tall one, up onto the fence
-  (owner, 2026-12-14: the only way up from the ground). On the fence, under an open window of the bottom or the middle row (x 66 +
-  41 per column), up held through the washing on the first clothesline until the cat is in; no
-  room in 300 VBIs, or the cat back on the fence, and it looks again. A landing lower than wanted,
-  or the cat back on the ground (a thrown object, another cat), starts the climb again.
-- **To life-lost and game-over:** the cat walks the ground until the dog catches it. It turns
-  at either end of the alley or when its position stops changing on the ground.
+  x 66-67 and still, up-left onto the short bin, up-right onto the tall one, up onto the fence
+  (owner, 2026-12-14: the only way up from the ground). On the fence, wait under the left inner
+  column while the windows are shut. Approach the nearest open window in the bottom row or,
+  when that row is shut, in the middle row. Hold up through the washing on the first clothesline
+  until the cat is in. After 300 VBIs without entering, or back on the fence, look again. A landing
+  lower than wanted, or the cat back on the ground (a thrown object, another cat), starts the
+  climb again.
+- **To life-lost and game-over:** the cat walks the ground. While the dog's position (`$9A2B`)
+  is on screen, the cat approaches it. Otherwise it turns at either end of the alley or when
+  its position stops changing on the ground.
 - **To anything else:** the stick centred: in a room the cat waits until the room ends (Oops!),
   and after game over the title comes back.
 
@@ -53,7 +56,9 @@ WIDTHS = [40, 48, 48, 40, 40, 48, 48, 40, 40, 48, 48] + [40] * 12
 STARTS = [sum(WIDTHS[:k]) for k in range(len(WIDTHS))]
 WINDOW_LINES = (3, 7, 11)               # the window rows' first mode lines, top to bottom
 WINDOW_BYTES = (3, 13, 23, 33)          # their frames' first byte, left to right
+WINDOW_X = (66, 107, 148, 189)           # position below each column
 LIVES, WALK_LEFT, WALK_RIGHT = 0x02A5, 48, 194
+DOG_X, SCREEN_LEFT, SCREEN_RIGHT = 0x9A2B, 0x22, 0xDE
 GROUND, SHORT_BIN, TALL_BIN, FENCE = 0xD0, 0xC0, 0xAA, 0x80
 
 
@@ -97,8 +102,8 @@ class Steer:
             if (mode == 6 and mot == 0) or self.still >= 20:
                 self.phase, self.still, self.lastx = "goto", 0, x
         elif p == "goto":
-            self.set("right" if x < 68 else "left" if x > 72 else "centre")
-            self.still = self.still + 1 if x == self.lastx and 68 <= x <= 72 else 0
+            self.set("right" if x < 66 else "left" if x > 67 else "centre")
+            self.still = self.still + 1 if x == self.lastx and 66 <= x <= 67 else 0
             self.lastx = x
             if self.still >= 4:
                 self.jump(n, "upleft", "short")
@@ -122,15 +127,19 @@ class Steer:
                 low, mid = self.open_windows(2), self.open_windows(1)
                 self.row = 2 if low else 1 if mid else None
                 ow = low or mid
-                self.target = 66 + 41 * ow[0] if ow else None
+                self.target = min((WINDOW_X[c] for c in ow), key=lambda col: abs(x - col),
+                                  default=None)
                 if ow:
                     note = f"open windows of row {self.row} {ow}: x {self.target}"
-            if self.target is None or n < self.wait:
+            target = WINDOW_X[1] if self.target is None else self.target
+            if n < self.wait:
                 self.set("centre")
-            elif x < self.target - 2:
+            elif x < target - 2:
                 self.set("right")
-            elif x > self.target + 2:
+            elif x > target + 2:
                 self.set("left")
+            elif self.target is None:
+                self.set("centre")
             else:
                 self.set("up")
                 self.phase, self.wait = "climb", n + 300
@@ -148,6 +157,10 @@ class Steer:
             self.set("centre")
 
     def walk_ground(self, x: int, y: int, mot: int) -> None:
+        dog, = self.read(DOG_X)
+        if SCREEN_LEFT <= dog < SCREEN_RIGHT and y >= GROUND and mot == 0:
+            self.set("right" if x < dog else "left" if x > dog else "centre")
+            return
         self.still = self.still + 1 if x == self.lastx and y >= GROUND and mot == 0 else 0
         self.lastx = x
         if x <= WALK_LEFT:

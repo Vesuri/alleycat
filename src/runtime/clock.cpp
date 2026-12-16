@@ -59,21 +59,19 @@ uint32_t rt_passes[kPaceRows] = {0, 0, 0, 0};
 
 GuestTime timeScale(int32_t c, uint32_t k16)
 {
-    bool neg = c < 0;
-    uint32_t u = neg ? (uint32_t)-c : (uint32_t)c;
+    uint32_t u = (uint32_t)c;
     uint16_t ki = (uint16_t)(k16 >> 16), kf = (uint16_t)k16;
     uint16_t uh = (uint16_t)(u >> 16), ul = (uint16_t)u;
     uint32_t lo = mul16(ul, kf);
-    GuestTime t;
-    t.cyc = mul16(ul, ki) + (lo >> 16);
-    if (uh)             // most counts are below 2^16: their high products are 0
-        t.cyc += (mul16(uh, ki) << 16) + mul16(uh, kf);
-    t.frac = (uint16_t)lo;
-    if (neg) {
-        t.cyc = -t.cyc - (t.frac ? 1 : 0);
-        t.frac = (uint16_t)-t.frac;
+    uint32_t cycles = mul16(ul, ki) + (lo >> 16);
+    if (uh) {            // most counts are below 2^16
+        cycles += (mul16(uh, ki) << 16) + mul16(uh, kf);
+        // The unsigned representation of a negative count adds 2^32. Only
+        // the fractional coefficient contributes to that correction modulo 2^48.
+        if (c < 0)
+            cycles -= k16 << 16;
     }
-    return t;
+    return {cycles, (uint16_t)lo};
 }
 
 GuestTime timeAdd(GuestTime a, GuestTime b)
@@ -150,8 +148,10 @@ extern "C" uint8_t rt_clock_vcount(uint32_t a5, uint32_t d6)
 // guest time and the real time since: main code's a5 is not theirs
 static uint8_t randomHandler()
 {
-    return clockRandom(timeAdd(g_guest, timeScale(timeDiff(realNow(), g_realAtDelivery),
-                                                   0x10000)));
+    uint32_t elapsed = (uint32_t)timeDiff(realNow(), g_realAtDelivery);
+    GuestTime t = g_guest;
+    t.cyc += elapsed;
+    return clockRandom(t);
 }
 
 static void randomRead()
@@ -374,7 +374,7 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
             g_pace.rate66ba += g_pace.calls66ba - s_rate66ba;
     }
     if (s_vbisSinceWait >= kPaced) {    // into a paced screen: guest time starts at real time
-        g_guest = realNow();
+        g_guest = real;
         g_pace.entered[row]++;
     }
     s_vbisSinceWait = 0;
@@ -387,9 +387,7 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
         g_spinning = 1;
     } else {
         if (lag > (int32_t)kFrame) {
-            GuestTime now = realNow();
-            g_guest.cyc = now.cyc - kFrame;
-            g_guest.frac = now.frac;
+            g_guest = {real.cyc - kFrame, real.frac};
             g_pace.dropped[row] += (uint32_t)(lag - (int32_t)kFrame);
             lag = (int32_t)kFrame;
         }

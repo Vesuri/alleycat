@@ -610,6 +610,16 @@ def poly_bits() -> list[int]:
 
 
 def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
+    def check_scale(c, k16):
+        p = c * k16
+        want = ((p >> 16) & 0xFFFFFFFF, p & 0xFFFF)
+        if lib.scale(c, k16) != want:
+            ck.fail(f"timeScale({c}, {k16}) = {lib.scale(c, k16)}, want {want}")
+        ck.count("scale cases")
+
+    for c in (-(1 << 31), -65537, -65536, -1, 0, 65535, 65536, (1 << 31) - 1):
+        for k16 in (0x10000, 0x3FFFF, 0xFFFF0001, 0xFFFFFFFF):
+            check_scale(c, k16)
     for i in range(cases * 8):
         c = rng.randrange(-(1 << 31), 1 << 31)
         # half the counts below 2^17 in size, as most of the runtime's are: both of timeScale's
@@ -617,11 +627,7 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
         if not i & 1:
             c >>= 14
         k16 = rng.randrange(0x10000, 0x40000)
-        p = c * k16
-        want = ((p >> 16) & 0xFFFFFFFF, p & 0xFFFF)
-        if lib.scale(c, k16) != want:
-            ck.fail(f"timeScale({c}, {k16}) = {lib.scale(c, k16)}, want {want}")
-        ck.count("scale cases")
+        check_scale(c, k16)
     s = poly_bits()
     # 131071 is prime: a sequence that repeats after it and is not constant has that period
     if s[100:300] != s[100 + POLY:300 + POLY] or len(set(s[:POLY])) != 2:
@@ -808,6 +814,8 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
             if after[5] != guest or limit != 0 or st[ST_SPINS] != before[ST_SPINS] + 1:
                 ck.fail(f"{name}: no spin to guest time (limit {limit})")
         else:
+            if lib.l.pace_real_reads() != 1:
+                ck.fail(f"{name}: the wait must sample real time once")
             now_lag = (real - guest) & 0xFFFFFFFF
             want_lag = min(lag, FRAME)
             if now_lag != want_lag:
@@ -821,8 +829,8 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
     lib.set((1000, 0), kal, (50_000, 0))
     lib.l.pace_paced(0)
     lib.call(5, 0, 0)
-    if lib.get()[0] != 50_000:
-        ck.fail("entering a paced screen: guest time not set to real time")
+    if lib.get()[0] != 50_000 or lib.l.pace_real_reads() != 1:
+        ck.fail("entering a paced screen: guest time did not come from one real-time sample")
     lib.set((1000, 0), kal, (90_000, 0))
     lib.l.pace_vbi_fold.restype = ctypes.c_uint32
     for k in range(5):

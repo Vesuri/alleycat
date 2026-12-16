@@ -18,11 +18,48 @@ volatile uint16_t* const kIntreqr = (volatile uint16_t*)0xDFF01E;
 volatile uint32_t* const kVposr = (volatile uint32_t*)0xDFF004;
 
 const uint16_t kLineCck = 227;
-// x 65536: a frame, an NTSC frame's 29,868 machine cycles; a colour clock, 29,868 / 71,051 of one
+// A frame is 29,868 machine cycles. A colour clock, in units of 1/65536, is 29,868 / 71,051 of one
 // on PAL, 29,868 / 59,833 on NTSC (a line's 227 and every other line's one more), rounded down so
 // that the frame's last clock stays short of the next frame (DERIVED)
-const uint32_t kFrame16 = 29868u << 16;
-const uint32_t kCck16Pal = 27549, kCck16Ntsc = 32715;
+const uint16_t kFrame = 29868;
+const uint16_t kCck16Pal = 27549, kCck16Ntsc = 32715;
+
+constexpr GuestTime beamTime(uint32_t n, uint32_t vp, uint16_t req, uint16_t frameLines,
+                             bool ntsc)
+{
+    uint16_t v = (uint16_t)((vp >> 8) & 0x1FF);
+    if ((req & 0x0020) && v < frameLines / 2u)
+        n++;
+    uint32_t cck = (uint32_t)v * kLineCck + (uint8_t)vp;
+    if (ntsc)
+        cck += v >> 1;
+    uint16_t rate = ntsc ? kCck16Ntsc : kCck16Pal;
+    uint32_t fine = (uint32_t)(uint16_t)cck * rate;
+    uint32_t whole = (uint32_t)(uint16_t)n * kFrame;
+    if (n >> 16)
+        whole += ((uint32_t)(uint16_t)(n >> 16) * kFrame) << 16;
+    // cck holds at most 17 bits. Its high bit adds rate whole cycles.
+    if (cck >> 16)
+        whole += rate;
+    return {whole + (fine >> 16), (uint16_t)fine};
+}
+
+// Check the packed beam inputs at the pending-VERTB cutoff, at the last PAL
+// line (cck above 65535), and on odd NTSC lines and frame-count wrap.
+constexpr bool beamMatches(uint32_t n, uint32_t vp, bool pending, bool ntsc,
+                           uint32_t wantFrame, uint32_t wantCck)
+{
+    GuestTime got = beamTime(n, vp, pending ? 0x20 : 0, ntsc ? 263 : 313, ntsc);
+    unsigned long long expected = wantFrame * (29868ull << 16) +
+                                  wantCck * (ntsc ? 32715ull : 27549ull);
+    return got.cyc == (uint32_t)(expected >> 16) && got.frac == (uint16_t)expected;
+}
+static_assert(beamMatches(65535, (155 << 8) | 226, true, false, 65536, 155 * 227 + 226) &&
+              beamMatches(65535, (156 << 8) | 226, true, false, 65535, 156 * 227 + 226) &&
+              beamMatches(65536, (312 << 8) | 226, false, false, 65536, 312 * 227 + 226) &&
+              beamMatches(0xFFFFFFFFu, (3 << 8) | 12, true, true, 0, 3 * 227 + 1 + 12) &&
+              beamMatches(0x80000000u, (262 << 8) | 226, true, true, 0x80000000u,
+                          262 * 227 + 131 + 226), "real time from the packed beam position");
 
 }  // namespace
 
@@ -35,13 +72,6 @@ GuestTime realNow()
     uint16_t req = *kIntreqr;
     if (on)
         *kIntena = 0xC000;
-    uint32_t v = vp >> 8 & 0x1FF, h = vp & 0xFF;
-    if ((req & 0x0020) && v < g_frameLines / 2u)
-        n++;
-    uint32_t cck = mul16((uint16_t)v, kLineCck) + h;
-    if (g_ntsc)
-        cck += v >> 1;
     // the cycles wrap at 2^32 (40 minutes), as guest time's do: only differences matter
-    return timeAdd(timeScale((int32_t)n, kFrame16),
-                   timeScale((int32_t)cck, g_ntsc ? kCck16Ntsc : kCck16Pal));
+    return beamTime(n, vp, req, g_frameLines, g_ntsc);
 }

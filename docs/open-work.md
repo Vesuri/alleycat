@@ -91,9 +91,6 @@ A500's own checks and speed are item 25's.
          presented 16 frames against 13, with 4 dropped on both builds. The DLI surface took
          52,647 cycles a field against 43,155. `rt_dli_run` took 2,933 cycles a call against
          3,356, by its own cycles.
-      7. The collision walk passes over pairs that can add no bit (their bits set since HITCLR,
-         or extents apart); the guest clock's `timeScale` and `realNow` calls measured again
-         after step 1 and cut. Checks: `make test-collide`, `make test-pace`.
       8. Accept (the title), on `make profile`'s title: at least 2.80 attract steps a displayed
          frame (the reference 2.86), a frame built at every vertical blank whose frame changed,
          none dropped, and most of the title's waits spun; [runtime](runtime.md), [translator

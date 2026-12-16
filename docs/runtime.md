@@ -230,7 +230,8 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   colour clock 29,868 / 71,051 of a cycle on PAL (313 lines of 227) and 29,868 / 59,833 on NTSC
   (263 lines of 227 and every other line's one more), rounded down, so the frame's last stays
   short of the next. A VERTB pending but not yet counted counts once the beam is in the new
-  frame's first half. The standard is graphics.library's (`DisplayFlags`) at the takeover,
+  frame's first half. `realNow` computes the whole-frame and beam terms directly with 16-bit
+  products. The standard is graphics.library's (`DisplayFlags`) at the takeover,
   which sets real time's frame, the presenter's top line and the sound's periods by it; the
   report's `display` line gives it.
 - **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
@@ -253,10 +254,10 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   the passes that fit in `a3` − `a5`, the guest time real time had reached at the last wait
   ([translator design](translator-design.md) T16), so that idle polling costs main code
   nothing and the skip never runs ahead of real time.
-- **The wait** folds, then: behind by more than one NTSC frame, the lag past one frame is
-  dropped (O10), and `a3` becomes the lag / K, the count at which guest time can next be
-  ahead; guest time ahead of real time spins until real time reaches it. The spin is the wait
-  entry's loop (`rt_clock_spin`): each call runs with the VBI masked, and the VBI is enabled
+- **The wait** folds and samples real time once. Behind by more than one NTSC frame, the lag
+  past one frame is dropped (O10), and `a3` becomes the lag / K, the count at which guest time
+  can next be ahead. Guest time ahead of real time spins until real time reaches it. The wait
+  entry calls `rt_clock_spin` with the VBI masked, and the VBI is enabled
   between them, where the registers are the guest's (`a5` 0, `a3` the limit, A and X, C in X).
   An interrupt inside C code would take C's `a3` and `a5` for the guest's, fold a pointer into
   guest time and lower C's `a3` (MEASURED: the title's first spin did, before the loop).
@@ -277,6 +278,14 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   alley's `$66BA` calls. Passes a second are passes over real time; `$66BA` calls an alley frame
   are calls over the real time's NTSC frames.
 
+MEASURED by `make profile`, 100 A500 fields from title+120 before and after the clock changes.
+`realNow` took 1,618.5 and 677.6 inclusive 68000 cycles a call. The wait sampled it 166 times
+in 132 calls before, and once per call in 275 calls after. Out-of-line `timeScale` calls fell
+from 1,405 to 100 after the beam calculation and the interrupt-handler RANDOM path stopped
+calling it. The VBI's fold alone called it 100 times in each window, at 362.7 and 342.1 cycles
+a call. The title made 145 and 205 attract steps, presented 77 and 86 frames, and dropped 23
+and 14.
+
 `make test-pace` (`tools/pace_check.sh`):
 
 1. `clock.cpp` built for the host with `tests/pace_shim.cpp`, which fakes real time.
@@ -293,12 +302,12 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
      the X bit kept, `a5` 0, `a3` the limit, and between the spin's calls the guest's A, X,
      `a3`, `a5` and C;
    - the flags live at the exits are compared too, and MEASURED none are;
-   - the clock's functions against Python: the time scale exactly (half its counts below 2^17,
-     as most of the runtime's are), VCOUNT, RANDOM against the
+   - the clock's functions against Python: the time scale exactly (half its random counts below
+     2^17, plus signed 32-bit and 16-bit limb boundaries), VCOUNT, RANDOM against the
      polynomial's bit recurrence (s[n+17] = s[n] ⊕ s[n+5], from all ones), WSYNC, the wait's
-     spin, drop and limit, the unpaced rule and the fold's end before it (`g_vbiFold`), the
-     deferred VBI, an HPOS or SIZE write (`rt_present_pm`): main code's at the guest time's
-     scanline and cycle, a handler's to the presenter's handler path, and an AUDC write
+     spin, drop, limit and real-time sample count, the unpaced rule and the fold's end before
+     it (`g_vbiFold`), the deferred VBI, an HPOS or SIZE write (`rt_present_pm`): main code's at
+     the guest time's scanline and cycle, a handler's to the presenter's handler path, and an AUDC write
      (`rt_sound_audc`): main code's to the sound at its guest time with its channel and value,
      a handler's to nothing.
 4. The plants, each of which must fail: eight in the runtime's text and the rows (the room's
@@ -1035,15 +1044,16 @@ host model.
   - It also marks the page stored into, so that the walk finds that object's rows again.
   - SIOV's sector copies mark every page.
 - **The walk's cost:**
-  - The frame's input is scanned for the DMA and the writes' extents once a frame, over only the
-    steps the presenter notes for it: the writes of HPOS and SIZE, and the writes and jumps of
-    DMACTL, GRACTL and PMBASE, up to 255 a frame (`PresentInput.noted`), and past them every
-    step. The rooms' fishbowl notes about 110 a frame, its DLIs' HPOS writes.
+  - The frame scan starts with the top's HPOS and SIZE and extends their bounds through the
+    writes. It scans the steps the presenter notes for it, including HPOS and SIZE writes and
+    DMACTL, GRACTL and PMBASE writes and jumps. It uses the first 255 notes in a frame
+    (`PresentInput.noted`) and scans every step past them. The fishbowl's DLIs supply about 110
+    HPOS writes a frame.
   - A frame with player and missile DMA off everywhere is not walked.
   - A pair whose bit is already set is passed over, and so is one whose objects' colour clocks
-    over the whole frame do not meet (HPOS's extent at the widest SIZE). The pairs so chosen are
-    kept while the top's HPOS and SIZE, the writes' extents and the bits set are the last
-    choice's.
+    over the whole frame do not meet (HPOS's extent at the widest SIZE). The scan skips all
+    four candidates for a missile with an empty clipped extent or all four bits latched.
+    The cached pairs depend on the combined extents and the bits set since HITCLR.
   - The objects such a pair needs have their rows with a byte, a bit a row, found again only
     when their page was marked, and widened to every row with a byte kept.
   - A pair whose objects share no row stops there. For the first that does, the registers by
@@ -1125,6 +1135,11 @@ HITCLRs, the bytes kept, the lines tested, and the raster lines of the last and 
 frame end. The title reads no collision register. 321 bytes were kept, and a frame's end
 took 36 raster lines at the quit and 90 at most. The title's dump came at the 512th vertical
 blank (item 25).
+
+MEASURED by `make profile`, the two 100-field A500 title+120 windows before and after the pair
+selection changes each called the walk 100 times. It averaged 13,210.5 and 9,744.9 inclusive
+cycles, with 16 and 13 calls to `pairMeets`. By using the scan's combined bounds, a cache hit
+saves three long compares and a byte compare.
 
 ## The sound
 
@@ -1349,13 +1364,15 @@ through the emulated hardware, as `tools/a500_tape.py`'s events do:
 
 - **Into a room** (the owner's directions, 2026-12-14): the short bin, then the tall bin, both at
   the cat's start on the left, then the fence, the only way up from the ground. On the fence it
-  looks for an open window (an untextured pane: the frame's bytes at `$B800`'s window rows hold
-  `$40` instead of the textured inverse characters) in the bottom or the middle row, walks under
-  it and holds up through the washing on the first clothesline until the cat is in. Knocked to
-  the ground (a thrown object, another cat), it climbs again.
+  waits beneath the left inner column while the windows are shut. It approaches the closest
+  open window in the bottom row, or in the middle row when the bottom row is shut. The pane's
+  byte in the screen at `$B800` is `$40` when open. It holds up through the washing on the first
+  clothesline until the cat is in. Knocked to the ground (a thrown object, another cat), it
+  climbs again.
 - **Oops!:** the stick centred in the room until its time runs out.
-- **A life lost, game over:** the cat walks the ground until the dog catches it; after a
-  respawn it sits still, and a still cat is left alone.
+- **A life lost, game over:** the cat walks the ground and approaches the dog when its X
+  (`$9A2B`) is on screen. While the dog is off screen the cat turns at the ends of the alley
+  or when blocked.
 - **The title again:** the stick centred.
 
 The runs are in FS-UAE's deterministic mode: out of it, when the injected input lands depends on
@@ -1369,16 +1386,14 @@ guest's memory between frames does not change the course).
 
 1. The states reached, then the quit with return code 0; a runtime stop or a hang is the
    program's failure, a goal missed with neither the driver's, its record saying where.
-   MEASURED: room 4, Oops!, a life lost, game over and the title again at the 557th, 1,084th,
-   1,592nd, 6,851st and 6,991st vertical blanks.
+   MEASURED: the first life lost at VBI 1,132, room 1 at 3,014, Oops! at 3,445, another life
+   lost at 4,798, game over at 5,153 and the title again at 5,290.
 2. The speed per row from the `pace` line: the waits, the share that spun (guest time ahead of
-   real time) and the cycles dropped, which must be none. MEASURED: ahead at 87.8% of the
-   alley's waits, 93.5% of the rooms' and 2.5% of the title's, with zero cycles dropped.
-   The title's skip runs its idle passes up to real time, so its waits find guest time at
-   real time.
+   real time) and the cycles dropped, which must be none. MEASURED: ahead at 86.7% of the
+   alley's waits, 92.9% of the room's and 99.2% of the title's, with zero cycles dropped.
 3. The pacing (T16 point 7): the alley's, the rooms' and the fishbowl's passes an NTSC frame,
-   beside the reference's. MEASURED: the alley 20.39 over 6,069 frames and room 4 17.46 over
-   511. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
+   beside the reference's. MEASURED: the alley 19.29 over 4,473 frames and room 1 17.29 over
+   406. The reference's rooms give 16.0–18.28 and its alley 18.24–20.84 on its random tapes (`make
    budget`). The rooms' work differs by room and by what happens in them, so these are not a
    matched workload and carry no tolerance; the alley's matched figure is `make test-input`'s.
    The route has no fishbowl. MEASURED in two runs played by hand into it (2026-12-08, not a

@@ -265,4 +265,5 @@ $939C,sub_939c,code,,INFERRED,game image; JSR target (first site $1E7E); 1 JSR s
 $939F,sub_939f,code,,INFERRED,game image; JSR target (first site $90CB); 1 JSR sites; no chip register or OS variable; ran on the map runs; make map
 $9800,game_speed,data,1,MEASURED,"the delay loops' turn count: $1A at the title, $14 in play; its only executed absolute store is at $54B6; make budget"
 $9826,frame_flag,data,1,DERIVED,"cleared by vbi_alley ($5CF1), set by the per-frame routines: gates collision_read_per_frame"
+$9A2B,alley_dog_x,data,1,DERIVED,"alley dog X, zero when inactive; compared to the cat's X at $7DAF before the catch at $7DB9"
 $9A52,love_screen_flag,data,1,MEASURED,"non-zero (2 at the love-screen state): room_setup gives the love screen"

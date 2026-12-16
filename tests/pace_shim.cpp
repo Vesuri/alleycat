@@ -17,12 +17,13 @@ extern "C" uint8_t g_inDli;
 uint8_t g_inDli = 0;
 
 static GuestTime s_real = {0, 0};
+static uint32_t s_realReads = 0;
 static GuestTime s_waited = {0, 0};
 static uint32_t s_waits = 0;
 static const char* s_stop = 0;
 static jmp_buf s_jmp;
 
-GuestTime realNow() { return s_real; }
+GuestTime realNow() { s_realReads++; return s_real; }
 
 // the presenter's side of rt_present_pm: the last write it was given
 static int s_pm[6];
@@ -91,6 +92,7 @@ void pace_set(uint32_t gcyc, uint16_t gfrac, uint32_t k16, uint32_t rcyc, uint16
     g_k16 = k16;
     s_real.cyc = rcyc;
     s_real.frac = rfrac;
+    s_realReads = 0;
     rt_chip_latch[0x2F] = skctl;
     g_inVbi = in_vbi;
     g_inDli = 0;
@@ -109,6 +111,7 @@ void pace_get(uint32_t* out)
     out[7] = s_waits;
 }
 void pace_paced(int on) { clockSetPaced(on != 0); }
+uint32_t pace_real_reads() { return s_realReads; }
 void pace_stats(uint32_t* out) { memcpy(out, &g_pace, sizeof g_pace); }
 uint32_t pace_stats_size() { return sizeof g_pace; }
 void pace_passes(uint32_t* out) { memcpy(out, rt_passes, sizeof rt_passes); }

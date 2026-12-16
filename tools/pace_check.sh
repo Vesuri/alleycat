@@ -107,7 +107,7 @@ PY
 		bad "plant $1 (see $out/plant-$1.log)"
 	fi
 }
-plant scale-high 'if (uh)             // most' 'if (uh > 1)             // most'
+plant scale-high 'if (uh) {            // most' 'if (uh > 1) {            // most'
 plant vcount41 'if (v == 0x41) {' 'if (v == 0x42) {'
 plant vcount-half 'kLine) >> 1);' 'kLine) >> 2);'
 plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
@@ -133,7 +133,7 @@ plant vbi-wsync '    if (g_inVbi)
 ' ''
 plant vbi-vcount 'rt_stop_service("VCOUNT read in the deferred VBI");' '(void)0;'
 plant spin 'g_spinning = 1;' '(void)0;'
-plant scale-sign 't.cyc = -t.cyc - (t.frac ? 1 : 0);' 't.cyc = -t.cyc;'
+plant scale-sign 'cycles -= k16 << 16;' '(void)0;'
 # the sound's record (O16): a handler's AUDC write, the channel, and the frame's end
 plant sound-vbi 'if (g_inVbi || g_inDli)
         return;
