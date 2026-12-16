@@ -103,10 +103,94 @@ A500's own checks and speed are item 25's.
          including 12,642 self cycles in sprite row updates and 7,736 in Copper palette patches.
          A repeat of the current build ran 207 steps, published 96 lists, dropped four
          presentations and spun on none of 311 waits.
-    - On the A500, the input reaches the registers (TRIG0 0 and PORTA `$F7` with the fire button
-      and the stick right, MEASURED), but the alley's DLIs leave main code about 1% of the A500
-      (below), and the title's main code misses a trigger held 4 frames. Accept: `make
-      test-input`'s tapes and pacing and `make test-route`'s route on the A500 setup.
+    - **The alley's plan for 50 FPS on the PAL A500.** Run one NTSC frame's worth of guest time
+      per PAL field at the original's pass rate.
+      Publish every changed frame in time for the next Copper start. An unchanged frame can
+      keep the list already on show. Use one verified change per commit and compare each
+      optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
+      O14, O19.)
+
+      MEASURED with `9d85a40`'s runtime, `make profile` captured 20 fields at play+60 with the
+      stick right. There were 19 alley passes at `$55E3`, 18 vertical blanks served, 15 frames
+      handed to the presenter, 3 presentations dropped and 3 lists published. The DLIs took
+      46,984 cycles a field, the presenter 42,607, collisions and PM 21,974, and the clock 15,013.
+      `make feasibility` with this capture estimates 158.7% load at the reference pass rate.
+      DERIVED from that estimate, the budget gap is about 83,000 cycles per PAL field at the
+      current per-pass prices. Measure those prices again as the number of passes rises.
+
+      1. **Measure field delivery and guest progress.** Extend `make profile`'s alley report
+         to count emulated fields, serviced VBIs, changed and unchanged builds, and actual
+         publications by field. Track late or dropped presentations and the alley's passes,
+         `$66BA` calls, waits, spins and dropped guest cycles. Exclude partial fields at the
+         capture boundaries. Keep play+60 as the short window and add a cadence capture
+         from play to pause on the keys tape. Use the joystick tape and the route's fence
+         approach to cover moving sprites and HSCROL. Use the same input and scene
+         boundaries on parent and candidate. If RANDOM changes the work, compare like
+         calls or builds and report the workload counters.
+         Enable selecting the `a500` setup in `tools/amiga_input.sh` and
+         `tools/amiga_route.sh`, which currently hard-code `a1200-030`.
+         In `make feasibility`, price work in the pacing hook per pass, including
+         `rt_clock_alley`, and frame work per field before setting the remaining cycle budget.
+      2. **Batch the alley delay's VCOUNT turns.** `rt_clock_alley` took 11,758 inclusive cycles
+         per call over 19 calls in the short capture. Use the guest clock and the
+         `$41` VCOUNT interval to jump to the first turn that reads it or to the last turn.
+         Keep fractional time, frame and counter wrap, the exact exit state and guest cycles,
+         and every translated `$66BA` call at the turn that reaches it. Judge the result by
+         cycles per delay call at matched turn counts and run `make test-pace` against the
+         translated loop.
+      3. **Cut the alley DLI replay cost.** Measure `$76E3` separately at its workload of up
+         to 25 DLIs per field. Use the replay's existing read checks and timed records to
+         append display writes and their collision indexes together. Reduce the copies
+         between `rt_dli_run`, the replay code and the frame input. Preserve T17's read
+         instants, stores and ordered HPOS, SIZE, HSCROL and colour writes. Compare cycles
+         per replay and per full DLI field, with cache misses and their costs included.
+         Compare replay against handler evaluation and run `make test-present` and
+         `make test-collide`. The earlier all-compact trial dropped every due alley presentation,
+         so measure the complete field before selecting a replacement replay path.
+      4. **Reduce work at collision reads and HITCLR.** Measure `frameScan`, candidate
+         selection and the walk per access. Replace repeated comparisons of the top
+         registers with a generation that changes when the top or its frame changes.
+         Advance the extents and DMA state from the newly appended collision notes and
+         position writes, including the overflow path. Keep the fetched PM bytes, DMA checks,
+         draw boundary and latch results across HITCLR. Require every reference collision
+         read and the shifted-player control in `make test-collide`.
+      5. **Reuse the alley's Copper layout.** Compare `placeDlis` and `buildCopper` for
+         matched unchanged, recoloured and rebuilt frames. Give stable replay records a
+         timing identity so placement can keep its source slots without comparing every
+         step. Reuse the split for main-code writes at matching lines and registers.
+         Patch the free list's palette, sprite positions and scroll delays where the
+         layout still matches. Invalidate it when a changed DMACTL, HSCROL or other
+         structural input affects placement or the Copper layout. Check the Copper output
+         against full emission and the alley's decoded frame and video against the
+         existing oracles.
+      6. **Bound the sprite and plane work on moving frames.** Price `buildSprites`,
+         `presentConvert` and the HSCROL copies on rightward play and the fence approach.
+         Carry the PM marks per object from the store to the free sprite buffer so a
+         changed row need only be checked for the pages that were written. Use the stale
+         HSCROL slot map to queue copy runs without scanning the whole window for each list.
+         Keep O19's pairing of scrolled pixels and delays. Check moving sprites, masking and
+         scrolling on both the shared-plane and fast-memory paths. Track the longest build
+         through publication as well as cycles per changed row and per build.
+      7. **Close the pass budget.** Recompute `make feasibility` with the new measured
+         runtime and the reference's pass counts. Price main code's keeps, RANDOM, timed
+         position writes and collision entries by calls per pass and cycles per call.
+         Shorten the common entries and, if they still leave insufficient room, the hot
+         generated blocks identified by the budget. Run the affected checks and verify
+         the title again after changes to shared paths. [Validation scope](checks.md)
+      8. **Accept the alley.** On the PAL A500, repeat the 20-field window and the
+         play-to-pause cadence capture. Require a VBI per emulated field and every changed
+         alley frame published on schedule, with no late or dropped presentations. The
+         A500 keys and joystick tapes and their controls must pass, with no guest cycles
+         dropped in the alley and the existing reference tolerances of 5% for passes and
+         15% for `$66BA` calls. Check the moving alley segment of the A500's steered route
+         under the same field accounting. Record the result in the runtime, translator
+         design and feasibility docs. The full A500 route acceptance below covers the
+         rooms and return to the title as well.
+
+    - A500 input and full route. The input reaches the registers (TRIG0 0 and PORTA `$F7`
+      with the fire button and the stick right, MEASURED). The title's main code misses a
+      trigger held 4 frames. Run `make test-input`'s full tapes and pacing and
+      `make test-route`'s full route on the A500 setup, including their existing controls.
     - `make test-amiga`'s A500 boot probe captured the title at the 501st vertical blank on the
       compact batch build (MEASURED, one run). Accept: the probe under 600 in five runs, at
       an unchanged limit.
@@ -134,15 +218,14 @@ A500's own checks and speed are item 25's.
         every 2.5, and the runtime fills the field: the DLIs (the replay about 1,300 cycles a
         DLI, `dliEvalTo` about 900, `presentDliBegin` about 700), the collision walk about
         20,000 a frame, the OS's VBI about 8,000. Main code gets about 1,500 cycles a frame (1%;
-        without the cache about 19,000 in a frame of 2.5 fields). Cut the DLI path's cost per
-        DLI and the walk's until the alley's profile shows main code running, which item 22's
-        tapes need on the A500. On the title, by an instruction profile of 38 fields of its
-        first conversions: `presentDliStep` 7.1%, `presentDliBegin` 4.9% and
-        `rt_present_dli_wx` 2.2% of the cycles. Done: the DLIs due replay in one loop in
-        entries.s (`rt_dli_run`), MEASURED (`make profile`'s alley, the DLIs' self cycles over
-        those replayed) 2,870 cycles a replayed DLI before, 1,790 after; and a list's sprites are
-        kept while their sources are unchanged, `buildSprites` 387,000 cycles a call before and
-        44,000 after on the title (181,000 and 61,000 in the alley). With them the profiles give
+        without the cache about 19,000 in a frame of 2.5 fields). On the title, by an
+        instruction profile of 38 fields of its first conversions: `presentDliStep` 7.1%,
+        `presentDliBegin` 4.9% and `rt_present_dli_wx` 2.2% of the cycles. Done: the DLIs due
+        replay in one loop in entries.s (`rt_dli_run`), MEASURED (`make profile`'s alley, the
+        DLIs' self cycles over those replayed) 2,870 cycles a replayed DLI before, 1,790 after;
+        and a list's sprites are kept while their sources are unchanged, `buildSprites`
+        387,000 cycles a call before and 44,000 after on the title (181,000 and 61,000 in the
+        alley). With them the profiles give
         a runtime of 128,000 cycles a field on the title (the presenter 51,000, the DLIs 36,000,
         the OS's VBI 15,000) and 141,000 in the alley (the DLIs 69,000, the presenter 44,000).
         Done in the translator: no return-address compare at an RTS, the stack page guarded at
@@ -294,7 +377,7 @@ A500's own checks and speed are item 25's.
         DLIs evaluated and 338 and 339 replayed: the DLIs' replay and runs (`rt_dli_run`,
         `dliEvalTo`, the entries' code and its writing) 12,100 cycles a field before and 12,600
         after: the code written at 5 of the 41 replays that found it not yet written (a build that
-        wrote it at each run wrote it 23 times, 3,200 cycles each). Next in the alley: the DLIs'
+        wrote it at each run wrote it 23 times, 3,200 cycles each). That alley profile had the DLIs'
         replay (27,600 cycles a field, about 1,090 a DLI: the entries' code 540, `rt_dli_run`'s
         loads and checks 550), the unchanged frame's compare
         (`placeDlis` 17,300 cycles a call, 8,100 of them its steps', which the replays could
