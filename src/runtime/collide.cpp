@@ -26,9 +26,10 @@
 // - The walk's cost: a frame with DMA off everywhere is not walked. Otherwise a pair whose bit
 //   is not set yet goes on only if its objects' colour clocks over the frame meet (HPOS's extent
 //   at the widest SIZE, from the frame's input alone). Each object such a pair needs has its rows
-//   with a byte, a bit a row, found again from memory only when rt_pm_store has marked its page
-//   (rt_coll_dirty), with that page's kept bytes replacing the corresponding row bits. A pair
-//   whose objects share no row stops there. For the first that does, presentPmBegin builds
+//   with a byte, a bit a row, updated from the PM store's row marks. A kept byte replaces the
+//   corresponding live row bit. A pair
+//   reuses its common rows until one of those occupancy maps changes. For the first with a
+//   common row in the interval being walked, presentPmBegin builds
 //   the registers by line. The pair visits only the shared rows, in runs where its HPOS, SIZE and DMA
 //   are the same: a run whose spans (each object's widest extent) do not meet is passed over,
 //   and the others test their lines until the pair meets.
@@ -65,8 +66,22 @@ const uint8_t kDmactl = 0x40, kGractl = 0x1D, kPmbase = 0x47;     // the latch's
 const int kClockLo = 0x22, kClockHi = 0xDE;     // the colour clocks GTIA draws objects on
 const uint8_t kWidth[4] = {1, 2, 1, 4};
 const uint8_t kPlayerWidth[4] = {8, 16, 8, 32};
-// player pairs (p, q), p < q
-constexpr uint8_t kPairP[6] = {0, 0, 0, 1, 1, 2}, kPairQ[6] = {1, 2, 3, 2, 3, 3};
+// The six player pairs, then each player against the shared missile page.
+const int kRowPairs = 10;
+constexpr uint8_t kPairP[kRowPairs] = {0, 0, 0, 1, 1, 2, 0, 1, 2, 3};
+constexpr uint8_t kPairQ[kRowPairs] = {1, 2, 3, 2, 3, 3, 4, 4, 4, 4};
+constexpr int objectPage(int n) { return n == 4 ? 0 : n + 1; }
+
+struct PagePairs {
+    uint16_t mask[5];
+    constexpr PagePairs() : mask{} {
+        for (int k = 0; k < kRowPairs; k++) {
+            mask[objectPage(kPairP[k])] |= (uint16_t)(1 << k);
+            mask[objectPage(kPairQ[k])] |= (uint16_t)(1 << k);
+        }
+    }
+};
+constexpr PagePairs kPagePairs;
 
 // A frame position: scanlines since the VBI that starts the frame being collected.
 inline int position(int line) { return line >= kVbiLine ? line - kVbiLine : line + (kLines - kVbiLine); }
@@ -113,6 +128,7 @@ constexpr Expand kExpand = makeExpand();
 // each object page's rows with a byte in memory over the display, a bit a row (bit r & 31 of
 // long r >> 5; 0 the missiles, 1-4 the players), found again when rt_coll_dirty marks the page
 uint32_t s_rows[5][8];
+uint8_t s_fullPages = 0xF8;      // startup and SIOV require a full scan
 
 // The access at `line`: its position, no earlier than the frame's last access's (on the A500 the
 // guest clock's line may wrap within a frame), and the last PM row fetched.
@@ -161,42 +177,80 @@ inline bool overlap(int xa, uint32_t ma, int xb, uint32_t mb)
     return d >= 0 ? ((ma >> d) & mb) != 0 : ((mb >> -d) & ma) != 0;
 }
 
-// Object page k's (0 the missiles, 1-4 the players) rows with a byte in memory, found again
-// when the page is marked dirty: a long at a time, and a zero long's four rows skipped.
-const uint32_t* objectRows(int k)
+// Scan a whole page a long at a time after a native load. A zero long skips four rows.
+void scanPage(int page)
 {
-    uint8_t bit = (uint8_t)(1 << (3 + k));
-    uint32_t* bits = s_rows[k];
-    if (rt_coll_dirty & bit) {
-        const uint8_t* row = rt_guest + 0xA300 + 0x100 * k;
-        for (int w = 0; w < 8; w++) {
-            const uint8_t* p = row + 32 * w;
-            uint32_t mask = 1, found = 0;
-            for (; mask; mask <<= 4, p += 4) {
-                if (!*(const uint32_t*)p)
-                    continue;
-                if (p[0])
-                    found |= mask;
-                if (p[1])
-                    found |= mask << 1;
-                if (p[2])
-                    found |= mask << 2;
-                if (p[3])
-                    found |= mask << 3;
-            }
-            bits[w] = found;
+    const uint8_t* row = rt_guest + 0xA300 + 0x100 * page;
+    for (int w = 0; w < 8; w++) {
+        const uint8_t* p = row + 32 * w;
+        uint32_t mask = 1, found = 0;
+        for (; mask; mask <<= 4, p += 4) {
+            if (!*(const uint32_t*)p)
+                continue;
+            if (p[0])
+                found |= mask;
+            if (p[1])
+                found |= mask << 1;
+            if (p[2])
+                found |= mask << 2;
+            if (p[3])
+                found |= mask << 3;
         }
-        rt_coll_dirty = (uint8_t)(rt_coll_dirty & ~bit);
+        s_rows[page][w] = found;
     }
-    return bits;
 }
 
+typedef uint32_t __attribute__((may_alias)) Long;
+
+// The incoming PM marks belong to the presenter. Its last drain left a separate copy for us.
+// Refresh live occupancy at their union and consume that copy. ANTIC's kept bytes are applied
+// separately so a later write can still take effect next frame.
+__attribute__((noinline)) void scanMarkedRows(int page, uint8_t bit)
+{
+    bool full = s_fullPages & bit;
+    if (full) {
+        scanPage(page);
+        s_fullPages &= (uint8_t)~bit;
+    }
+    const Long* incoming = (const Long*)rt_pm_rows[page];
+    Long* saved = (Long*)g_collidePmRows[page];
+    const uint8_t* row = rt_guest + 0xA300 + 0x100 * page;
+    for (int w = 0; w < 8; w++) {
+        uint32_t marked = incoming[w] | saved[w];
+        saved[w] = 0;
+        if (!marked || full)
+            continue;
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        marked = __builtin_bswap32(marked);  // byte zero holds rows 0-7, bit zero holds row 0
+#endif
+        uint32_t occupied = s_rows[page][w];
+        const uint8_t* p = row + 32 * w;
+        for (uint32_t mask = 1; marked; marked >>= 1, mask <<= 1, p++) {
+            while (!(marked & 0xFF)) {
+                marked >>= 8;
+                mask <<= 8;
+                p += 8;
+            }
+            if (marked & 1)
+                occupied = *p ? occupied | mask : occupied & ~mask;
+        }
+        s_rows[page][w] = occupied;
+    }
+    rt_coll_dirty &= (uint8_t)~bit;
+}
 // Replace a page's live row bits with what ANTIC actually fetched, for the rows kept so far.
 uint32_t s_keptMask[5][8], s_keptRows[5][8];
 uint16_t s_keptScanned = 0;
+uint8_t s_keptPages, s_fetchedDirty;
+uint32_t s_fetchedRows[5][8];
+uint8_t s_fetchedWords[5];
+uint32_t s_sharedRows[kRowPairs][8];
+uint8_t s_sharedWords[kRowPairs];
+uint16_t s_sharedValid;
 
 void scanKeptRows()
 {
+    uint8_t pages = 0;
     for (; s_keptScanned < rt_coll_n; s_keptScanned++) {
         uint16_t index = rt_coll_list[s_keptScanned];
         int page = index >> 8, word = (index & 255) >> 5;
@@ -204,7 +258,67 @@ void scanKeptRows()
         s_keptMask[page][word] |= bit;
         if (rt_coll_shadow[index])
             s_keptRows[page][word] |= bit;
+        pages |= (uint8_t)(8u << page);
     }
+    s_keptPages |= pages;
+    s_fetchedDirty |= pages;
+}
+
+__attribute__((noinline)) void refreshRows(int page)
+{
+    uint8_t bit = (uint8_t)(8u << page);
+    if (rt_coll_dirty & bit)
+        scanMarkedRows(page, bit);
+    const uint32_t* r = s_rows[page];
+    uint32_t* dst = s_fetchedRows[page];
+    uint32_t changed = 0;
+    uint8_t words = 0;
+    for (int w = 0; w < 8; w++) {
+        uint32_t next = (r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w];
+        changed |= dst[w] ^ next;
+        dst[w] = next;
+        if (next)
+            words |= (uint8_t)(1u << w);
+    }
+    s_fetchedWords[page] = words;
+    if (changed)
+        s_sharedValid &= (uint16_t)~kPagePairs.mask[page];
+    s_fetchedDirty &= (uint8_t)~bit;
+}
+
+__attribute__((noinline)) void findSharedRows(int k, uint16_t bit)
+{
+    int a = objectPage(kPairP[k]), b = objectPage(kPairQ[k]);
+    uint8_t words = 0;
+    if (s_fetchedWords[a] & s_fetchedWords[b]) {
+        for (int w = 0; w < 8; w++) {
+            uint32_t both = s_fetchedRows[a][w] & s_fetchedRows[b][w];
+            s_sharedRows[k][w] = both;
+            if (both)
+                words |= (uint8_t)(1u << w);
+        }
+    }
+    s_sharedWords[k] = words;
+    s_sharedValid |= bit;
+}
+
+// The two edge words of the new draw interval, and the full words between them.
+struct RowSpan {
+    int first, last;
+    uint32_t firstMask, lastMask;
+    uint8_t middle;
+};
+
+RowSpan rowSpan(int first, int last)
+{
+    RowSpan span = {first >> 5, (last - 1) >> 5, ~0u << (first & 31), ~0u >> ((-last) & 31), 0};
+    if (span.first == span.last) {
+        span.firstMask &= span.lastMask;
+        span.lastMask = 0;
+    } else {
+        span.middle = (uint8_t)((1u << span.last) - (2u << span.first));
+    }
+    return span;
 }
 
 // An object of a pair: a player (0-3) or a missile (4-7), its registers' segments as it walks.
@@ -414,7 +528,6 @@ void frameExtents(const Scan& sc, uint8_t* lo, uint8_t* hi)
 }
 
 // The overlapping pairs and the objects they need. A walk masks out its latched pairs.
-typedef uint32_t __attribute__((may_alias)) Long;
 struct Choice {
     bool valid;
     Long ext[6];                // the scan's xmin, xmax and width
@@ -475,7 +588,7 @@ __attribute__((noinline)) void choosePairs()
 // Pair (a, b), a a player, b a player or a missile, on the lines of `rows` (both may hold bytes
 // there): in runs where their HPOS, SIZE and the DMA are the same, a line in a run whose spans
 // meet is tested, until the pair meets. True if it met.
-bool pairMeets(int a, int b, const uint32_t* rows, int firstWord, int lastWord)
+bool pairMeets(int a, int b, const uint32_t* rows, const RowSpan& span)
 {
     Obj oa, ob;
     int nd;
@@ -483,8 +596,12 @@ bool pairMeets(int a, int b, const uint32_t* rows, int firstWord, int lastWord)
     const PmDma* dmaEnd = 0;
     int end = -1;               // the current run's end; -1 before the first
     bool meet = false;
-    for (int w = firstWord; w <= lastWord; w++) {
+    for (int w = span.first; w <= span.last; w++) {
         uint32_t m = rows[w];
+        if (w == span.first)
+            m &= span.firstMask;
+        else if (w == span.last)
+            m &= span.lastMask;
         for (int line = 32 * w; m; line++, m >>= 1) {
             while (!(m & 0xFF)) {
                 m >>= 8;
@@ -557,43 +674,39 @@ const char* walk(int to)
     uint16_t mp = (uint16_t)(s_choice.mps & ~s_mp);
     if (!pp && !mp)
         return 0;
-    // the needed objects' rows that may hold a byte as ANTIC fetched it, in [first, last):
-    // memory's, with any kept byte applied to its own page
-    uint32_t span[8], rows[5][8];
-    int firstWord = first >> 5, lastWord = (last - 1) >> 5;
-    for (int w = firstWord; w <= lastWord; w++)
-        span[w] = ~0u;
-    span[firstWord] <<= first & 31;
-    span[lastWord] &= ~0u >> ((-last) & 31);
-    bool anyKept = rt_coll_n != 0;
-    if (anyKept)
+    if (s_keptScanned != rt_coll_n)
         scanKeptRows();
-    for (int k = 0; k < 5; k++) {
-        if (!(need & (1 << k)))
-            continue;
-        int page = k == 4 ? 0 : k + 1;
-        const uint32_t* r = objectRows(page);
-        if (anyKept) {
-            for (int w = firstWord; w <= lastWord; w++)
-                rows[k][w] = ((r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]) & span[w];
-        } else {
-            for (int w = firstWord; w <= lastWord; w++)
-                rows[k][w] = r[w] & span[w];
+    uint8_t dirty = (uint8_t)(rt_coll_dirty | s_fetchedDirty);
+    if (dirty) {
+        for (int k = 0; k < 5; k++) {
+            int page = objectPage(k);
+            if ((need & (1 << k)) && (dirty & (8u << page)))
+                refreshRows(page);
         }
     }
+    RowSpan span;
+    bool clipped = false;
     // a pair whose objects share a row is walked: the registers by line are built for the first
     bool begun = false;
-    for (int k = 0; k < 10; k++) {
+    for (int k = 0; k < kRowPairs; k++) {
         // k < 6: player pair k; k >= 6: player k - 6 against the missiles
-        int p = k < 6 ? kPairP[k] : k - 6;
+        int p = kPairP[k];
         uint16_t ms = k < 6 ? 0 : (uint16_t)(mp & (0x1111 << p));
-        if (k < 6 ? !(pp & (1 << k)) : !ms)
+        uint16_t bit = (uint16_t)(1u << k);
+        if (k < 6 ? !(pp & bit) : !ms)
             continue;
-        const uint32_t* rq = rows[k < 6 ? kPairQ[k] : 4];
-        uint32_t both[8], any = 0;
-        for (int w = firstWord; w <= lastWord; w++)
-            any |= both[w] = rows[p][w] & rq[w];
-        if (!any)
+        if (!(s_sharedValid & bit))
+            findSharedRows(k, bit);
+        uint8_t words = s_sharedWords[k];
+        if (!words)
+            continue;
+        if (!clipped) {
+            span = rowSpan(first, last);
+            clipped = true;
+        }
+        const uint32_t* both = s_sharedRows[k];
+        if (!(words & span.middle) && !(both[span.first] & span.firstMask) &&
+            !(both[span.last] & span.lastMask))
             continue;
         if (!begun) {
             const char* why = presentPmBegin(in);
@@ -603,12 +716,12 @@ const char* walk(int to)
         }
         if (k < 6) {
             int q = kPairQ[k];
-            if (pairMeets(p, q, both, firstWord, lastWord))
-                s_pp = (uint8_t)(s_pp | (1 << k));
+            if (pairMeets(p, q, both, span))
+                s_pp = (uint8_t)(s_pp | bit);
             continue;
         }
         for (int m = 0; m < 4; m++)
-            if ((ms & (1 << (4 * m + p))) && pairMeets(p, 4 + m, both, firstWord, lastWord))
+            if ((ms & (1 << (4 * m + p))) && pairMeets(p, 4 + m, both, span))
                 s_mp = (uint16_t)(s_mp | (1 << (4 * m + p)));
     }
     return 0;
@@ -630,11 +743,13 @@ void collideStore(uint16_t addr, int line)
     if (g_collideBefore)
         g_collideBefore(line, 0);
     rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));
+    rt_pm_pages |= (uint8_t)(1 << ((addr >> 8) & 7));
+    rt_pm_rows[(addr - 0xA300) >> 8][(addr & 0xFF) >> 3] |= (uint8_t)(1u << (addr & 7));
     accessAt(line);
     collideKeep(addr);
 }
 
-void collideMemory() { rt_coll_dirty = 0xF8; }
+void collideMemory() { s_fullPages = rt_coll_dirty = 0xF8; }
 
 void collideKeep(uint16_t addr)
 {
@@ -689,11 +804,18 @@ const char* collideFrame()
     for (uint16_t k = 0; k < rt_coll_n; k++)
         rt_coll_valid[rt_coll_list[k]] = 0;
     if (s_keptScanned) {
-        for (int p = 0; p < 5; p++)
-            for (int w = 0; w < 8; w++)
-                s_keptMask[p][w] = s_keptRows[p][w] = 0;
+        for (int p = 0; p < 5; p++) {
+            if (s_keptPages & (8u << p))
+                for (int w = 0; w < 8; w++)
+                    s_keptMask[p][w] = s_keptRows[p][w] = 0;
+        }
+        s_fetchedDirty |= s_keptPages;
+        s_keptPages = 0;
         s_keptScanned = 0;
     }
+    // The PM entry can have marked its store when this VBI interrupted it.
+    if (rt_pm_pending >= 0)
+        rt_coll_dirty |= (uint8_t)(8u << (rt_pm_pending >> 8));
     rt_coll_klo = 256;
     rt_coll_khi = 0;
     rt_coll_n = 0;

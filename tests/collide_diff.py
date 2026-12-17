@@ -199,6 +199,65 @@ def title_wait_case(lib):
     return None
 
 
+def row_cache_case(lib):
+    """Reuse common rows across the VBI and test the current byte and HITCLR boundary."""
+    lib.collide_vbi.restype = ctypes.c_char_p
+    pending = ctypes.c_int16.in_dll(lib, "rt_pm_pending")
+    empty = bytes(LINES)
+    top = bytearray(0x50)
+    top[0], top[1], top[0x1D], top[0x40], top[0x47] = 0x50, 0x50, 2, 0x38, 0xA0
+    row = 42
+    p0, p1 = 0xA400 + row, 0xA500 + row
+
+    def begin():
+        stop = lib.collide_vbi(empty, empty, b"", 0)
+        lib.collide_top(bytes(top))
+        return stop
+
+    if begin():
+        return "the fixture stopped at its first VBI"
+    lib.collide_store(p0, 0)
+    lib.collide_poke(p0, 0x80)
+    if lib.collide_read(0x0C, row, 28) != 0:
+        return "a pair had a common row before the second player was written"
+    # The PM entry has marked the store, but the VBI interrupts before it commits.
+    lib.collide_store(p1, row)
+    pending.value = p1 - 0xA300
+    if begin():
+        return "the fixture stopped at the VBI within the PM store"
+    lib.collide_poke(p1, 0x80)
+    pending.value = -1
+    lib.collide_clear(row, 27)
+    if lib.collide_read(0x0C, row, 28) != 2:
+        return "the cached common rows missed the store completed after the VBI"
+
+    lib.collide_store(p1, row)
+    lib.collide_poke(p1, 0x40)
+    if begin():
+        return "the fixture stopped at the VBI after changing the PM byte"
+    lib.collide_clear(row, 27)
+    if lib.collide_read(0x0C, row, 28) != 0:
+        return "a different PM byte with the same occupancy reused an old collision"
+
+    new_row = 77
+    for addr in (0xA400 + new_row, 0xA500 + new_row):
+        lib.collide_store(addr, row + 1)
+        lib.collide_poke(addr, 0x80)
+    lib.present_pm_wait()
+    lib.collide_clear(new_row, 27)
+    if lib.collide_read(0x0C, new_row, 28) != 2:
+        return "draining the presenter's marks lost an occupied row"
+
+    native_row = 81
+    for addr in (0xA400 + native_row, 0xA500 + native_row):
+        lib.collide_poke(addr, 0x80)
+    lib.collide_memory()
+    lib.collide_clear(native_row, 27)
+    if lib.collide_read(0x0C, native_row, 28) != 2:
+        return "native PM writes did not invalidate live occupancy"
+    return None
+
+
 def main():
     argv = sys.argv[1:]
     shift = "--shift" in argv
@@ -225,6 +284,13 @@ def main():
         print("collide: FAIL the compact plant survived" if expect_fail else
               "collide: ok (compact writes with and past the collision notes)")
         return int(expect_fail)
+    if "--row-cache" in argv:
+        why = row_cache_case(lib)
+        if expect_fail:
+            print(f"collide: ok, the plant fails ({why})" if why else "collide: FAIL the row cache plant survived")
+            return int(why is None)
+        print(f"collide: FAIL ({why})" if why else "collide: ok (common rows, pending store and HITCLR)")
+        return int(why is not None)
     refdir = pos[1]
     name = os.path.basename(refdir.rstrip("/"))
     lib.collide_why.restype = ctypes.c_char_p

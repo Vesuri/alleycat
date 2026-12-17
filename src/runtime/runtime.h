@@ -587,6 +587,8 @@ const int kPresentPmPages = 5, kPresentPmRowBytes = 32;
 extern "C" uint8_t rt_pm_rows[kPresentPmPages][kPresentPmRowBytes];
 extern "C" uint8_t rt_pm_pages;
 extern "C" int16_t rt_pm_pending;
+// The collision model's copy of the marks drained from rt_pm_rows by the presenter.
+extern uint8_t g_collidePmRows[kPresentPmPages][kPresentPmRowBytes];
 // The runtime wrote guest memory that may be PM memory (SIOV): check every PM row.
 void presentPmMemory();
 // A pacing wait (clock.cpp): PM memory as main code's pass left it, which the next build's

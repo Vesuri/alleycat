@@ -104,6 +104,7 @@ PY
 	case "$1" in
 		compact-note|compact-overflow) fixture=--compact ;;
 		top-generation) fixture=--top-change ;;
+		row-scan|shared-rows|pending-store|drained-rows) fixture=--row-cache ;;
 	esac
 	if [ -n "$fixture" ]; then
 		if python3 tests/collide_diff.py "$lib" "$fixture" --expect-fail > "$out/plant-$1.log" 2>&1; then
@@ -137,6 +138,11 @@ if python3 tests/collide_diff.py build/collide/libcollide.dylib --top-change; th
 else
 	bad "top changes or HITCLR within one frame"
 fi
+if python3 tests/collide_diff.py build/collide/libcollide.dylib --row-cache; then
+	ok "common rows reflect a store interrupted by the VBI"
+else
+	bad "common rows or the pending PM store"
+fi
 plant compact-note present.cpp 'if (noted(kStepWrite, reg)) {' 'if (false && noted(kStepWrite, reg)) {'
 plant compact-overflow collide.cpp 'uint8_t reg = st.writeReg();' 'uint8_t reg = st.reg;'
 plant top-generation present.cpp 'if (noted(kStepWrite, reg))
@@ -149,7 +155,10 @@ plant clear-keeps collide.cpp '    s_pp = 0;
 plant missile-bits collide.cpp '((d & 2) ? ones : 0) | ((d & 1) ? ones << w : 0)' '((d & 1) ? ones : 0) | ((d & 2) ? ones << w : 0)'
 plant pp-pair collide.cpp 'read[q][bits] |= (uint8_t)(1 << p);' '(void)0;'
 plant clip-lo collide.cpp 'kClockLo = 0x22' 'kClockLo = 0x30'
-plant row-kept collide.cpp '((r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]) & span[w]' 'r[w] & span[w]'
+plant row-kept collide.cpp '(r[w] & ~s_keptMask[page][w]) | s_keptRows[page][w]' 'r[w]'
+plant shared-rows collide.cpp 's_sharedValid &= (uint16_t)~kPagePairs.mask[page];' '(void)kPagePairs;'
+plant pending-store collide.cpp 'rt_coll_dirty |= (uint8_t)(8u << (rt_pm_pending >> 8));' '(void)0;'
+plant drained-rows present.cpp 'collide[k] |= marked;' '(void)collide;'
 plant row-scan collide.cpp 'if (!*(const uint32_t*)p)' 'if (!*p)'
 plant dirty-skip collide.cpp 'rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));' '(void)0;'
 plant choice-extents collide.cpp 'c.ext[0] == e[0] && c.ext[1] == e[1] && c.ext[2] == e[2] &&' ''

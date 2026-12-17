@@ -360,6 +360,13 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   its previous step cursor, whichever is later. A new generation starts from the new top.
   Candidate pairs depend only on the resulting extents. The latches filter those candidates
   at each walk, and HITCLR clears the latches while keeping the scan and fetched PM bytes.
+  Cache each candidate's common occupied rows by the two effective occupancy maps. The maps
+  combine live PM and the bytes ANTIC already fetched. Recompute the common rows when either
+  map changes. The walk clips those rows to its current interval and uses the current timed
+  DMA and position registers and fetched byte values for the overlap test. A presenter drain
+  carries its PM row marks to the collision model, which also reads incoming marks and refreshes
+  those rows of a dirty page. Startup and SIOV invalidate entire pages. A pending store's page
+  remains marked after the VBI, since that VBI can fall before the store itself.
   - A constant or indexed store in PM memory always calls.
   - A pointer store's test on the way to RAM compares with `$A300`, PM memory's start, not
     `$C000`. Below it the store goes on as it did. At or above it, a cold path sends `$C000` on

@@ -1191,8 +1191,10 @@ host model.
   - `rt_pm_store` finds the line in C (`rt_collide_store`) only once guest time may have reached
     the next scanline (`rt_coll_next`, cleared at every fold). Otherwise it decides in assembly,
     with the VBI masked.
-  - It also marks the page stored into, so that the walk finds that object's rows again.
-  - SIOV's sector copies mark every page.
+  - It marks the page and row stored into. When the presenter drains the row marks, it saves
+    a copy for the collision scan. At the VBI, the pending store's page stays marked in case
+    the store reaches memory after the interrupt.
+  - Startup and SIOV's sector copies invalidate every page.
 - **The walk's cost:**
   - The frame scan starts with the top's HPOS, SIZE and DMA registers. A generation changes
     when the frame restarts, takes its top, or a deferred VBI store changes a collision register
@@ -1205,23 +1207,18 @@ host model.
     The walk masks them with the latches when it reads them. Each player pair has one latch bit
     that both PnPL registers expose. HITCLR clears the latches and advances the draw boundary.
     It keeps the cached candidates and the PM bytes ANTIC already fetched.
-  - The objects such a pair needs have their rows with a byte, a bit a row, found again only
-    when their page was marked. A kept byte replaces that row's live bit on its own PM page.
-    The walk intersects only the words that cover the newly drawn rows.
-  - A pair whose objects share no row stops there. For the first that does, the registers by
-    line are built. The pair then tests only the shared rows, and passes over runs where its
-    objects' widest spans do not meet.
+  - A dirty page updates its live occupancy bitmap from the incoming and drained row marks.
+    A kept byte replaces that row's live bit in the effective map. A pair keeps its shared
+    rows until either map changes. The walk clips those rows to the newly drawn interval.
+  - For the first pair with a shared row in that interval, the registers by line are built.
+    The pair tests the current bytes on those rows and passes over runs where its objects'
+    widest spans do not meet.
   - From the title's pacing wait to HITCLR, the collision bits are unobserved (T9). The
     frame still checks DMA and delivers the DLIs, and PM stores still keep bytes ANTIC fetched.
-  - MEASURED in the PAL A500's 20-field play+60 window, `frameScan` averaged 5,518 cycles
-    on the parent and 4,182 on this build (23 and 29 calls). Candidate selection averaged 3,081
-    and 2,570 cycles (12 and 6 calls). The walk averaged 4,606 and 3,295 cycles (41 and 51
-    calls), and HITCLR used 541 and 520 self cycles (six and eight calls). The windows
-    replayed 416 and 475 DLIs. In the play-to-pause keys captures, the walk inside a collision
-    read averaged 2,148 and 1,488 cycles (244 and 208 calls). The overall collision surface
-    took 14,685 and 11,927 cycles a field across 223 and 250 fields, with 4,500 and 4,525 DLIs
-    respectively. The captures used the same input and reached pause with different presentation
-    workloads. [Profile scenes](amiga-build.md#profiles)
+  - MEASURED on the PAL A500, the VBI walk in the keys window took 10,918 → 7,433 cycles
+    per call (198 → 184 calls), and the walk inside a read took 2,031 → 1,726
+    (380 → 312 calls). HITCLR took 525 → 520 self cycles (95 → 78 calls).
+    [Collision profiles](design.md#reusing-collision-rows)
 - **Loud stops:**
   - player or missile DMA on, in the top or after a DLI's write or jump, with double-line
     resolution or a PMBASE other than `$A0`;
@@ -1250,7 +1247,7 @@ host model.
    Each read's value must equal the one atari800 read.
 4. The control: HPOSP0 one colour clock right in everything the model is given must make some
    read differ.
-5. Sixteen plants in `collide.cpp` and `present.cpp`, each of which must fail on some tape:
+5. Plants in `collide.cpp` and `present.cpp` exercise the tapes and direct fixtures:
    - no byte kept;
    - the fetched rows one too many;
    - HITCLR leaving the registers;
@@ -1260,6 +1257,9 @@ host model.
    - the kept rows left out of the walk;
    - the row scan testing a byte for a long;
    - no page marked by a store;
+   - shared rows retained across an occupancy change;
+   - the page mark lost across a VBI that preempts a PM store;
+   - the collision row marks lost when the presenter drains them;
    - the frame's extents at half width, and a run's span at half width;
    - the kept choice of pairs blind to the writes' extents;
    - the scan's HPOS maximum taken only from a write 64 clocks past it;

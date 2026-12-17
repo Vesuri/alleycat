@@ -92,18 +92,17 @@ PAL field, with the reference's raster timing. [Alley plan](open-work.md)
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title+120 | 111,880 | presenter 47,636, DLIs 23,650, delivery 13,580, collisions 13,389 | 164.8% | 23% |
-| alley, play+60 | 114,602 | DLIs 47,467, presenter 39,482, collisions 15,171, clock 1,635 | 203.6% | 15% |
-| alley, keys to pause | 124,850 | presenter 53,014, DLIs 45,755, collisions 14,849, clock 1,488 | 233.3% | 8% |
-| alley, extended walk-in | 126,396 | DLIs 48,447, presenter 46,780, collisions 19,334, clock 1,623 | 254.9% | 6% |
-| alley, extended first-bin approach | 126,793 | DLIs 47,454, presenter 41,959, collisions 25,360, clock 1,699 | 253.9% | 6% |
+| title+120 | 102,036 | presenter 50,012, DLIs 23,366, collisions 7,889, delivery 4,417 | 164.2% | 29% |
+| alley, play+60 | 118,841 | DLIs 49,725, presenter 40,145, collisions 15,817, clock 1,591 | 217.5% | 11% |
+| alley, keys to pause | 124,559 | presenter 54,585, DLIs 46,758, collisions 12,244, clock 1,493 | 251.7% | 7% |
+| alley, extended walk-in | 123,973 | DLIs 47,939, presenter 43,640, collisions 20,271, clock 1,589 | 227.6% | 8% |
+| alley, extended first-bin approach | 126,230 | DLIs 49,550, presenter 44,789, collisions 19,775, clock 1,632 | 266.8% | 6% |
 
-The 100-field title+120 windows ran 238 and 248 attract steps (2.38 and 2.48 a field
-against the reference's 2.86). Both published 97 Copper lists, emitted one template and
-dropped no presentations. The profile attributed 10,326 cycles per field to guest code
-under VBI delivery in the current window, compared with zero in the parent window.
+The 100-field title+120 windows ran 248 and 241 attract steps (2.48 and 2.41 a field
+against the reference's 2.86). Both published 97 Copper lists and dropped no presentations.
+They emitted one and five templates, respectively.
 
-The current keys estimate leaves 830 cycles per pass for an estimated 10,934 at the
+The current keys estimate leaves 846 cycles per pass for an estimated 12,348 at the
 reference's 18.7 passes per field. The translated main path accounts
 for 3,177 cycles per pass. Its two hottest stores
 at `$6FA6` and `$6FAB` cost 174 and 162 static cycles on the emitted PM path, excluding runtime
@@ -306,3 +305,34 @@ progress and presenter work. The first-bin approach began at X 48 at play+442 an
 The unprofiled automatic walk-in took 1,114 → 1,099 PAL fields (22.28 → 21.98 s) from the
 first alley list to the sprite at centre. The guest completed the walk after 1,120 → 1,109
 fields and ran 1,200 passes on both builds. [Alley plan](open-work.md)
+
+#### Reusing collision rows
+
+MEASURED on the deterministic PAL A500 with the same input scripts and capture anchors on
+the DLI-reuse and collision-reuse builds. Each cycle figure is per call from
+`a500_profile.py compare`. `collideFrame` includes the DLIs it evaluates. The VBI walk
+and read walk columns price `walk` inside those callers.
+
+| Capture (fields) | `collideFrame` | VBI walk | Read walk | HITCLR self cycles |
+|---|---:|---:|---:|---:|
+| Play+60, stick right (20) | 23,801 → 26,753 | 7,536 → 6,622 | 1,320 → 1,850 | 521 → 523 |
+| Keys to pause (229 → 222) | 28,828 → 25,616 | 10,918 → 7,433 | 2,031 → 1,726 | 525 → 520 |
+| Extended walk-in (400) | 36,191 → 35,700 | 14,902 → 15,576 | 2,781 → 2,487 | 521 → 522 |
+| Extended first-bin approach (250) | 39,532 → 36,694 | 19,614 → 14,936 | 3,698 → 2,668 | 521 → 524 |
+
+In the extended walk-in and first-bin profiles, `scanMarkedRows` ran 254 and 177 times,
+at 2,214 and 2,186 cycles per page update. The common-row intersections were computed
+39 and 34 times, across 1,060 and 548 walk calls. The timed overlap test uses the
+objects' current bytes, positions and DMA. The full collision surface, including PM stores
+and clock work charged to collision accesses, used 20,058 → 16,848 cycles per field on
+the keys capture and 29,614 → 23,983 at the first bin.
+
+The play+60, keys, extended walk-in and first-bin captures ran 49 → 35, 266 → 231,
+369 → 523 and 225 → 215 guest passes. The first-bin capture began at X 48 at
+play+506 and play+328. The extended walk-in handled 538 → 678 collision reads and
+missed VBI service in 29 → 19 fields. The profile windows contain different amounts of
+guest and presenter work as the simulation progresses at different rates.
+
+The automatic walk-in with the stick centred took 1,099 → 998 fields (21.98 → 19.96 s)
+from the first alley list to the sprite at centre. Guest completion took 1,109 → 1,003
+fields, with 1,200 passes on each build. [Alley plan](open-work.md)

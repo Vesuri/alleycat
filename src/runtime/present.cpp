@@ -102,6 +102,7 @@ static_assert(sizeof(void*) != 4 || (offsetof(PresentTarget, listPlanesChip) == 
 PresentInput g_presentIn[2] = {};
 PresentInput* rt_present_cur = &g_presentIn[0];
 uint32_t g_presentCollisionGeneration = 1;
+alignas(4) uint8_t g_collidePmRows[kPresentPmPages][kPresentPmRowBytes];
 // entries.s's dli_record (PI_*)
 static_assert(offsetof(PresentInput, regs) == 0x50, "PI_REGS");
 static_assert(offsetof(PresentInput, step) == 0x160, "PI_STEP");
@@ -1818,10 +1819,13 @@ void collectPmRows(bool atWait)
         Long* incoming = (Long*)rt_pm_rows[page];
         Long* live = (Long*)s_pmLiveRows.row[page];
         Long* wait = (Long*)s_pmWaitRows.row[page];
+        Long* collide = (Long*)g_collidePmRows[page];
         for (int k = 0; k < kPmRowBytes / 4; k++) {
-            Long rows = s_pmAll ? 0xFFFFFFFF : incoming[k];
+            Long marked = incoming[k];
+            Long rows = s_pmAll ? 0xFFFFFFFF : marked;
             live[k] |= rows;
             wait[k] |= rows;
+            collide[k] |= marked;
             incoming[k] = 0;
         }
     }
