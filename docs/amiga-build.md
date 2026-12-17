@@ -123,9 +123,11 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   last whole field before pause. `alley-joystick` uses the joystick tape's play-relative
   events with the same short window as `alley`. `alley-fence` follows the route driver
   until the cat is moving right toward the first bin at X 48 or above, then profiles
-  40 fields with that input held to include the longer waits on the approach. These diagnostics
-  hold START for up to 70 VBIs and release it before measuring play. The input tests use their
-  original START and fire taps.
+  40 fields with that input held to include the longer waits on the approach.
+  `alley-walk-in` and `alley-fence-long` use the same input and alignment as
+  `alley` and `alley-fence`, over 400 and 250 fields respectively. These diagnostics
+  hold START for up to 70 VBIs and release it before measuring play. The input tests
+  use their original START and fire taps.
 - **The surfaces.** Each instruction's cycles go to the innermost function of its call stack (the
   stacks rebuilt by AmigaXDev's `amigaxdev.callprofile`) that a surface owns, by the runtime's
   names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,
@@ -162,6 +164,13 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   report counts PM source changes and copied bytes from the stores in those scopes. It
   measures mean and longest elapsed cycles from `presentBuild` to the COP1LC store, including
   intervening interrupts and only counting publications whose build started in the capture.
+  The ledger also records the presenter phase at each field boundary and its elapsed
+  cycles in that field. The build runs from `presentBuild` entry to return. The convert
+  interval runs from `presentConvert` entry to the COP1LC store or the presenter's
+  return. The rest of `rt_vbi_present` is reported as present. Elapsed phase times
+  include preempting interrupts. A capture can start with an unknown phase until
+  an entry or return establishes it. The report groups fields without a VBI by their
+  starting phase and gives the longest runs without a pass or publication.
   `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
 - **Video cadence.** The extended captures used the `alley` and `alley-fence` input and
   alignment, with 400 and 250 fields in consecutive chunks of up to 40. Read the

@@ -153,6 +153,14 @@ rolling second. These emulator measurements track activity in the recorded input
 Full-frame throughput still needs a field-by-field comparison against the expected
 whole picture.
 
+The presenter phase ledger repeats these field counts on the same build. Of the 63
+walk-in fields without a VBI, 53 spent the entire field inside `presentBuild`, where
+VERTB is masked. The first-bin approach spent 34 of its 47 missed-VBI fields entirely
+inside that phase. The keys capture's longest stretch without a publication was its
+first 23 fields. It spent 87.8% of those fields' elapsed cycles between conversion
+entry and publication or return to the interrupted code, including preempting services.
+[Profile method](amiga-build.md#profiles)
+
 The long walk-in converted zero playfield slots. On its 120 recoloured builds
 `buildSprites`, `buildCopper` and `placeDlis` averaged about 106,000, 66,300 and 13,900
 inclusive cycles per call respectively. Those three calls already exceed a field's

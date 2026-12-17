@@ -130,7 +130,11 @@ A500's own checks and speed are item 25's.
          2. Trace the longest stalls from VBI through build, conversion, publication and
             scanout. Account for fields that miss VBI service, builds still in flight, lists
             that repeat the same picture, and intervals when main code makes no progress.
-            Identify which work masks or preempts the VBI and which work holds up a new list.
+            The extended profiles now record elapsed presenter phases per field. MEASURED
+            in the walk-in and first-bin approach, 53 of 63 and 34 of 47 fields without
+            a VBI spent the entire field in the build with VERTB masked. Trace the remaining
+            missed fields and the keys startup gap, mostly between conversion entry and
+            publication or return. [Measurements](design.md#measured-alley-cadence)
          3. Reduce the cost of a changed frame. Start with sprite placement and Copper
             patching or emission on the long captures, which converted zero playfield slots.
             Reuse sprite placement and Copper layout where their inputs permit. Then measure

@@ -7,7 +7,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from a500_profile import Profile, alley_fields, completed_alley_passes, display_costs, main_calls
+from a500_profile import (Profile, alley_fields, completed_alley_passes, display_costs,
+                          longest_no_event, main_calls, presenter_fields)
 
 
 def cadence():
@@ -27,6 +28,26 @@ def cadence():
     assert fields[1]["changed"] == 1 and not fields[1]["published"] and not fields[1]["pending"]
     assert fields[2]["dropped"] == fields[3]["published"] == fields[3]["late"] == 1
     assert not fields[3]["vbi"] and fields[4]["pending"] == 1
+    assert longest_no_event(fields, "published") == 2
+    assert longest_no_event(fields, "passes") == 5
+
+
+def presenter_timing():
+    red = Profile()
+    red.fields = [dict(total=100)] * 4
+    red.presenter_events = [
+        (0, 10, "outside"),                  # a publication or return closes carried work
+        (0, 20, "present"), (0, 40, "build"),
+        (2, 30, "present"), (2, 40, "convert"),
+        (3, 10, "present"), (3, 15, "outside"),
+    ]
+    stages = presenter_fields(red)
+    assert [r["presenter_at_start"] for r in stages] == ["unknown", "build", "build", "convert"]
+    assert [r["build_cycles"] for r in stages] == [60, 100, 30, 0]
+    assert [r["convert_cycles"] for r in stages] == [0, 0, 60, 10]
+    assert [r["present_cycles"] for r in stages] == [20, 0, 10, 5]
+    assert [r["unknown_cycles"] for r in stages] == [10, 0, 0, 0]
+    assert all(sum(v for k, v in r.items() if k.endswith("_cycles")) == 100 for r in stages)
 
 
 def costs():
@@ -97,6 +118,7 @@ def display_work():
 
 if __name__ == "__main__":
     cadence()
+    presenter_timing()
     costs()
     build_costs()
     display_work()

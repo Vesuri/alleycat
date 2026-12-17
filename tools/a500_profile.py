@@ -39,6 +39,7 @@ import re
 import subprocess
 import sys
 import time
+from itertools import groupby
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -54,9 +55,11 @@ SCENES = {
     "title": ("", "game-entry,title", "title", 120, 100),
     "convert": ("", "game-entry,title", "title", 0, 40),
     "alley": (PLAY, "game-entry,title,play", "play", 60, 20),
+    "alley-walk-in": (PLAY, "game-entry,title,play", "play", 60, 400),
     "alley-keys": (START, "game-entry,title,play", "play", 1, 0),
     "alley-joystick": (START, "game-entry,title,play", "play", 60, 20),
     "alley-fence": (START, "game-entry,title,play", "play", 0, 40),
+    "alley-fence-long": (START, "game-entry,title,play", "play", 0, 250),
 }
 # The guest's progress in a window: the main loops' passes (reference/budget.tsv's pass heads)
 # and the title's attract steps, the first instruction after `DEC $9913` goes negative in
@@ -207,6 +210,7 @@ class Profile(Reduction):
         self.display_probes = None
         self.publish_start = None
         self.publish_cycles = []
+        self.presenter_events = []
 
     def sample_build(self, pc, stack, cycles, mode):
         start, kinds, returns, placement, copper = self.build_probes
@@ -301,9 +305,12 @@ class Profile(Reduction):
                 selfc[pc] += c
                 counts[pc] += 1
                 if self.build_probes is not None and (self.build_active is not None or pc == self.build_probes[0]):
-                    self.sample_build(pc, stack, c, sr)
                     if pc == self.build_probes[0]:
+                        self.presenter_events.append((len(self.fields), tot - c, "build"))
                         self.publish_start = pos - c
+                    elif self.build_active[0] == sr and pc in self.build_probes[2]:
+                        self.presenter_events.append((len(self.fields), tot - c, "present"))
+                    self.sample_build(pc, stack, c, sr)
                 if (mark := marks.get(pc)) is not None:
                     if mark == "delay_entry":
                         self.delay_start = pos - c
@@ -335,6 +342,14 @@ class Profile(Reduction):
                     else:
                         self.events.append((len(self.fields), mark))
                         self.sample_publication(mark, pos)
+                        if mark == "present":
+                            self.presenter_events.append((len(self.fields), tot - c, "present"))
+                        elif mark == "built":
+                            self.presenter_events.append((len(self.fields), tot - c, "convert"))
+                        elif mark.startswith("publish"):
+                            self.presenter_events.append((len(self.fields), tot - c, "present"))
+                        elif mark.startswith("return"):
+                            self.presenter_events.append((len(self.fields), tot - c, "outside"))
                 stacks[stack] += c
                 at[(stack, pc)] += c
                 nat[(stack, pc)] += 1
@@ -562,13 +577,15 @@ def display_probes(elf, by, base):
     return copies, widths, stores, selection, source_stores
 
 
-FIELD_COLUMNS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unchanged",
-                 "pending", "published", "late", "carried", "passes", "calls66ba", "delay_calls")
+FIELD_COUNTS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unchanged",
+                "pending", "published", "late", "carried", "passes", "calls66ba", "delay_calls")
+PRESENTER_PHASES = ("build", "convert", "present", "outside", "unknown")
+FIELD_COLUMNS = (*FIELD_COUNTS, "presenter_at_start", *(f"{p}_cycles" for p in PRESENTER_PHASES))
 
 
 def alley_fields(red):
     """Count build and publication events by physical field, with deadlines from their VBIs."""
-    rows = [dict.fromkeys(FIELD_COLUMNS, 0) for _ in red.fields]
+    rows = [dict.fromkeys(FIELD_COUNTS, 0) for _ in red.fields]
     for i, row in enumerate(rows):
         row["field"] = i + 1
     vbi = next_source = source = built = None
@@ -611,6 +628,30 @@ def alley_fields(red):
         else:
             row[event] += 1
     return rows
+
+
+def presenter_fields(red):
+    """Elapsed cycles between presenter markers, including any interrupt that preempts them."""
+    events = iter(red.presenter_events)
+    event = next(events, None)
+    phase = "unknown"                  # a capture can begin inside a build or conversion
+    records = []
+    for i, field in enumerate(red.fields):
+        start, previous = phase, 0
+        cycles = dict.fromkeys(PRESENTER_PHASES, 0)
+        while event is not None and event[0] == i:
+            _, offset, following = event
+            cycles[phase] += offset - previous
+            phase, previous = following, offset
+            event = next(events, None)
+        cycles[phase] += field["total"] - previous
+        records.append(dict(presenter_at_start=start, **{f"{k}_cycles": v for k, v in cycles.items()}))
+    return records
+
+
+def longest_no_event(rows, name):
+    return max((sum(1 for _ in run) for has_event, run in groupby(rows, lambda row: bool(row[name]))
+                if not has_event), default=0)
 
 
 def sample(g, counters):
@@ -697,7 +738,7 @@ def drive(scene: str, out: Path) -> int:
         v0 = t.reached[state]
         if alley and ("key", f"{A.CONSOLE['start']:02x}") in t.held:
             t.apply({"control": "start", "value": "up"})
-        if scene == "alley-fence":
+        if scene.startswith("alley-fence"):
             import a500_steer
             if not a500_steer.steer(t, g, ["room"], v0 + 1800, o, until_approach=True):
                 return 1
@@ -732,7 +773,9 @@ def drive(scene: str, out: Path) -> int:
         if scene == "alley-keys":
             counts, v1 = capture_keys(g, t, v0, red, capture, base + by["g_72C2"], before)
         else:
-            capture_fields(g, red, capture, fields)
+            chunk = 40 if alley else fields
+            for start in range(0, fields, chunk):
+                capture_fields(g, red, capture, min(chunk, fields - start))
             v1 = g.value("g_vbiCount")
             counts = deltas(before, sample(g, counters))
         t.log(f"profiled fields={len(red.fields)} vblank={v1} seconds={time.time() - t0:.0f}")
@@ -755,7 +798,7 @@ def drive(scene: str, out: Path) -> int:
             with log.with_suffix(".fields.csv").open("w", newline="") as fp:
                 ledger = csv.DictWriter(fp, FIELD_COLUMNS)
                 ledger.writeheader()
-                ledger.writerows(rows)
+                ledger.writerows(row | stages for row, stages in zip(rows, presenter_fields(red)))
         with gzip.open(out, "wb") as f:
             pickle.dump(dict(meta=meta, red=red.__dict__), f)
         t.log(f"saved {out.name}")
@@ -835,7 +878,7 @@ def progress(red: Profile, m: dict) -> list[str]:
                    f"{counts['dropped_cycles']} guest cycles dropped")
     if counts := m.get("alley_counters"):
         rows = alley_fields(red)
-        totals = {key: sum(row[key] for row in rows) for key in FIELD_COLUMNS if key != "field"}
+        totals = {key: sum(row[key] for row in rows) for key in FIELD_COUNTS if key != "field"}
         missing = sum(row["vbi"] == 0 for row in rows)
         out.append(f"  cadence: {len(rows)} complete fields, {totals['vbi']} VBIs served, "
                    f"{missing} fields without a VBI, {totals['accepted']} accepted, "
@@ -844,6 +887,14 @@ def progress(red: Profile, m: dict) -> list[str]:
                    f"{totals['unchanged']} unchanged, "
                    f"{totals['pending']} pending, {totals['published']} published, "
                    f"{totals['late']} late, {totals['carried']} from before the window")
+        out.append(f"  longest runs without progress: {longest_no_event(rows, 'passes')} fields "
+                   f"without a pass, {longest_no_event(rows, 'published')} without a publication")
+        if getattr(red, "presenter_events", None):
+            phases = collections.Counter(p["presenter_at_start"] for r, p in zip(rows, presenter_fields(red))
+                                         if not r["vbi"])
+            if phases:
+                out.append("  fields without a VBI by presenter phase at their start: " +
+                           ", ".join(f"{k} {n}" for k, n in sorted(phases.items())))
         out.append(f"  alley: {totals['passes']} passes, {totals['calls66ba']} $66BA calls, "
                    f"{totals['delay_calls']} delay calls, {counts['spins']}/{counts['waits']} waits spun, "
                    f"{counts['dropped_cycles']} guest cycles dropped")
@@ -940,7 +991,7 @@ def compare(a: Path, b: Path) -> int:
     mb, rb, ab = load(b)
     context = ("scene", "state", "setup", "deterministic")
     if (any(ma.get(k) != mb.get(k) for k in context)
-            or (ma["scene"] != "alley-fence" and ma["after"] != mb["after"])):
+            or (not ma["scene"].startswith("alley-fence") and ma["after"] != mb["after"])):
         print("a500_profile: compare: capture scenes, boundaries or emulator setups differ")
         return 1
     na, nb = len(ra.fields), len(rb.fields)
