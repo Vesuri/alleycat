@@ -1171,16 +1171,25 @@ def empty_sprite_span_check(lib):
     ram = bytearray(0x10000)
     ram[0x9000:0x9006] = bytes((0x42, 0, 0xB8, 0x41, 0, 0x90))
     top = bytearray(0x50)
+    top[0] = 0x10
     top[3] = top[4] = top[5] = 0x52
     top[0x1B], top[0x1D] = 0x11, 3
     top[0x40], top[0x43], top[0x47], top[0x49] = 0x3E, 0x90, 0xA0, 0x50
-    ram[0xA710], ram[0xA310], ram[0xA314] = 0x81, 1, 4
+    ram[0xA410], ram[0xA710], ram[0xA310], ram[0xA314] = 0x81, 0x81, 1, 4
     # The empty range starts and ends within a group with data. M0 is clipped
     # while M1 has data in the shared missile byte.
     moves = [(18, 0, 11, 1), (23, 0, 11, 0), (18, 0, 4, 0xF0), (23, 0, 4, 0x52)]
     why = lib.present(ram, Input(top, [], []), True)
     if why:
         return [f"empty sprite spans: initial frame stopped: {why}"]
+
+    def reuse(what):
+        before = lib.stats()
+        why = lib.present(ram, Input(top, [], moves), False, 1)
+        after = lib.stats()
+        if why or before[:2] != after[:2]:
+            return [f"empty sprite spans: {what} rebuilt the picture: {why or 'work counted'}"]
+        return []
 
     def check(expected):
         why = lib.present(ram, Input(top, [], moves), False)
@@ -1196,7 +1205,20 @@ def empty_sprite_span_check(lib):
 
     empty = {(3, 16): (0, 0xC003), (3, 20): (0, 0), (4, 16): (0x3000, 0),
              (4, 20): (0, 0), (5, 20): (0, 0x3000), (6, 20): (0, 0)}
-    failures = check(empty)
+    failures = reuse("SIZE or HPOS changes on empty rows")
+    lib.L.present_pm_wait()
+    ram[0xA410] = 0x42
+    top[0] = 0x20
+    failures += reuse("a clipped player with PM snapshotted")
+    failures += reuse("a clipped player on return to live PM")
+    before = lib.stats()
+    top[0] = 0x52
+    why = lib.present(ram, Input(top, [], moves), False, 1)
+    words = lib.L.present_sprites(1)
+    if why or lib.stats()[0] != before[0] + 1 or tuple(words[18:20]) != (0x300C, 0):
+        failures.append(f"empty sprite spans: a player moving into the window was not published: {why}")
+    top[0] = 0x20
+    failures += check(empty)
     ram[0xA717] = 0x80            # exactly at the closing line, at normal width
     empty[3, 23] = (0, 0xC000)
     failures += check(empty)
@@ -1208,6 +1230,11 @@ def empty_sprite_span_check(lib):
     failures += check(empty)
     ram[0xA314] = 4
     failures += check(empty)
+    before = lib.stats()
+    top[0x1A] = 0x24
+    why = lib.present(ram, Input(top, [], moves), False)
+    if why or lib.stats()[0] != before[0] + 1:
+        failures.append(f"empty sprite spans: a changed palette did not publish: {why or 'no build'}")
     return failures
 
 

@@ -528,8 +528,10 @@ def build_probes(elf, by, base):
         pc, insn = base + int(m[1], 16), m[2]
         if insn == "rts":
             returns.add(pc)
-        if add := re.match(r"addq\.l\s+#1,\w+ <g_presentStats(\+0x[0-9a-f]+)?>", insn):
-            if (offset := add[1] or "") in categories:
+        # With several returns sharing the increment, GCC can emit a load/add/store.
+        if write := re.match(r"(?:addq\.l\s+#1|move\.l\s+d[0-7]),\w+ "
+                             r"<g_presentStats(\+0x[0-9a-f]+)?>", insn):
+            if (offset := write[1] or "") in categories:
                 kinds[pc] = categories[offset]
     placement = {base + a for n, a in by.items() if n.startswith("_ZN12_GLOBAL__N_1L9placeDlisE")}
     copper = {base + a for n, a in by.items() if n.startswith("_ZN12_GLOBAL__N_1L11buildCopperE")}

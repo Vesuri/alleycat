@@ -92,18 +92,17 @@ PAL field, with the reference's raster timing. [Alley plan](open-work.md)
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title+120 | 103,051 | presenter 51,307, DLIs 23,688, collisions 7,863, OS VBI 2,924 | 165.7% | 28% |
-| alley, play+60 | 119,607 | presenter 51,052, DLIs 43,880, collisions 12,716, clock 1,776 | 213.0% | 11% |
-| alley, keys to pause | 126,020 | presenter 58,727, DLIs 42,536, collisions 14,195, clock 1,539 | 222.7% | 8% |
-| alley, extended walk-in | 126,737 | DLIs 47,892, presenter 45,254, collisions 21,777, clock 1,794 | 226.4% | 7% |
-| alley, extended first-bin approach | 129,749 | DLIs 48,207, presenter 46,865, collisions 22,765, clock 1,706 | 255.6% | 5% |
+| title+120 | 100,233 | presenter 47,585, DLIs 23,187, collisions 7,903, OS VBI 2,927 | 163.2% | 31% |
+| alley, play+60 | 118,880 | DLIs 50,976, presenter 38,714, collisions 15,711, clock 1,629 | 197.3% | 13% |
+| alley, keys to pause | 125,364 | presenter 52,855, DLIs 45,585, collisions 15,618, clock 1,448 | 222.4% | 8% |
+| alley, extended walk-in | 126,654 | presenter 51,152, DLIs 46,152, collisions 18,293, clock 1,448 | 239.7% | 6% |
+| alley, extended first-bin approach | 129,249 | presenter 54,483, DLIs 43,740, collisions 20,262, clock 1,387 | 248.9% | 5% |
 
-The 100-field title+120 windows ran 253 and 229 attract steps (2.53 and 2.29 a field
-against the reference's 2.86). They dropped no presentations. The parent published 100
-Copper lists and emitted one template. The current build published 99 and emitted six.
-The occupancy scan added for the alley ran zero times in the title window.
+The 100-field title+120 windows ran 229 and 238 attract steps (2.29 and 2.38 a field
+against the reference's 2.86). They dropped no presentations. The parent published 99
+Copper lists and emitted six templates. The current build published 97 and emitted one.
 
-The current keys estimate leaves 768 cycles per pass for an estimated 10,071 at the
+The current keys estimate leaves 803 cycles per pass for an estimated 10,084 at the
 reference's 18.7 passes per field. The translated main path accounts
 for 3,177 cycles per pass. Its two hottest stores
 at `$6FA6` and `$6FAB` cost 174 and 162 static cycles on the emitted PM path, excluding runtime
@@ -252,3 +251,33 @@ field N+1. Compare the screenshots of those two fields, stored with trace fields
 and N+2. This comparison establishes when the output repeated. The full-picture gate
 checks each scanout against the reference picture due in that field.
 [Alley plan](open-work.md)
+
+#### Reusing the picture after PM-only changes
+
+MEASURED on the PAL A500 before and after the reuse check with
+`tools/a500_walk_in.py`. From the first alley list to the sprite at centre took
+1,453 and 1,114 fields (29.06 and 22.28 s). The guest completed the walk in 1,460
+and 1,120 fields (29.20 and 22.40 s) and ran 1,200 passes on each build. The current
+build repeated its timings without tracing.
+
+Over the 50-field profile from first alley list+60, the parent and current build ran
+82 and 101 guest passes and published 22 and zero lists. All 50 `presentBuild` calls
+in the current capture kept the same picture. The calls took 119,120 and 50,380
+inclusive cycles per call across 24 and 50 calls. Of the 50 checks on the current
+build, 34 entered the PM-only comparison after preparing the sprite segments.
+`spritesUnchanged` averaged 6,855 inclusive cycles a call, excluding that preparation.
+The window ended with more guest passes and VBIs serviced, which changed the work in it.
+
+| Capture | PAL fields | Guest passes | Copper publications (late) | Full emissions |
+|---|---:|---:|---:|---:|
+| Play+60, stick right | 20 → 20 | 41 → 44 | 10 (9) → 0 (0) | 0 → 0 |
+| Keys to pause | 222 → 231 | 281 → 291 | 78 (73) → 15 (14) | 4 → 6 |
+| Extended walk-in | 400 → 400 | 460 → 400 | 144 (143) → 67 (67) | 4 → 40 |
+| Extended first-bin approach | 250 → 250 | 175 → 193 | 84 (83) → 58 (57) | 9 → 29 |
+
+The extended walk-in missed VBI service in 13 and 57 fields. The first-bin approach
+started at X 48 in both windows at play+405 and play+442. The moving windows differed
+in guest progress, and their remaining changed pictures were more likely to emit a
+full Copper list. The latest `buildCopper` averages were 128,565 and 113,631
+inclusive cycles per recoloured build in the two extended captures. The field and
+pass budgets and full-frame gate still need closing. [Alley plan](open-work.md)

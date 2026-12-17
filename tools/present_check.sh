@@ -303,7 +303,9 @@ plant mode2-glyph 'p1[b] = (uint8_t)~g;' 'p1[b] = g;'
 plant mode2-colour 'c[5] = (uint8_t)((c[3] & 0xF0) | (c[2] & 0x0F));' 'c[5] = (uint8_t)((c[2] & 0xF0) | (c[3] & 0x0F));' -DCOPPER_TEMPLATE_OFF
 plant dli-line 's_dliAt[nextDli++] = (uint8_t)(line + h - 1);' 's_dliAt[nextDli++] = (uint8_t)(line + h);'
 plant glyph-marks 'return set && set->dirty && (' 'return set && false && ('
-plant recolour 'return d || s_sigDliIrq != g_presentDliIrq ? kRecolour : kSame;' 'return d || s_sigDliIrq != g_presentDliIrq ? kRebuild : kSame;'
+plant recolour 'if (d || s_sigDliIrq != g_presentDliIrq || colDiffers(in))
+        return kRecolour;' 'if (d || s_sigDliIrq != g_presentDliIrq || colDiffers(in))
+        return kRebuild;'
 plant band-colours 'int nb = cb < ce ? cb->line : kLast;' 'int nb = kLast;'
 plant band-same 'if (regs[cb->reg] != value) {' 'if (regs[cb->reg] == value) {' -DCOPPER_TEMPLATE_OFF
 plant split-repeat 'if (k < kColourRegs) {' 'if (k < kColourRegs && (col == s_colBand || (col - 1)->reg != r)) {'
@@ -334,6 +336,7 @@ plant pm-half-p3 'if ((halves & 0x10) && (used & 0x08)) {' 'if (false) {'
 plant pm-half-missiles 'if (halves & 0x40) {' 'if (false) {'
 plant pm-kept-moves 's_npos = keep.npos;' 's_npos = 0;'
 plant pm-kept-dirty 'marked |= ((const Long*)dirty)[k];' 'marked &= ((const Long*)dirty)[k];'
+plant pm-reuse-window 'if ((key & bit) && spriteInWindow(sp))' 'if (false && (key & bit) && spriteInWindow(sp))'
 plant pm-main-cycle 'if (cycle >= kDrawCycle)
             line++;
         c.shown = 1;

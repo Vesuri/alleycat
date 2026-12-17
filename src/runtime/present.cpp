@@ -197,7 +197,7 @@ const uint16_t kBplcon0 = 0x100, kBplcon1 = 0x102, kBplcon2 = 0x104, kBplcon3 = 
 constexpr uint8_t kColourReg[kPresentColours] = {0, 1, 2, 3, 4, 5, 17, 18, 21, 22, 25, 26, 27, 29, 30, 31};
 // The display window: Atari pixel 24 (frame x) at Amiga HPOS $81, 336 pixels; a sprite's HSTART
 // for colour clock c is 2c + 40 (Atari pixel 2c - 64).
-const uint16_t kWindowStop = 0x1D1;
+const uint16_t kWindowStart = 0x80, kWindowStop = 0x1D1;
 const int kHstart = 40;
 
 const int kLast = kPresentFirst + kPresentLines;     // the first scanline past the display
@@ -1201,12 +1201,8 @@ bool colDiffers(const PresentInput& in)
     }
     return false;
 }
-// The frame built: its main-code writes, PM memory's marks cleared, and its bands.
-void keepBuilt(const PresentInput& in)
+void keepPmInput(const PresentInput& in)
 {
-    s_sigNcol = in.ncol;
-    for (uint16_t i = 0; i < in.ncol; i++)
-        s_sigCol[i] = in.col[i];
     for (int r = 0; r < kPmRegs; r++)
         s_sigPmTop[r] = in.top[r];
     s_sigNpm = in.npm;
@@ -1215,6 +1211,15 @@ void keepBuilt(const PresentInput& in)
     uint32_t* p = (uint32_t*)(rt_dirty + kPmGranules);
     for (int k = 0; k < kPmLongs; k++)
         p[k] = 0;
+}
+
+// The frame built: its main-code writes, PM memory's marks cleared, and its bands.
+void keepBuilt(const PresentInput& in)
+{
+    s_sigNcol = in.ncol;
+    for (uint16_t i = 0; i < in.ncol; i++)
+        s_sigCol[i] = in.col[i];
+    keepPmInput(in);
     const Long* from = (const Long*)s_band;
     Long* to = (Long*)s_keep;
     for (uint16_t k = bandLongs(s_nband); k; k--)
@@ -1272,10 +1277,10 @@ void addRange(uint16_t first, uint16_t last)
 }
 
 // What this frame shares with the last one built: kSame when its registers, display list,
-// bands and marks are the same, kRecolour when only colours, players and missiles differ,
-// kRedraw when its pixels need checking, else kRebuild. Bands use the last walk's lines, which hold while its
-// display list does.
-const int kRebuild = 0, kRedraw = 1, kRecolour = 2, kSame = 3;
+// bands and marks are the same, kPmOnly for a PM input difference alone, kRecolour when
+// the colours or DLI delivery can differ, kRedraw when its pixels need checking, else
+// kRebuild. Bands use the last walk's lines, which hold while its display list does.
+const int kRebuild = 0, kRedraw = 1, kRecolour = 2, kSame = 3, kPmOnly = 4;
 int compareLast()
 {
     const PresentInput& in = *s_in;
@@ -1309,9 +1314,9 @@ int compareLast()
             if (*p++)
                 return kRedraw;
     }
-    if (pmDiffers(in) || colDiffers(in))
-        d |= kColours;
-    return d || s_sigDliIrq != g_presentDliIrq ? kRecolour : kSame;
+    if (d || s_sigDliIrq != g_presentDliIrq || colDiffers(in))
+        return kRecolour;
+    return pmDiffers(in) ? kPmOnly : kSame;
 }
 
 // The marks of granules first to last (inclusive): whether any is set, or clear them.
@@ -1966,12 +1971,15 @@ struct SprKeep {
     uint16_t nsig;
     alignas(4) uint8_t sig[kSprSig];
     Pos pos[kMaxPos];
+    uint16_t first[kPresentSprites];
     uint8_t npos;
+    uint8_t inWindow;               // sprites with an occupied span that can reach the window
     uint16_t care, lines;
     bool masked;                    // its build placed objects under PRIOR $18 (maskSprites)
     uint32_t planeGen;              // s_planeGen as maskSprites masked them, 0 if it has not
 };
 SprKeep s_sprKeep[kPresentLists];
+int s_completeList = -1;          // last list to finish conversion for publication
 
 // Under PRIOR $18 (GTIA's PF0 and PF1 over the players), each object buildSprites placed: its
 // slot, its sprite (bit 7 for a player or a player's half) and its HSTART, in line order. After
@@ -2657,6 +2665,108 @@ int simpleSpriteKey(const PresentInput& in)
     return active | (s_spr.seg[12][0].value << 8);
 }
 
+// The first position and the moves needed on occupied rows, in order for one sprite.
+template <class Use>
+bool spritePositions(int list, int sp, Use use)
+{
+    const Seg* hp = s_spr.seg[sp];
+    int n = s_spr.n[sp];
+    if (n == 1)
+        return use(kPresentFirst, (uint16_t)(2 * hp[0].value + kHstart));
+    uint16_t last = 0xFFFF;
+    for (int k = 0; k < n; k++) {
+        uint16_t h = (uint16_t)(2 * hp[k].value + kHstart);
+        if (h == last)
+            continue;
+        int end = k + 1 < n ? hp[k + 1].from - kPresentFirst : kPresentLines;
+        int row = firstMarkedRow(s_sprLines[list][sp], hp[k].from - kPresentFirst, end);
+        if (row == end)
+            continue;
+        if (!use(row + kPresentFirst, h))
+            return false;
+        last = h;
+    }
+    return true;
+}
+
+bool positionInWindow(uint16_t h)
+{
+    return h + 16 > kWindowStart && h < kWindowStop;
+}
+
+bool spriteInWindow(int sp)
+{
+    const Seg* hp = s_spr.seg[sp];
+    int n = s_spr.n[sp];
+    for (int k = 0; k < n; k++)
+        if (positionInWindow((uint16_t)(2 * hp[k].value + kHstart)) &&
+            spriteRowsOccupied(sp, hp[k].from, k + 1 < n ? hp[k + 1].from : kLast))
+            return true;
+    return false;
+}
+
+// A PM-only frame can leave the last complete list on show. In the simple layout every
+// object owns its words. A wholly clipped object can change without affecting another.
+__attribute__((noinline)) bool spritesUnchanged(int list, int key)
+{
+    const SprKeep& keep = s_sprKeep[list];
+    if (!keep.valid || keep.simple < 0)
+        return false;
+    const PmRows& dirty = s_pmObjectRows[list];
+    for (int sp = 0; sp < kPresentSprites; sp++) {
+        int bit = 1 << sp;
+        if (!(keep.inWindow & bit)) {
+            if ((key & bit) && spriteInWindow(sp))
+                return false;
+            continue;
+        }
+        if (!(key & bit))
+            return false;
+        bool player = sp < 4;
+        int shift = 2 * (sp & 3), page = player ? sp + 1 : 0;
+        int size = (key >> (8 + shift)) & 3, was = (keep.simple >> (8 + shift)) & 3;
+        // SIZEM codes 0 and 2 expand the same pixels.
+        if (!player && size != was && (size | was) != 2)
+            return false;
+        if (dirty.pages & (8u << page)) {
+            const uint16_t* expand = player ? s_double : kMissileWords.w[size];
+            const uint8_t* pm = s_pmBase + 0x300 + 0x100 * page;
+            const uint16_t* words = g_present.sprites[list] + sp * kPresentSpriteWords + 2 + (sp & 1);
+            bool same = true;
+            pmRows(dirty.row[page], [&](int line) {
+                int row = line - kPresentFirst;
+                if (same && row >= 0 && row < kPresentLines) {
+                    uint8_t value = player ? pm[line] : (pm[line] >> shift) & 3;
+                    same = words[2 * row] == expand[value];
+                }
+            });
+            if (!same)
+                return false;
+        }
+        const Pos* move = keep.pos;
+        const Pos* end = move + keep.npos;
+        bool first = true;
+        if (!spritePositions(list, sp, [&](int line, uint16_t h) {
+                if (first) {
+                    first = false;
+                    return keep.first[sp] == h;
+                }
+                while (move != end && move->sprite != sp)
+                    move++;
+                if (move == end || move->line != line || move->hstart != h)
+                    return false;
+                move++;
+                return true;
+            }))
+            return false;
+        while (move != end && move->sprite != sp)
+            move++;
+        if (first || move != end)
+            return false;
+    }
+    return true;
+}
+
 template <class Expand>
 void patchSpriteObject(int list, int sp, const uint8_t* dirty, uint8_t& count, Expand expand)
 {
@@ -2714,49 +2824,42 @@ __attribute__((noinline)) const char* patchSpriteRows(int list, int key, SprKeep
         if (!keep.count[sp])
             continue;
         s_care = (uint16_t)(s_care | kSpriteCare[sp][sp & 1]);
-        uint16_t last = 0xFFFF;
-        const Seg* hp = s_spr.seg[sp];
-        if (s_spr.n[sp] == 1) {
-            first[sp] = (uint16_t)(2 * hp[0].value + kHstart);
-            continue;
-        }
-        for (int k = 0; k < s_spr.n[sp]; k++) {
-            const uint16_t h = (uint16_t)(2 * hp[k].value + kHstart);
-            if (h == last)
-                continue;
-            int end = k + 1 < s_spr.n[sp] ? hp[k + 1].from - kPresentFirst : kPresentLines;
-            int row = firstMarkedRow(s_sprLines[list][sp], hp[k].from - kPresentFirst, end);
-            if (row == end)
-                continue;
-            if (last == 0xFFFF)
+        if (!spritePositions(list, sp, [&](int line, uint16_t h) {
+            if (first[sp] == 0xFFFF)
                 first[sp] = h;
             else {
                 if (s_npos == kMaxPos)
-                    return "the presenter: more sprite moves in a frame than it holds";
-                uint8_t line = (uint8_t)(row + kPresentFirst);
+                    return false;
                 int j = s_npos++;
                 while (j && s_pos[j - 1].line > line) {
                     s_pos[j] = s_pos[j - 1];
                     j--;
                 }
-                s_pos[j] = {line, (uint8_t)sp, h};
+                s_pos[j] = {(uint8_t)line, (uint8_t)sp, h};
             }
-            last = h;
-        }
+            return true;
+        }))
+            return "the presenter: more sprite moves in a frame than it holds";
     }
     return 0;
 }
 
-// A list owns its sprite words and the Copper MOVEs that supply its positions.
-const char* buildSprites(int list)
+const char* prepareSprites(int& key)
 {
     const PresentInput& in = *s_in;
     splitBands();
     const char* why = pmSegments(in, s_hpBand, s_nhpBand, s_spr);
-    if (why)
-        return why;
+    if (!why)
+        key = simpleSpriteKey(in);
+    return why;
+}
+
+// A list owns its sprite words and the Copper MOVEs that supply its positions.
+const char* buildSprites(int list, int key)
+{
+    const PresentInput& in = *s_in;
+    const char* why;
     SprKeep& keep = s_sprKeep[list];
-    int key = simpleSpriteKey(in);
     int nsig = sprSig(in, key);
     const uint8_t* dirty = s_pmListRows[list];
     bool same = keep.valid && keep.simple == key && nsig == keep.nsig;
@@ -2819,8 +2922,17 @@ const char* buildSprites(int list)
         for (int k = 4 * longs; k < nsig; k++)
             keep.sig[k] = s_sprSig[k];
         keep.nsig = (uint16_t)nsig;
-        for (int k = 0; k < s_npos; k++)
+        keep.inWindow = 0;
+        for (int sp = 0; sp < kPresentSprites; sp++) {
+            keep.first[sp] = first[sp];
+            if (positionInWindow(first[sp]))
+                keep.inWindow |= (uint8_t)(1u << sp);
+        }
+        for (int k = 0; k < s_npos; k++) {
             keep.pos[k] = s_pos[k];
+            if (positionInWindow(s_pos[k].hstart))
+                keep.inWindow |= (uint8_t)(1u << s_pos[k].sprite);
+        }
         keep.npos = s_npos;
         keep.care = s_care;
         keep.lines = nlines;
@@ -3994,10 +4106,19 @@ const char* build(int list)
     const uint8_t* regs = s_in->top;
     uint8_t dmactl = regs[kDmactl];
     bool on = (dmactl & 0x20) && (dmactl & 0x03);
-    if (same == kRecolour) {
+    if (same == kRecolour || same == kPmOnly) {
         // checkBands passes: its registers are structural(), whose bands and top are the last
         // frame built's, and that frame passed it
-        const char* why = buildSprites(list);
+        int key;
+        const char* why = prepareSprites(key);
+        if (!why && same == kPmOnly && key >= 0 && s_completeList >= 0 &&
+            spritesUnchanged(s_completeList, key)) {
+            keepPmInput(*s_in);
+            g_presentStats.unchanged++;
+            return 0;
+        }
+        if (!why)
+            why = buildSprites(list, key);
         if (!why)
             why = buildCopper(list, on);
         if (why) {
@@ -4033,8 +4154,11 @@ const char* build(int list)
         why = checkBands(regs, s_band, s_nband);
     if (!why)
         why = walkKeys();
+    int key;
     if (!why)
-        why = buildSprites(list);
+        why = prepareSprites(key);
+    if (!why)
+        why = buildSprites(list, key);
     if (!why)
         why = buildCopper(list, on);
     if (why)
@@ -4174,6 +4298,8 @@ void presentConvert()
     // the copper runs keeps its own (O19)
     if (!s_abort && s_buildList >= 0 && s_nown)
         copyPlanes(s_buildList);
+    if (!s_abort && s_buildList >= 0)
+        s_completeList = s_buildList;
     s_buildList = -1;
 }
 

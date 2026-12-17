@@ -112,28 +112,15 @@ A500's own checks and speed are item 25's.
       one verified change per commit and compare each optimization with its parent on
       the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
-      7. **Restore alley speed.** The PAL A500 setup in FS-UAE took 1,453 fields (29.06 s)
+      7. **Restore alley speed.** The PAL A500 setup in FS-UAE took 1,114 fields (22.28 s)
          from the first alley list to the cat visibly reaching centre. The original completes
-         the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL fields for
-         the automatic walk-in and at least 95% of the reference pass rate on the keys tape
-         as the working speed checkpoint. Step 8 still requires 50 complete, current pictures
-         per second. The measured A500 trace had 20 visually identical outputs across 21
-         comparable Copper publications. [Measurements](design.md#automatic-alley-walk-in)
+         the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL
+         fields for the automatic walk-in and at least 95% of the reference pass rate on the
+         keys tape as the working speed checkpoint. Step 8 still requires 50 complete,
+         current pictures per second. The new build reused the picture throughout the
+         50-field automatic walk-in trace, where the parent published 22 lists.
+         [Measurements](design.md#reusing-the-picture-after-pm-only-changes)
 
-         1. **Reuse the picture before building it.** Start with the player and missile
-            comparison in `presentBuild`. Changes in recorded HPOS and SIZE writes, PM
-            bytes and PM dirty marks selected the changed path first in 20 of 21 completed
-            changed builds in the walk-in trace. Use the existing marks to limit the
-            comparison to affected inputs. Prove equality on occupied, visible sprite
-            rows and effective positions and widths. Use the selected PM source and
-            preserve snapshot-to-live changes that alter the picture. Combine this
-            with the display-list, plane, scroll, palette and DLI schedule checks against
-            the buffers due to be on show. Keep those buffers and skip sprite generation,
-            Copper patches and publication when the picture and its timed effects agree.
-            Measure the admission cost, builds, publications and guest passes on the
-            same 50 physical fields. Exercise unused writes and marks that prove
-            reusable, and sprite, colour and scroll changes without a new pass that must
-            reach the display.
          2. **Cut the DLI cost in every field.** Price the alley's `$76E3` warm replays,
             their record copies, and `placeDlis` by matched DLI index and step count.
             Reuse the placed bands and value sources when the entry latch, timed path and
@@ -150,7 +137,8 @@ A500's own checks and speed are item 25's.
          4. **Make genuinely changed pictures meet their deadline.** Update the sprite
             words and Copper value slots that changed. Keep sprite placement and the Copper
             layout while their effective inputs hold. In the long walk-in and first-bin
-            windows, `buildCopper` averaged 37,765 and 53,103 cycles per recoloured build.
+            windows, `buildCopper` averaged 128,565 and 113,631 cycles per recoloured build
+            on the current build. More of the remaining pictures emit a full list.
             Price the template match, palette patch and full emission separately. Trace
             the longest VERTB-masked builds and the keys startup conversion stall. Where
             the deadline still fails, shorten the masked section by preparing work from a
@@ -159,7 +147,7 @@ A500's own checks and speed are item 25's.
          5. **Fit the guest passes in the time saved.** The walk-in needs about 21.4
             passes per field at reference speed. At 142,100 cycles per field, that leaves
             about 6,630 cycles a pass if the guest gets the entire field. The keys model
-            prices a pass at 10,071 cycles before per-field work. Measure the translated
+            prices a pass at 10,084 cycles before per-field work. Measure the translated
             path, pacing and `$66BA`, keeps, PM stores, position writes and collision reads
             on matched input. Reduce the hot paths in the translator and runtime, preserving
             the original timing and the `$66BA` call path.

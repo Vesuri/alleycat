@@ -744,9 +744,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   dish, player 2's double width, and missile 2 beside player 3's, with player 3 under the
   dish's right half; on random-204 (room 1, the cheese) missiles 1 and 2 on sprites 5 and 4
   over player 3's half. On 27 seeds' 18,900 lines with a missile beside a half, a sprite of
-  4–7 is always free. HPOS h is HSTART 2h + 32 (AmigaXDev's
-  "HSTART is $80 + x" with DIWSTRT `$81`, frame x 2(h − 32)); an object past the window's right
-  edge is not shown. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
+  4–7 is always free. Guest HPOS h gives Amiga HSTART 2h + 40. An object past the window's
+  right edge is clipped. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
   from Amiga line top to top + 240. `rt_pm_store` marks the row in its PM page and carries
   the last page and row across a vertical blank that can preempt the store. The wait snapshot
   and live source selection compare the marked bytes in those pages. SIOV checks every page
@@ -764,6 +763,14 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   resolution, another PMBASE, a PRIOR other than `$11` or `$18` with an object on show, a
   double-width player 0 or 1, a quad-width player, no sprite of 4–7 free for a missile beside
   a double-width player's half, more SPRxPOS moves than 128.
+
+  A PM-only change in the simple layout compares the marked rows against the last completed
+  list's data words and compares the first position and moves at occupied rows. A sprite
+  that stays wholly outside the window contributes no visible change. This check runs after
+  the display list, bands, plane marks, palette and DLI delivery match. When the picture
+  agrees, the list stays on show and the presenter remembers the checked PM input. Sprite
+  buffer marks still describe the bytes held by each buffer until a later build consumes
+  them. [Walk-in measurements](design.md#reusing-the-picture-after-pm-only-changes)
 
   MEASURED by `make profile` over 100 A500 fields from title+120 on both builds.
   `buildSprites` averaged 97,733 and 29,893 cycles over 33 and 37 calls. `presentPmWait`

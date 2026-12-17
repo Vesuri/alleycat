@@ -333,6 +333,11 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   player has normal width, and all occupied rows of each object agree on whether it
   starts inside the display's right edge. A missile's occupied rows use its own two
   bits in the shared byte. The test uses the same selected PM bytes as the row builder.
+  A PM-only change may keep the last complete picture when the display list, bands,
+  plane marks, palette and DLI delivery still agree. For independent sprites, compare
+  the affected data words and the positions at occupied rows against that list. An
+  object wholly outside the window in both pictures contributes no pixels. The reuse
+  check leaves each sprite buffer's own marks intact until that buffer is rebuilt.
   The general sprite builder uses the union because objects can cover each other on a row.
   When selected live or snapshot PM changes, the presenter updates each page's bitmap
   of nonempty groups of eight rows. The sprite scan skips empty groups of the enabled
