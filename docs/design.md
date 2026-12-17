@@ -371,3 +371,45 @@ alley gate still requires agreement with the expected full scanout in each field
 The unprofiled automatic walk-in took 998 → 1,075 fields (19.96 → 21.50 s) to reach
 visible centre. Guest completion took 1,003 → 1,078 fields with 1,200 passes in each run.
 [Alley plan](open-work.md) [Profile method](amiga-build.md#profiles)
+
+#### Reducing the cost of guest passes
+
+MEASURED in deterministic PAL A500 FS-UAE using `tools/a500_profile.sh title alley
+alley-keys alley-walk-in alley-fence-long`. The keys window ran 218 fields on both builds.
+`a500_profile.py compare` prices entry bodies from main code and excludes the shared
+collision walk and DLI evaluation.
+
+| Entry, keys to pause | Calls per completed pass, parent → current | Cycles per call, parent → current |
+|---|---:|---:|
+| Alley VCOUNT hook | 1.00 → 1.01 | 1,760 → 1,351 |
+| Wait setup | 0.13 → 0.15 | 6,857 → 6,427 |
+| Keeps | 1.98 → 1.88 | 976 → 902 |
+| PM stores | 1.36 → 1.28 | 1,448 → 1,116 |
+| RANDOM | 0.34 → 0.30 | 1,479 → 1,320 |
+| HPOSP0 | 0.10 → 0.10 | 1,789 → 1,434 |
+| HPOSP1 | 0.10 → 0.10 | 1,755 → 1,420 |
+| P0PL | 0.66 → 0.60 | 2,018 → 1,719 |
+| P1PL | 0.66 → 0.60 | 1,994 → 1,779 |
+| HITCLR | 0.33 → 0.30 | 1,660 → 1,395 |
+
+In the same capture, the matched 20-turn misses of VCOUNT `$41` cost 1,454.4 → 1,046.2
+cycles in `rt_clock_alley`. At the first bin, both profiles reached `$66BA` twice at 262
+cycles a call. The clock differential compares its calls and the clock at entry against
+the translated loop. The generated cost rows agree byte for byte. The observed main code
+used 3,548 → 3,432 cycles per completed pass on keys. Its paths and the mix of runtime
+calls differ with progression. The reference-weighted static estimate is 3,177 cycles
+per pass, led by the patched stores at `$6FA6` and `$6FAB` and the reads that feed them.
+With the keys profiles, `make feasibility` prices a pass including runtime calls at
+11,118 → 9,768 cycles and projects 236.3% → 217.6% of the A500's budget.
+
+| Capture | Guest passes, parent → current | Presenter deadlines missed, parent → current |
+|---|---:|---:|
+| Play+60 (20 fields) | 58 → 32 | 0 → 5 |
+| Keys to pause (218 fields) | 239 → 304 | 106 → 115 |
+| Extended walk-in (400 fields) | 622 → 507 | 207 → 270 |
+| First-bin approach (250 fields) | 255 → 360 | 207 → 203 |
+
+The first-bin runs reached X 48 at play+297 and play+393. The title ran 227 → 243 attract
+steps over 100 fields. The unprofiled automatic walk-in reached visible centre after
+1,075 → 996 fields (21.50 → 19.92 s). Guest completion took 1,078 → 1,003 fields with
+1,200 passes on both builds. [Alley plan](open-work.md) [Profile method](amiga-build.md#profiles)

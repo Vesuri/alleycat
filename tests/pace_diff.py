@@ -681,6 +681,21 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
             c >>= 14
         k16 = rng.randrange(0x10000, 0x40000)
         check_scale(c, k16)
+    # Hold the boundary of the word-count path and carry from the origin's
+    # fraction. The same origin also tests 32-bit whole-cycle wrap.
+    lib.l.pace_guest_time.argtypes = (ctypes.c_uint32, ctypes.c_uint16,
+                                     ctypes.POINTER(ctypes.c_uint32))
+    sample = (ctypes.c_uint32 * 2)()
+    for k16 in (0x10000, k_of("kKAlley"), 0x3FFFF, 0xFFFFFFFF):
+        for count in (-65536, -1, 0, 1, 65535, 65536, 0x7FFFFFFF):
+            for frac in (0, 1, 0xFFFF):
+                origin = (0xFFFFFFF0, frac)
+                lib.set(origin, k16)
+                lib.l.pace_guest_time(count + 5, 5, sample)
+                t = (origin[0] << 16 | frac) + count * k16
+                want = ((t >> 16) & 0xFFFFFFFF, t & 0xFFFF)
+                if tuple(sample) != want:
+                    ck.fail(f"guest time at {count}, K {k16}, origin {origin}: {list(sample)}, want {want}")
     s = poly_bits()
     # 131071 is prime: a sequence that repeats after it and is not constant has that period
     if s[100:300] != s[100 + POLY:300 + POLY] or len(set(s[:POLY])) != 2:
@@ -805,6 +820,18 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
                 if not stop or "handler" not in stop:
                     ck.fail(f"collision entry {which} in a handler (VBI {vbi}): {stop or 'no stop'}")
         ck.count("collision entry cases")
+    k16 = k_of("kKAlley")
+    divisor = k16 >> 4
+    for phase in range(LINE):
+        for clock in (0, 65535, 65536):
+            # Set the clock to the requested cycle at the end of the store's block.
+            t = ((130 * LINE + phase) << 16) - clock * k16
+            lib.set((t >> 16 & 0xFFFFFFFF, t & 0xFFFF), k16)
+            lib.l.pace_coll_set_next(0)
+            out, stop = lib.coll(0, clock, 0xA401)
+            want = clock + ((LINE - phase) * 4096 + divisor - 1) // divisor
+            if stop or out[:3] != [1, 130, 0xA401] or out[4] != want:
+                ck.fail(f"alley PM store at cycle {phase}, a5 {clock}: {out} {stop}, next {want}")
     # every fold moves a5, and rt_coll_next with it
     for which, what in ((2, "WSYNC"), (3, "the VBI's fold"), (5, "a wait")):
         lib.set((1000, 0), 0x20000, (1000, 0))

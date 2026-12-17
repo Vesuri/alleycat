@@ -170,8 +170,8 @@ plant pass-alley 'rt_passes[0]++;' 'rt_passes[0] += 2;'
 plant rate-guest 's_rateGuest = g_guest;' 's_rateGuest = real;'
 plant rate-stretch 'if (s_rateRow == (int16_t)row && s_vbisSinceWait < kPaced) {' 'if (s_vbisSinceWait < kPaced) {'
 # the collision model's entries
-plant coll-start 'guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
-    const char* why;' 'guestTime(a5, (uint16_t)(d6 + 3)), line, cycle);
+plant coll-start 'guestAt(a5 - (uint16_t)(d6 + 4), g_k16), line, cycle);
+    const char* why;' 'guestAt(a5 - (uint16_t)(d6 + 3), g_k16), line, cycle);
     const char* why;'
 plant coll-next 'div16(n + k - 1, k);' 'div16(n, k);'
 plant coll-fold 'g_vbiFold = g_guest.cyc;

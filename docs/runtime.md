@@ -220,7 +220,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   what the access's block counts after the access, and K the current screen's machine cycles
   per counted cycle, × 65,536 (MEASURED by `make feasibility`: alley 158,196, rooms 142,513,
   title 109,220, fishbowl 167,947, other 120,448). The products are exact, in 16 × 16
-  multiplies: the link audit forbids the 32-bit helpers.
+  multiplies. For a counted offset that fits a word, the fractional product includes
+  the origin's fraction before its upper word is added to the whole cycles.
+  With an integer multiplier of two the whole-cycle product is an addition.
 - **Folds** move `a5`'s count into `g_guest` and zero `a5`: at every VBI (`rt_level3`, with the
   current K, `a3` lowered by the count) and at every wait (with the row's K, which becomes the
   current one). The clock's entries mask the VBI while they read `a5` and `g_guest` in main code;
@@ -237,8 +239,9 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   report's `display` line gives it.
 - **VCOUNT**: the guest time's line in its NTSC frame (29,868 cycles, lines of 114), halved.
   VCOUNT, timed writes and collisions reuse the most recently found frame boundary.
-  A timestamp outside that frame refreshes the boundary, and a word multiply and shift
-  give the exact line. [Timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)
+  A timestamp in the following frame advances the boundary by one frame. Other misses
+  compute the phase from the whole timestamp. A word multiply and shift give the exact
+  line. [Timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)
 - **WSYNC**: guest time moves to the next line's start.
 - **RANDOM**: POKEY's 17-bit polynomial at the guest time, atari800's table and read
   ([donor changes](donor-changes.md)); `$FF` with SKCTL's low bits clear; AUDCTL's poly9 is a
@@ -1198,7 +1201,9 @@ host model.
   byte instead of memory.
   - `rt_pm_store` finds the line in C (`rt_collide_store`) only once guest time may have reached
     the next scanline (`rt_coll_next`, cleared at every fold). Otherwise it decides in assembly,
-    with the VBI masked.
+    with the VBI masked. At the alley's normal clock multiplier the current cycle indexes
+    the next-line threshold table. Its entries use the same rounded-up division as the
+    other multipliers.
   - It marks the page and row stored into. When the presenter drains the row marks, it saves
     a copy for the collision scan. At the VBI, the pending store's page stays marked in case
     the store reaches memory after the interrupt.

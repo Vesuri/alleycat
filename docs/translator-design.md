@@ -704,6 +704,12 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
      `d6.w` the cycles its block (with the folded points after it) counts after the access's
      instruction: the access's guest time is `a5 − d6`. The VBI's handler code passes 0. The
      indexed and pointer paths pass 0 too (the end of the block).
+   - When the counted offset fits an unsigned word, the fractional product and the
+     origin's fraction fit in one unsigned long. Its upper word carries into the sum
+     of the origin's whole cycles and the integer product. Both this calculation and
+     the signed wide calculation round the same way and wrap at 32 whole-cycle bits.
+     The cached NTSC frame origin can also advance by one frame after a sample crosses
+     its end. A sample across the whole-cycle wrap uses the full phase calculation.
    - **The oracle:** `make test-blocks` holds every block's change of `a5`, and `a5 − d6` at
      every clock read and every DLI's timed write, against the base cycles of what the host 6502
      core ran, the folds the test finds by its own rule, with the plants `clock-fold` and

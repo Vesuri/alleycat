@@ -41,11 +41,12 @@ static_assert(exactLineReciprocal(), "a word product finds the guest line throug
 
 uint32_t s_frameStart;
 
-uint16_t framePhase(uint32_t cycles)
+__attribute__((noinline)) uint16_t framePhasePast(uint32_t cycles, uint32_t phase)
 {
-    uint32_t phase = cycles - s_frameStart;
-    if (phase < kFrame && cycles >= s_frameStart)
-        return (uint16_t)phase;
+    if (phase >= kFrame && phase < 2 * kFrame && cycles >= s_frameStart) {
+        s_frameStart += kFrame;
+        return (uint16_t)(phase - kFrame);
+    }
     // The high word's residue contributes at most 65,535 * 5,800. The
     // quotient therefore fits DIVU's word even at the end of the cycle counter.
     const uint16_t highWeight = 0x10000u % kFrame;
@@ -58,6 +59,14 @@ uint16_t framePhase(uint32_t cycles)
 #endif
     s_frameStart = cycles - result;
     return result;
+}
+
+inline uint16_t framePhase(uint32_t cycles)
+{
+    uint32_t phase = cycles - s_frameStart;
+    if (phase < kFrame && cycles >= s_frameStart)
+        return (uint16_t)phase;
+    return framePhasePast(cycles, phase);
 }
 
 uint16_t lineOfPhase(uint16_t phase)
@@ -124,14 +133,42 @@ static int32_t timeDiff(GuestTime a, GuestTime b)
     return (int32_t)(a.cyc - b.cyc) - (a.frac < b.frac ? 1 : 0);
 }
 
+// Keep signed and wide counts out of the path used between regular clock folds.
+__attribute__((noinline)) static GuestTime guestAtWide(uint32_t count, uint32_t k16)
+{
+    return timeAdd(g_guest, timeScale((int32_t)count, k16));
+}
+
+// GCC can widen the count even after the word range check. Keep the
+// multiply a native 68000 word operation.
+static inline uint32_t guestWordProduct(uint32_t count, uint16_t factor)
+{
+#if defined(__mc68000__)
+    __asm__("mulu.w %1,%0" : "+d"(count) : "dm"(factor));
+    return count;
+#else
+    return mul16((uint16_t)count, factor);
+#endif
+}
+
+__attribute__((always_inline)) static inline GuestTime guestAt(uint32_t count, uint32_t k16)
+{
+    if (count > 0xFFFF)
+        return guestAtWide(count, k16);
+    uint32_t fraction = guestWordProduct(count, (uint16_t)k16) + g_guest.frac;
+    uint16_t ki = (uint16_t)(k16 >> 16);
+    uint32_t whole = ki == 2 ? count + count : guestWordProduct(count, ki);
+    return {g_guest.cyc + whole + (fraction >> 16), (uint16_t)fraction};
+}
+
 GuestTime guestTime(uint32_t a5, uint16_t d6)
 {
-    return timeAdd(g_guest, timeScale((int32_t)(a5 - d6), g_k16));
+    return guestAt(a5 - d6, g_k16);
 }
 
 void clockFold(uint32_t a5, uint32_t k16)
 {
-    g_guest = timeAdd(g_guest, timeScale((int32_t)a5, k16));
+    g_guest = guestAt(a5, k16);
 }
 
 void clockSetPaced(bool paced) { s_vbisSinceWait = paced ? 0 : kPaced; }
@@ -177,7 +214,7 @@ extern "C" uint8_t rt_clock_vcount(uint32_t a5, uint32_t d6)
         rt_stop_service("VCOUNT read in the deferred VBI");
     if (g_inDli)
         rt_stop_service("VCOUNT read in a DLI");
-    return clockVcount(guestTime(a5, (uint16_t)d6));
+    return clockVcount(guestAt(a5 - (uint16_t)d6, g_k16));
 }
 
 // RANDOM in the deferred VBI and in a DLI (where it only feeds POKEY's sound), at the delivery's
@@ -202,7 +239,7 @@ extern "C" uint8_t rt_clock_random(uint32_t a5, uint32_t d6)
     randomRead();
     if (g_inVbi || g_inDli)
         return randomHandler();
-    return clockRandom(guestTime(a5, (uint16_t)d6));
+    return clockRandom(guestAt(a5 - (uint16_t)d6, g_k16));
 }
 
 // A cached DLI's replay reads RANDOM as its handler's run would now (docs/runtime.md, "The
@@ -244,7 +281,7 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
         presentPmVbi(reg, value);
         return;
     }
-    uint16_t f = framePhase(guestTime(a5, 0).cyc);
+    uint16_t f = framePhase(guestAt(a5, g_k16).cyc);
     uint16_t line = lineOfPhase(f);
     presentPmWrite(line, f - line * kLine, reg, value);
 }
@@ -253,7 +290,7 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
 // a5 as rt_present_pm's, with the VBI masked; the interrupts' only latch.
 extern "C" void rt_present_col(uint32_t a5, uint32_t regval)
 {
-    uint16_t f = framePhase(guestTime(a5, 0).cyc);
+    uint16_t f = framePhase(guestAt(a5, g_k16).cyc);
     uint16_t line = lineOfPhase(f);
     presentColWrite(line, f - line * kLine, (uint8_t)(regval >> 8), (uint8_t)regval);
 }
@@ -280,8 +317,21 @@ static void frameLine(GuestTime t, int& line, int& cycle)
 
 void clockLine(uint32_t a5, uint16_t d6, int& line, int& cycle)
 {
-    frameLine(guestTime(a5, d6), line, cycle);
+    frameLine(guestAt(a5 - d6, g_k16), line, cycle);
 }
+
+// The existing rounded-up next-line threshold with the alley row's normal multiplier.
+struct AlleyLineCounts {
+    uint8_t count[kLine];
+    constexpr AlleyLineCounts() : count{} {
+        const uint16_t divisor = (uint16_t)(kKAlley >> 4);
+        for (unsigned cycle = 0; cycle < kLine; cycle++)
+            count[cycle] = (uint8_t)(((kLine - cycle) * 4096 + divisor - 1) / divisor);
+    }
+};
+constexpr AlleyLineCounts kAlleyLineCounts;
+static_assert(kLine * 4096 <= 255u * (kKAlley >> 4) && kAlleyLineCounts.count[kLine - 1] > 0,
+              "alley line thresholds fit in a byte");
 
 // rt_pm_store's slow path: a store into PM memory ($A300-$A7FF) at a5 (its block's end, as an
 // HPOS write's) when a5 has reached rt_coll_next, or into a row ANTIC has fetched this frame.
@@ -293,12 +343,17 @@ extern "C" void rt_collide_store(uint32_t a5, uint32_t addr)
         rt_stop_service("a store into PM memory in an interrupt handler (the collision model)");
     if (a5 >= rt_coll_next) {
         int line, cycle;
-        frameLine(guestTime(a5, 0), line, cycle);
+        uint32_t k16 = g_k16;
+        frameLine(guestAt(a5, k16), line, cycle);
         collideAt(line);
-        uint16_t k = (uint16_t)(g_k16 >> 4);
-        uint32_t n = mul16((uint16_t)(kLine - cycle), 4096);
-        uint16_t c = div16(n + k - 1, k);
-        rt_coll_next = a5 + (c ? c : 1);
+        if (k16 == kKAlley)
+            rt_coll_next = a5 + kAlleyLineCounts.count[cycle];
+        else {
+            uint16_t k = (uint16_t)(k16 >> 4);
+            uint32_t n = mul16((uint16_t)(kLine - cycle), 4096);
+            uint16_t c = div16(n + k - 1, k);
+            rt_coll_next = a5 + (c ? c : 1);
+        }
     }
     collideKeep((uint16_t)addr);
 }
@@ -310,7 +365,7 @@ extern "C" uint8_t rt_collide_read(uint32_t reg, uint32_t a5, uint32_t d6)
     if (g_inVbi || g_inDli)
         rt_stop_service("a collision register read in an interrupt handler");
     int line, cycle;
-    frameLine(guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
+    frameLine(guestAt(a5 - (uint16_t)(d6 + 4), g_k16), line, cycle);
     const char* why;
     uint8_t v = collideRead((uint8_t)reg, line, cycle, why);
     if (why)
@@ -323,7 +378,7 @@ extern "C" void rt_collide_clear(uint32_t a5, uint32_t d6)
     if (g_inVbi || g_inDli)
         rt_stop_service("HITCLR written in an interrupt handler");
     int line, cycle;
-    frameLine(guestTime(a5, (uint16_t)(d6 + 4)), line, cycle);
+    frameLine(guestAt(a5 - (uint16_t)(d6 + 4), g_k16), line, cycle);
     collideClear(line, cycle);
 }
 
@@ -424,6 +479,12 @@ uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
     return (uint32_t)last << 8 | (lineOfPhase((uint16_t)endPhase) >> 1);
 }
 
+__attribute__((noinline)) uint32_t alleyOtherTurn(uint32_t count, uint32_t turn,
+                                                 uint32_t k16, uint16_t last)
+{
+    return alleyTurn<false>(guestAt(count, k16), timeScale((int32_t)turn, k16), last);
+}
+
 }  // namespace
 
 // pace_alley (translator/hle.py): the VCOUNT read at `a5 - d6`, X turns left counting this one
@@ -432,10 +493,12 @@ uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
 extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_t turn)
 {
     uint16_t last = (uint8_t)(x - 1);
-    GuestTime t = guestTime(a5, (uint16_t)d6);
-    uint32_t result = turn == kAlleyTurn && g_k16 == kKAlley
-                          ? alleyTurn<true>(t, {kAlleyStride >> 16, (uint16_t)kAlleyStride}, last)
-                          : alleyTurn<false>(t, timeScale((int32_t)turn, g_k16), last);
+    uint32_t k16 = g_k16;
+    uint32_t count = a5 - (uint16_t)d6;
+    uint32_t result = turn == kAlleyTurn && k16 == kKAlley
+                          ? alleyTurn<true>(guestAt(count, kKAlley),
+                                            {kAlleyStride >> 16, (uint16_t)kAlleyStride}, last)
+                          : alleyOtherTurn(count, turn, k16, last);
     if ((result >> 8) == last)
         rt_passes[0]++;
     if ((uint8_t)result == kAlleyVcount)

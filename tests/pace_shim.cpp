@@ -127,6 +127,12 @@ void pace_scale(int32_t c, uint32_t k16, uint32_t* out)
     out[0] = t.cyc;
     out[1] = t.frac;
 }
+void pace_guest_time(uint32_t a5, uint16_t d6, uint32_t* out)
+{
+    GuestTime t = guestTime(a5, d6);
+    out[0] = t.cyc;
+    out[1] = t.frac;
+}
 // rt_present_pm (an HPOS or SIZE write) in main code, the deferred VBI or a DLI: what it gave
 // the presenter: 1 presentPmWrite or 2 presentPmVbi, then its arguments (0: none, a DLI's)
 void pace_pm(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, int* out)

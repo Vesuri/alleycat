@@ -112,7 +112,7 @@ A500's own checks and speed are item 25's.
       one verified change per commit and compare each optimization with its parent on
       the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
-      7. **Restore alley speed.** The PAL A500 setup in FS-UAE takes 1,075 fields (21.50 s)
+      7. **Restore alley speed.** The PAL A500 setup in FS-UAE takes 996 fields (19.92 s)
          from the first alley list to the cat visibly reaching centre. The original completes
          the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL
          fields for the automatic walk-in and at least 95% of the reference pass rate on the
@@ -122,20 +122,19 @@ A500's own checks and speed are item 25's.
          [Picture reuse](design.md#reusing-the-picture-after-pm-only-changes),
          [DLI replay](design.md#retaining-dli-records),
          [Collision scans](design.md#reusing-collision-rows),
-         and [Changed pictures](design.md#making-changed-pictures-cheaper).
+         [Changed pictures](design.md#making-changed-pictures-cheaper),
+         and [Guest passes](design.md#reducing-the-cost-of-guest-passes).
 
-         5. **Fit the guest passes in the time saved.** The walk-in needs about 21.4
-            passes per field at reference speed. At 142,100 cycles per field, that leaves
-            about 6,630 cycles a pass if the guest gets the entire field. The keys model
-            prices a pass at 12,348 cycles before per-field work. Measure the translated
-            path, pacing and `$66BA`, keeps, PM stores, position writes and collision reads
-            on matched input. Reduce the hot paths in the translator and runtime, preserving
-            the original timing and the `$66BA` call path.
          6. **Close the budget against the reference.** Measure the work per pass and
             the unchanged, changed and startup field costs separately. Price them at the
             original's counts, including work the overloaded run missed. A working split
             for the automatic walk-in is about 35,000 cycles of field work and 4,800 per
             pass. Rebalance it using the measured mixes and check the longest fields.
+            The keys model currently prices a pass at 9,768 cycles. The walk-in needs
+            about 21.4 passes per field, leaving about 6,630 cycles per pass even with
+            the entire field available. Reduce the remaining per-pass work as well as
+            the field work. The reference-weighted translated path spends the most at
+            the patched PM stores and the indexed reads that feed them.
             Include the keys startup walk and conversion and the full Copper emissions
             that still span fields. Measure the guest time left after nested VBI service
             and recover the full walk-in speed.

@@ -1067,17 +1067,21 @@ def compare(a: Path, b: Path) -> int:
             print(" ", "before" if meta is ma else "after")
             for ln in progress(red, meta):
                 print(ln)
-        print("  inclusive cycles per call (before, after)")
-        for symbol in ("rt_clock_alley", "rt_dli_run", "_Z12presentBuildi", "_Z14presentConvertv"):
+        print("  cycles per call excluding preempting interrupts (before, after)")
+        executions = execution_cycles(ra), execution_cycles(rb)
+        for symbol in ("rt_clock_alley", "g_66BA", "rt_dli_run", "_Z12presentBuildi", "_Z14presentConvertv"):
             results = []
-            for meta, red in ((ma, ra), (mb, rb)):
+            for meta, red, cycles in ((ma, ra, executions[0]), (mb, rb, executions[1])):
                 pc = next((p + meta["base"] for p, nm, _ in meta["syms"] if nm == symbol), None)
                 count = red.counts.get(pc, 0)
-                results.append(f"{red.inclusive()[pc] / count:,.0f} ({count} calls)" if count else "unreached")
+                results.append(f"{cycles[pc] / count:,.0f} ({count} calls)" if count else "unreached")
             print(f"    {symbol:22} {results[0]:>20} {results[1]:>20}")
         if hasattr(ra, "nat") and hasattr(rb, "nat"):
             rates = [completed_alley_passes(p) for p in (a, b)]
             if all(rates):
+                main = [counts.get("main", 0) / (fields * rate)
+                        for counts, fields, rate in ((ba, na, rates[0]), (bb, nb, rates[1]))]
+                print(f"  translated main code per completed pass: {main[0]:,.0f} vs {main[1]:,.0f} cycles")
                 calls = [main_calls(p, alley_pacing=True)[1] for p in (a, b)]
                 print("  main code calls per completed pass × cycles per call (before, after)")
                 for name in (*ALLEY_PACING, "rt_keep", "rt_pm_store", "pokey_r_random",
