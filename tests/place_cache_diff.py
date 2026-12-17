@@ -86,6 +86,8 @@ PLANTS = {
     "frame-order": ("|| d->first < end)", ")"),
     "frame-steps": ("if (*now++ != *was++)", "if (*now++ != *was++ && false)"),
     "frame-span": ("(int16_t)(end - lo); --i >= 0;)", "(int16_t)(end - lo); --i > 0;)"),
+    "refresh-range": ("f.grouped ? f.firstBand[pastChanged] : f.nout",
+                      "f.grouped ? f.firstBand[pastChanged] - (f.firstBand[pastChanged] > first) : f.nout"),
 }
 # Both exact reuse and reuse of timing alone rely on these keys and the DMA state.
 SITES = dict.fromkeys(("walk", "first", "x0", "entry"), 3)
@@ -334,6 +336,9 @@ def main(argv=None) -> int:
                     if got[0]:
                         n["stops"] += 1
                     if got != want:
+                        if a.expect_fail:
+                            print(f"place-cache: ok, the plant {a.plant} fails (scenario {sc} {op})")
+                            return 0
                         n["bad"] += 1
                         if len(bad) < 6:
                             bad.append(f"scenario {sc} {op}: cached {got[0] or len(got[1]) // 3} "
@@ -350,9 +355,6 @@ def main(argv=None) -> int:
     if not (kept > 0 and placed > 0 and frames > 0) and not a.expect_fail:
         print("place-cache: the cached build did not keep, place and leave frames' bands")
     if a.expect_fail:
-        if n["bad"]:
-            print(f"place-cache: ok, the plant {a.plant} fails ({n['bad']} frames differ; {summary})")
-            return 0
         print(f"place-cache: FAIL the plant {a.plant} passed ({summary})")
         return 1
     print(f"place-cache: {'ok' if ok else 'FAIL'} ({summary})")

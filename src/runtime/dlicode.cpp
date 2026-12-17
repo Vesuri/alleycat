@@ -73,6 +73,9 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
         p = miss(p, out, 0x62);         // bhi
         p = l(p, 0x06690000 | (uint16_t)ns);                    // addi.w #ns,nsteps(a1)
         p = w(p, kDliCodeNsteps);
+        p = l(p, 0x4A016600);           // tst.b d1; bne.w steps already in place
+        uint8_t* keep = p;
+        p = w(p, 0);
         p = l(p, 0x3002D040);           // move.w d2,d0; add.w d0,d0
         p = l(p, 0xD04045E9);           // add.w d0,d0; lea step(a1),a2
         p = l(p, (uint32_t)kDliCodeStep << 16 | 0xD4C0);       // adda.w d0,a2
@@ -80,6 +83,7 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
             p = w(p, 0x24FC);           // move.l #step,(a2)+
             p = l(p, step[k]);
         }
+        w(keep, (uint16_t)(p - keep));
     }
     for (int j = 0; j < nw; j++) {
         uint8_t r = write[2 * j], v = write[2 * j + 1];
@@ -118,10 +122,13 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
     p = w(p, 0x6200);                   // bhi.w overflow
     uint8_t* overflow = p;
     p = w(p, 0);
-    p = l(p, 0x45E90000 | kDliCodeNoted); // lea noted(a1),a2
-    p = l(p, 0xD040D4C0);               // add.w d0,d0; adda.w d0,a2
     p = l(p, 0x06290000 | (uint16_t)nn); // addi.b #nn,nnoted(a1)
     p = w(p, kDliCodeNnoted);
+    p = l(p, 0x4A016600);               // tst.b d1; bne.w indexes already in place
+    uint8_t* keep = p;
+    p = w(p, 0);
+    p = l(p, 0x45E90000 | kDliCodeNoted); // lea noted(a1),a2
+    p = l(p, 0xD040D4C0);               // add.w d0,d0; adda.w d0,a2
     p = w(p, 0x3002);                   // move.w d2,d0 (the first appended step)
     int prior = 0;
     for (int k = 0; k < nn; k++) {
@@ -133,6 +140,7 @@ int dliCode(uint8_t* out, int max, const uint32_t* rp, const uint8_t* rv, int nr
         p = w(p, 0x34C0);               // move.w d0,(a2)+
         prior = noted[k];
     }
+    w(keep, (uint16_t)(p - keep));
     p = l(p, 0x70FF4E75);               // moveq #-1,d0; rts
     w(overflow, (uint16_t)(p - overflow));
     p = l(p, 0x70014E75);               // moveq #1,d0; rts: caller handles overflow

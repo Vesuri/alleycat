@@ -56,14 +56,14 @@ CODE, STACK = 0x1000, 0x1F000
 # the cells and tables rt_dli_run reads (tests/dli_run_diff.py): rt_guest and rt_present_cur hold
 # GUEST and PI; the counters; dlieval.cpp's rt_dli_state and rt_dli_cache
 P_GUEST, P_CUR, C_REPLAYED, C_EVALUATED, STATE, CACHE = 0x25000, 0x25004, 0x25008, 0x2500C, 0x25100, 0x40000
-ENCODE, MAP = 0x25010, 0x51000      # rt_dli_encode's stub (an rts); the memory mapped
+ENCODE, MAP = 0x25010, 0x52000      # rt_dli_encode's stub (an rts); the memory mapped
 RANDOM = 0x25014                    # rt_dli_random's stub (an rts)
 # present.cpp's PresentInput and dlieval.cpp's CacheEntry (their static_asserts hold the offsets)
 SIZE = 0x1C6C + 2 * 255
 GUARD = 256                 # bytes after the input, compared too: nothing else written
 O_REGS, O_STEP, O_NSTEPS, O_AT = 0x50, 0x160, 0x1960, 0x1962
 O_NNOTED, O_NOTEDOVER, O_NOTED, NOTED, STEPS = 0x1C6A, 0x1C6B, 0x1C6C, 255, 1536
-E_SIZE, E_CODEMAX, E_LATER = 2174, 1610, 14
+E_SIZE, E_CODEMAX, E_LATER = 2186, 1622, 14
 E_NREADS, E_NSTORES, E_NSTEPS, E_NWRITES, E_NNOTED, E_AT = 4, 5, 6, 7, 8, 10
 E_RP, E_RV, E_SP, E_SV, E_STEP, E_WRITE, E_NOTED, E_CODE = 12, 140, 172, 204, 212, 404, 500, 548
 E_SK = E_CODE + E_CODEMAX

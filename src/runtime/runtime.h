@@ -449,6 +449,7 @@ const int kPresentPokeLimit = 32;  // translator/emit.py bounds each generated s
 struct PresentDli {
     uint16_t first, n;
     uint8_t x0;
+    uint8_t notedFirst;         // first collision index, for replay into the same buffer
 };
 struct PresentDliIdentity {
     uint32_t timing, record;   // zero when the replay cache cannot identify the steps
@@ -492,6 +493,7 @@ struct PresentInput {
     int16_t colAt[kPresentColRegs];
     PresentColWrite col[kPresentColWrites];
     PresentDliIdentity dliIdentity[kPresentMaxDli];
+    uint8_t keptDlis;           // number of completed descriptors at the buffer's last restart
 };
 extern PresentInput g_presentIn[2];
 // The frame being collected's input: entries.s's dli_record appends its steps there, at the

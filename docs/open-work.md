@@ -112,22 +112,16 @@ A500's own checks and speed are item 25's.
       one verified change per commit and compare each optimization with its parent on
       the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
-      7. **Restore alley speed.** The PAL A500 setup in FS-UAE took 1,114 fields (22.28 s)
+      7. **Restore alley speed.** The PAL A500 setup in FS-UAE took 1,099 fields (21.98 s)
          from the first alley list to the cat visibly reaching centre. The original completes
          the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL
          fields for the automatic walk-in and at least 95% of the reference pass rate on the
          keys tape as the working speed checkpoint. Step 8 still requires 50 complete,
-         current pictures per second. The new build reused the picture throughout the
+         current pictures per second. Picture reuse avoided publication throughout the
          50-field automatic walk-in trace, where the parent published 22 lists.
-         [Measurements](design.md#reusing-the-picture-after-pm-only-changes)
+         [Picture reuse](design.md#reusing-the-picture-after-pm-only-changes) and
+         [DLI replay](design.md#retaining-dli-records)
 
-         2. **Cut the DLI cost in every field.** Price the alley's `$76E3` warm replays,
-            their record copies, and `placeDlis` by matched DLI index and step count.
-            Reuse the placed bands and value sources when the entry latch, timed path and
-            saved dependencies agree. When the same display record can be reused, apply
-            the handler's guest stores and latch effects without copying that record
-            again. Cover keep-set changes, collision-register writes, timing and cache
-            misses with the existing differential and sabotage checks.
          3. **Cut the collision cost in every field.** Time `collideFrame`, its PM scan
             and walk, and the work charged to collision reads and HITCLR. Use the scan's
             existing occupancy and reuse machinery to avoid rescanning unchanged inputs.
@@ -137,8 +131,7 @@ A500's own checks and speed are item 25's.
          4. **Make genuinely changed pictures meet their deadline.** Update the sprite
             words and Copper value slots that changed. Keep sprite placement and the Copper
             layout while their effective inputs hold. In the long walk-in and first-bin
-            windows, `buildCopper` averaged 128,565 and 113,631 cycles per recoloured build
-            on the current build. More of the remaining pictures emit a full list.
+            windows, `buildCopper` averaged 73,608 and 48,875 cycles per recoloured build.
             Price the template match, palette patch and full emission separately. Trace
             the longest VERTB-masked builds and the keys startup conversion stall. Where
             the deadline still fails, shorten the masked section by preparing work from a
@@ -147,7 +140,7 @@ A500's own checks and speed are item 25's.
          5. **Fit the guest passes in the time saved.** The walk-in needs about 21.4
             passes per field at reference speed. At 142,100 cycles per field, that leaves
             about 6,630 cycles a pass if the guest gets the entire field. The keys model
-            prices a pass at 10,084 cycles before per-field work. Measure the translated
+            prices a pass at 10,934 cycles before per-field work. Measure the translated
             path, pacing and `$66BA`, keeps, PM stores, position writes and collision reads
             on matched input. Reduce the hot paths in the translator and runtime, preserving
             the original timing and the `$66BA` call path.

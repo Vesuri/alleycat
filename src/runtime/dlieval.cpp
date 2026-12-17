@@ -97,7 +97,7 @@ struct CacheEntry {
 static_assert(offsetof(CacheEntry, nreads) == 4 && offsetof(CacheEntry, nnoted) == 8 &&
                   offsetof(CacheEntry, rp) == 12 && offsetof(CacheEntry, rv) == 140 &&
                   offsetof(CacheEntry, noted) == 500 && offsetof(CacheEntry, code) == 548 &&
-                  offsetof(CacheEntry, identity) == 2166,
+                  offsetof(CacheEntry, identity) == 2178,
               "rt_dli_replay's offsets (entries.s CE_*)");
 static_assert(offsetof(PresentInput, regs) == kDliCodeRegs &&
                   offsetof(PresentInput, step) == kDliCodeStep &&
@@ -126,7 +126,7 @@ static_assert(offsetof(DliState, n) == 1 && offsetof(DliState, handler) == 2 &&
                   offsetof(DliState, label) == 4 && offsetof(DliState, bound) == 8 &&
                   offsetof(DliState, line) == 10,
               "rt_dli_run's offsets (entries.s DR_*)");
-static_assert(sizeof(CacheEntry) == 2174, "rt_dli_run's CE_SIZE");
+static_assert(sizeof(CacheEntry) == 2186, "rt_dli_run's CE_SIZE");
 extern "C" {
 DliState rt_dli_state = {};
 CacheEntry rt_dli_cache[kPresentMaxDli];
@@ -182,6 +182,7 @@ __attribute__((noinline)) void runPokes(PresentInput& in, int line, int cycle)
         PresentDli& next = in.dli[in.dlis];
         next.first = nsteps;
         next.x0 = kPresentDliX0;
+        next.notedFirst = in.nnoted;
         in.dliIdentity[in.dlis] = {};
         keepSwapTo(st.line[st.next++]);
     }

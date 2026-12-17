@@ -531,14 +531,16 @@ the entry's replays it (entries.s's REPLAY, in `rt_dli_replay` and
 not fit, with nothing changed. If the collision indexes would overflow, REPLAY appends the
 prefix that fits and sets the overflow flag so the walk can use the full steps. At a replay
 miss the DLI runs and its log and steps replace the entry. A run whose steps do not fit
-leaves no entry. The entries take
-69 KB (32 of 2,166 bytes: the code of the most a run can log and append, and each store's
-kind). The DLIs due at an access replay in one loop in entries.s
+leaves no entry. The 32 entries occupy 69,952 bytes. The DLIs due at an access replay in one
+loop in entries.s
 (`rt_dli_run`, before `dliEvalTo`'s own): it checks once, at the first due DLI, what no replay
 changes (the bound, the top taken, the jump registers against the input's, the label), and per
 DLI its line (a byte compare with the last line due), NMIEN, VDSLST (a word compare), the room
-and the entry's handler; the first that fails leaves the
-rest to `dliEvalTo`. The report's `replayed` counts the replays. Built with
+and the entry's handler. A complete descriptor in the same input buffer can retain its
+steps and collision indexes when its record identity and both starting offsets match.
+The read, capacity and latch checks still govern admission, and the generated code still
+applies the stores. A miss leaves the remaining work to `dliEvalTo`. The report's `replayed`
+counts the replays. Built with
 `make DLI_CACHE=-DDLI_CACHE_CHECK` (after removing `obj/dlieval.o`, `obj/dlicode.o`,
 `obj/entries.o` and `obj/main.o`), every replay is undone and checked against the handler's run from the same state:
 the steps, the noted steps, PresentInput.at, the latch, the input's registers and the stores.
@@ -552,13 +554,10 @@ were checked, none differed, and the plant made 3,352 of 3,352 differ. The
 check build on the `a1200-030` setup compared 4,228 replays between play and pause with no
 differences. The timing plant differed on all 4,206 replays in its run.
 
-MEASURED in 20 PAL A500 fields at play+60, 414 warm `$76E3` replays paired by index and step
-count took 695.6 cycles each on the parent build and 640.3 on the current build. Each window
-had two batched misses (196 and 193 cycles each), two handler evaluations (5,110 and 5,046
-cycles each) and two hits that encoded their entries (6,024 and 6,617 cycles each). The full
-DLI surface, including misses and encoding, used 43,635 and 40,156 cycles per field, with
-453 and 418 DLIs respectively. DERIVED at the observed mixes, that corresponds to about
-48,200 and 48,000 cycles per 25 DLIs. The two windows dropped eight presentations each.
+MEASURED in 20 PAL A500 fields at play+60, 466 warm `$76E3` replays paired by DLI index and
+step count took 725.3 and 630.5 cycles per replay, including the frame-buffer slot checks.
+The DLI surface used 50,976 and 47,467 cycles per field. The parent evaluated 494 DLIs,
+all cache hits. The current build evaluated 468, with two misses. [Alley profiles](design.md#retaining-dli-records)
 
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
 the copper list requests one at its scanline, and `rt_level3` runs `rt_dli_service`. When NMIEN
@@ -868,7 +867,10 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   registers, placed DLI writes or main code's colour writes, including both sources for mode
   2's mixed colour. Equal values still have slots, so their next change can use the same list.
   `placeDlis` can keep a replayed DLI's source slots when its timing identity matches, and
-  keep the values when its record identity matches too. For the same source slots and main
+  keep the values when its record identity matches too. When each DLI's bands are adjacent
+  in DLI order, a value refresh starts at the first changed record's bands and ends after
+  the last changed record's bands. Interleaved bands use the merged source list in full.
+  For the same source slots and main
   code write lines and registers, `splitBands` keeps the colour merge and updates the sprite
   values from their saved indexes. SPRxPOS and BPLCON1 have slots at their respective moves.
   Plane pointers are fixed for a buffer while its own-plane layout holds. `splitBands` also feeds

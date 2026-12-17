@@ -7,7 +7,8 @@
 // stdint.h for the host (-include)
 
 // The code, called at its byte 4 (its miss before it) with a0 rt_chip_latch, a1 the
-// PresentInput and d2 its steps (nsteps):
+// PresentInput, d2 its steps (nsteps), and d1.b nonzero when the steps and collision indexes
+// already occupy their slots in that input buffer:
 //  - each read compared with its byte (cmpi.b #v,addr), then the steps' room (the input's steps
 //    and the entry's at most kDliCodeSteps); a miss returns d0 0 and Z set, nothing changed;
 //  - else the steps appended after the input's (move.l #step,(a2)+) and its nsteps set, each
@@ -34,8 +35,8 @@ const uint8_t kDliRandomAlone = 1, kDliRandomAnd = 2, kDliRandomOr = 3, kDliRand
 // nw final register bytes and nn collision indexes.
 constexpr int dliCodeBytes(int nr, int nst, int nrs, int ns, int nw, int nn)
 {
-    return 4 + 12 * nr + (ns ? 26 + 6 * ns : 0) + 10 * nw + 6 + 8 * nst + 24 * nrs +
-           (nn ? 34 + 6 * nn : 0) + 4;
+    return 4 + 12 * nr + (ns ? 32 + 6 * ns : 0) + 10 * nw + 6 + 8 * nst + 24 * nrs +
+           (nn ? 40 + 6 * nn : 0) + 4;
 }
 
 // The code of an entry not yet written (dlieval.cpp's fill), 14 bytes: the miss, then at its

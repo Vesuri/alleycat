@@ -504,15 +504,16 @@ def alley_marks(elf, by, base):
         if not pcs or (event == "publish" and len(pcs) != 1):
             raise ValueError(f"{symbol}: cannot locate {event} in {elf.name}")
         marks.update({f"{event}{i}": base + pc for i, pc in enumerate(pcs)})
-    # The batched path has one call to the cache, its miss branch, and the increment
-    # that closes the successful record. The return's d0 is the step count there.
+    # Price the whole append, including the slot checks before the cache call. Its miss
+    # branch and the increment that closes a successful record identify the outcomes.
     insns = subprocess.check_output([OBJDUMP, "-d", "--disassemble=rt_dli_run", str(elf)], text=True)
-    call = re.search(r"^\s*([0-9a-f]+):[^\n]+\bjsr\s+\d+\(a6\)\s*\n"
+    start = re.search(r"^\s*([0-9a-f]+):[^\n]+\bmove\.w\s+6496\(a1\),d2\s*$", insns, re.M)
+    call = re.search(r"^\s*[0-9a-f]+:[^\n]+\bjsr\s+\d+\(a6\)\s*\n"
                      r"[^\n]+\bbeq\.w\s+([0-9a-f]+)\s", insns, re.M)
     hit = re.search(r"^\s*([0-9a-f]+):[^\n]+\baddq\.b\s+#1,d3\s*$", insns, re.M)
-    if not call or not hit:
+    if not start or not call or not hit:
         raise ValueError(f"rt_dli_run: cannot locate replay outcomes in {elf.name}")
-    marks.update(replay_start=base + int(call[1], 16), replay_miss=base + int(call[2], 16),
+    marks.update(replay_start=base + int(start[1], 16), replay_miss=base + int(call[1], 16),
                  replay_hit=base + int(hit[1], 16), replay_encode=base + by["rt_dli_encode"])
     return marks
 
@@ -790,6 +791,7 @@ def drive(scene: str, out: Path) -> int:
             if not rows or not sum(r["passes"] for r in rows):
                 raise ValueError("the alley capture contains no main-loop passes")
             meta["alley_counters"] = counts
+            meta["replay_scope"] = "append"
         elif scene == "title":
             meta["title_counters"] = counts
         t.quit(run)
@@ -1042,6 +1044,9 @@ def compare(a: Path, b: Path) -> int:
                 print(f"    {turns:3} turns, {'hit $41' if hit else 'no hit ':7}  "
                       f"{c0 / n0:>9,.1f} ({n0} calls), {c1 / n1:>9,.1f} ({n1} calls)")
         before, after = (getattr(r, "replay_samples", {}) for r in (ra, rb))
+        if before and after and ma.get("replay_scope") != mb.get("replay_scope"):
+            print("  $76E3 replay comparison needs captures with the same measurement scope")
+            return 0
         # Match warm hits by DLI index and step count, weighting each shape equally in both runs.
         calls, ca, cb = 0, 0.0, 0.0
         for key in before.keys() & after.keys():

@@ -112,9 +112,11 @@ static_assert(offsetof(PresentInput, nnoted) == 0x1C6A, "PI_NNOTED");
 static_assert(offsetof(PresentInput, notedOver) == 0x1C6B, "PI_NOTEDOVER");
 static_assert(offsetof(PresentInput, dliIdentity) == 0x2480 && sizeof(PresentDliIdentity) == 8 &&
                   offsetof(PresentDliIdentity, record) == 4, "PI_DLI_ID");
+static_assert(offsetof(PresentInput, keptDlis) == 0x2580, "PI_KEPTDLIS");
 static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 255, "PI_NOTED");
 static_assert(offsetof(PresentInput, dli) == 0xA0 && sizeof(PresentDli) == 6 &&
-                  offsetof(PresentDli, n) == 2 && offsetof(PresentDli, x0) == 4,
+                  offsetof(PresentDli, n) == 2 && offsetof(PresentDli, x0) == 4 &&
+                  offsetof(PresentDli, notedFirst) == 5,
               "PI_DLI");
 static_assert(offsetof(PresentInput, topTaken) == 0x1965, "PI_TOPTAKEN");
 static_assert(offsetof(PresentInput, shown) == 0x1969, "PI_SHOWN");
@@ -565,8 +567,10 @@ struct PlaceFrame {
     uint16_t walk, nout;                             // walk 0: no call, or one that stopped
     uint8_t ndli, dmactl, hscrol;
     bool tagged;                                    // compare tagged records by identity
+    bool grouped;                                   // bands of each DLI are adjacent, in DLI order
     PresentDli dli[kPresentMaxDli];
     uint32_t record[kPresentMaxDli];                 // a tagged record's raw values may be stale
+    uint16_t firstBand[kPresentMaxDli + 1];          // only when grouped, including the end
     uint16_t source[kMaxBands];                      // the last frame's placed writes, in order
 };
 struct PlaceCache {
@@ -576,7 +580,7 @@ struct PlaceCache {
     Band band[kPresentDliSteps];                     // a DLI's bands, from its first step's index
     uint16_t source[kPresentDliSteps];                // step index within the DLI, for each band
 };
-PlaceCache s_place[2];
+PlaceCache s_picturePlace, s_collisionPlace;
 uint16_t s_walk = 1;        // s_ir, s_fetched and s_dliAt's generation: a walk sets them anew
 
 uint16_t pokeEnd(const PresentStep& st)
@@ -743,6 +747,7 @@ bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmac
     if (f.walk != s_walk || f.ndli != ndli || f.dmactl != dmactl || f.hscrol != hscrol)
         return false;
     uint16_t end = 0;
+    int firstChanged = ndli, pastChanged = 0;
     for (int k = 0; k < ndli; k++) {
         const PresentDli& d = in.dli[k];
         DliPlaced& c = pc.dli[k];
@@ -766,13 +771,22 @@ bool refreshFrame(PlaceCache& pc, const PresentInput& in, int ndli, uint8_t dmac
             }
             c.timing = id.timing;
         }
-        f.record[k] = id.record;
+        if (!id.record || f.record[k] != id.record) {
+            if (firstChanged == ndli)
+                firstChanged = k;
+            pastChanged = k + 1;
+            f.record[k] = id.record;
+        }
         f.tagged |= id.record != 0;
         end = (uint16_t)(d.first + d.n);
         dmactl = c.dmactlOut;
         hscrol = c.hscrolOut;
     }
-    for (uint16_t i = 0; i < f.nout; i++) {
+    if (firstChanged == ndli)
+        return true;
+    uint16_t first = f.grouped ? f.firstBand[firstChanged] : 0;
+    uint16_t last = f.grouped ? f.firstBand[pastChanged] : f.nout;
+    for (uint16_t i = first; i < last; i++) {
         uint8_t value = in.step[f.source[i]].value;
         if (out[i].value == value)
             continue;
@@ -794,7 +808,7 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     nout = 0;
     if (in.stepOver)
         return "the presenter: more DLI steps in a frame than it holds";
-    PlaceCache& pc = s_place[out == s_cband ? 1 : 0];
+    PlaceCache& pc = out == s_cband ? s_collisionPlace : s_picturePlace;
     uint8_t dmactl = in.top[kDmactl], hscrol = (uint8_t)(in.top[kHscrol] & 15);
     int ndli = in.dlis < s_sigReq ? in.dlis : s_sigReq;
     if (ndli > kPresentMaxDli)
@@ -833,10 +847,12 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     }
     f.walk = 0;
     f.tagged = false;
+    f.grouped = true;
     f.ndli = (uint8_t)ndli;
     f.dmactl = dmactl;
     f.hscrol = hscrol;
     for (int k = 0; k < ndli; k++) {
+        f.firstBand[k] = nout;
         const PresentDli& d = in.dli[k];
         const PresentStep* st = in.step + d.first;
         int L = s_dliAt[k];
@@ -928,6 +944,7 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
             }
             continue;
         }
+        f.grouped = false;
         for (uint16_t i = 0; i < c.nb; i++) {               // among them, after its line's
             uint16_t j = nout++;
             while (j && out[j - 1].line > b[i].line) {
@@ -941,6 +958,7 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     }
     for (int k = 0; k < ndli; k++)
         f.dli[k] = in.dli[k];
+    f.firstBand[ndli] = nout;
     f.nout = nout;
     f.walk = s_walk;
     return 0;
@@ -2063,7 +2081,7 @@ void splitBands()
     Band* pm = s_pmBand;
     Band* col = s_colBand;
     uint16_t band = 0, write = offsetof(PresentInput, col) + offsetof(PresentColWrite, value);
-    const uint16_t* source = s_place[0].frame.source;
+    const uint16_t* source = s_picturePlace.frame.source;
     uint16_t nhp = 0, npm = 0, ncol = 0, nmain = 0;
     for (const Band* b = s_band, *e = s_band + s_nband;; b++, band++) {
         for (; w < we && (b == e || w->line < b->line); w++) {
@@ -3657,6 +3675,7 @@ void presentDliBegin(uint8_t x0)
     d.first = c.nsteps;
     d.n = 0;
     d.x0 = x0;
+    d.notedFirst = c.nnoted;
     c.at = 0;
     // most DLIs find no register changed: the registers compared as words and longs first (the
     // latch and PresentInput.regs are even: entries.s, the 68000's words and longs)
@@ -3854,6 +3873,7 @@ void presentRestart()
 {
     PresentInput& c = presentCollecting();
     c.topTaken = 0;
+    c.keptDlis = c.dlis;
     c.dlis = 0;
     c.nsteps = 0;
     c.at = 0;

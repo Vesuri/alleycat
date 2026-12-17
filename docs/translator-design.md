@@ -990,6 +990,12 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      overflow. The timed steps are still all appended for the collision walk's overflow path.
      Each final register byte is loaded once and stored into both the latch and the input's
      registers. The ordered timed writes remain in the steps.
+     The batched path can retain a DLI's bytes in a reused input buffer. At restart the
+     buffer remembers how many complete descriptors it held. At replay the same descriptor
+     slot must have the current record identity and the same starting step and collision
+     index offsets. Appends before those offsets cannot have overwritten the retained bytes.
+     The replay still checks the kept reads and capacity, advances both counts and applies
+     all latch and guest stores. Collision index overflow keeps the ordinary append path.
    - **Why it is exact.** At `rt_dli_eval_call` the handler's registers, flags, D, I and `a5`
      are constants, so its path, its stores, its timed writes and their counts are a function of
      the bytes it reads. A read of a byte the handler stored earlier reads that store, itself
@@ -1024,6 +1030,8 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    them only for an entire DLI without a jump prefix. With the same walk, step slots, first
    cycle and entry DMACTL and HSCROL, a timing match reuses the source slots. A frame whose
    records all match also keeps the placed values. Untagged records use the step comparisons.
+   When the placed bands are grouped by DLI, a value refresh visits the source slots from the
+   first changed record's bands to the last's. Interleaved bands retain the full merge.
    A placed write retains its source even if another write uses the same line and register.
    The Copper program keeps the merge of DLI bands and main-code writes while their source
    slots, lines and registers match. Sprite values can update without changing that merge.

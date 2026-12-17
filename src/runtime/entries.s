@@ -1023,8 +1023,9 @@ PI_NNOTED	equ	$1c6a
 PI_NOTEDOVER	equ	$1c6b
 PI_NOTED	equ	$1c6c
 PI_NOTEDMAX	equ	255
-PI_DLI		equ	$a0		; PresentDli: first.w, n.w, x0.b (6 bytes)
+PI_DLI		equ	$a0		; PresentDli: first.w, n.w, x0.b, notedFirst.b
 PI_DLI_ID	equ	$2480		; timing.l, record.l per DLI
+PI_KEPTDLIS	equ	$2580
 PI_TOPTAKEN	equ	$1965
 PI_SHOWN	equ	$1969
 PI_X0		equ	32		; kPresentDliX0
@@ -1140,10 +1141,11 @@ CE_RP		equ	12
 CE_RV		equ	140
 CE_NOTED	equ	500
 CE_CODE		equ	548+4		; the code's entry, after its miss (dlicode.h)
-CE_TIMING	equ	2166
-CE_RECORD	equ	2170
+CE_TIMING	equ	2178
+CE_RECORD	equ	2182
 ; The replay itself, expanded in rt_dli_replay and in rt_dli_run's loop: REPLAY E,MISS with the
-; entry in address register E, a0 rt_chip_latch, a1 the input and d2 its steps (PI_NSTEPS). The
+; entry in address register E, a0 rt_chip_latch, a1 the input, d2 its steps (PI_NSTEPS), and
+; d1.b nonzero if the record already occupies its slots in this buffer. The
 ; entry's code (dlicode.h) compares the reads and the room: on a miss REPLAY branches to MISS
 ; with nothing changed. Else the code has appended the steps, written the registers, set the
 ; cycles and made the stores. It appends the noted steps or returns positive for overflow, which
@@ -1180,6 +1182,7 @@ REPLAY	macro
 	sub.w	d0,d1			; the noted steps that fit
 	bne.s	.copy\@
 .restore\@:	movea.l	(a7)+,a3
+	moveq	#0,d1			; overflow uses the normal descriptor update
 .done\@:
 	endm
 rt_dli_replay:
@@ -1188,6 +1191,7 @@ rt_dli_replay:
 	movea.l	28(a7),a1		; c
 	lea	rt_chip_latch,a0
 	move.w	PI_NSTEPS(a1),d2
+	moveq	#0,d1
 	REPLAY	a4,.miss
 	moveq	#1,d0
 	movem.l	(a7)+,d2-d3/a2-a4
@@ -1240,7 +1244,7 @@ DR_HANDLER	equ	2
 DR_LABEL	equ	4
 DR_BOUND	equ	8
 DR_LINE		equ	10
-CE_SIZE		equ	2174
+CE_SIZE		equ	2186
 rt_dli_run:
 	movem.l	d2-d7/a2-a6,-(a7)
 	movem.l	48(a7),d6-d7		; line, cycle (after the return and 11 registers)
@@ -1299,15 +1303,29 @@ rt_dli_run:
 	; presentDliBegin: the DLI's first step and x0 (the rest of it at .miss, and the display
 	; shown at .out)
 	move.w	PI_NSTEPS(a1),d2
-	move.w	d2,(a4)
-	move.b	#PI_X0,4(a4)
+	cmp.b	PI_KEPTDLIS(a1),d3	; a descriptor left by this buffer's last use
+	bhs.w	.record
+	cmp.w	(a4),d2			; earlier appends end here
+	bne.w	.record
+	move.b	PI_NNOTED(a1),d0
+	cmp.b	5(a4),d0
+	bne.w	.record
+	move.l	CE_RECORD(a6),d0
+	beq.w	.record
+	cmp.l	4(a3),d0
+	bne.w	.record
+	st	d1			; the same record in the same step and index slots
+.replay:
 	REPLAY	a6,.miss		; a miss: dliEvalTo runs it
 	; rt_present_dli: the DLI's steps counted, one more DLI (PI_DLIS and the counters at .out)
 	move.w	PI_NSTEPS(a1),d0
 	sub.w	d2,d0
+	tst.b	d1
+	bne.s	.kept
 	move.w	d0,2(a4)
-	move.l	CE_TIMING(a6),(a3)+
-	move.l	CE_RECORD(a6),(a3)+
+	move.l	CE_TIMING(a6),(a3)
+	move.l	CE_RECORD(a6),4(a3)
+.kept:	addq.l	#8,a3
 	addq.b	#1,d3
 	addq.l	#6,a4
 .next:	addq.b	#1,d4
@@ -1346,6 +1364,12 @@ rt_dli_run:
 	move.l	DR_LABEL(a5),d5
 	beq.w	.out
 	bra.w	.ready
+.record:
+	moveq	#0,d1
+	move.w	d2,(a4)
+	move.b	#PI_X0,4(a4)
+	move.b	PI_NNOTED(a1),5(a4)
+	bra.w	.replay
 .miss:	clr.w	2(a4)			; presentDliBegin's: no steps, the input's cycles 0, the
 	clr.w	PI_AT(a1)		; display shown
 	move.b	#1,PI_SHOWN(a1)
