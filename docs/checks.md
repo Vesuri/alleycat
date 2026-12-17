@@ -22,6 +22,7 @@ runs the fewest checks that cover it, and each check once.
 | `tools/a500_steer.py` | `make test-route` |
 | `tools/a500_tape.py` | `make test-input`, `make test-route`, and `make test-amiga`'s tape runs (`amiga_play.sh`, `amiga_alley.sh`) |
 | `tools/a500_profile.py`, `tools/a500_profile.sh`, `tools/feasibility.py` | `python3 tests/alley_profile_check.py` and the affected profile scenes or feasibility controls |
+| `tools/a500_walk_in.py` | the automatic walk-in on `a500` and `a1200-fast`, with the A500's optional trace if changed ([Amiga build](amiga-build.md#profiles)) |
 | `src/platform/amiga/main.cpp`'s Workbench start or arguments | also `make test-release-installer` (its `icon` modes) |
 | `whdload/`, `tools/whdload_patches.py` | `make test-whdload`, `make release-check` |
 | `release/`, `tools/package_release.py`, `tools/check_release.py` | `make release-check` on a fresh archive; `make test-release-installer` for `release/Install` |

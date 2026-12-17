@@ -128,6 +128,23 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   `alley` and `alley-fence`, over 400 and 250 fields respectively. These diagnostics
   hold START for up to 70 VBIs and release it before measuring play. The input tests
   use their original START and fire taps.
+- **Automatic alley walk-in.** `tools/a500_walk_in.py` leaves the stick centred and times
+  the walk from the first Copper list with the alley's 25 DLI requests to sprite 0 at X
+  `$78` and the guest clearing its walk-in flag at `$990F`. It counts physical fields and
+  reads the guest position, pass and wait counts at field boundaries. After `make amiga`,
+  run from `amiga/` with `AMIGA_SETUP=a500` or `a1200-fast`.
+
+  ```sh
+  WINDOW=none AMIGA_SETUP=a500 WARP=1 DETERMINISTIC=1 JOY1_DEVICE=keyboard \
+    FSUAE_RUN=../tmp/walk-in/a500/run \
+    DRIVER='python3 -u ../tools/a500_walk_in.py ../tmp/walk-in/a500/walk.txt' \
+    ./diag_run.sh 300
+  ```
+
+  Use the unprofiled result for the timing comparison. Add `--profile FILE` to the driver
+  to collect one second of instruction and video trace starting 60 PAL fields after the
+  first alley list. The sprite position measures the walk-in endpoint. Full-picture
+  acceptance compares the scanout separately. [Measurements](design.md#automatic-alley-walk-in)
 - **The surfaces.** Each instruction's cycles go to the innermost function of its call stack (the
   stacks rebuilt by AmigaXDev's `amigaxdev.callprofile`) that a surface owns, by the runtime's
   names: the DLIs, the collisions and PM, the presenter, the OS VBI, the sound, the guest clock,

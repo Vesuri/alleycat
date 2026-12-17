@@ -196,3 +196,31 @@ cycles over 140 and 75 calls. The 4 and 9 full emissions averaged 174,688 and 17
 The short and first-bin runs completed fewer guest passes. Each capture's guest workload depends
 on how far that build advanced in game time. [Sprite costs](runtime.md#the-presenter)
 [Profile method](amiga-build.md#profiles)
+
+### Automatic alley walk-in
+
+The owner timed about 32 seconds on an A500 and one second on `a1200-fast`, from the
+first alley picture to the cat reaching the middle. MEASURED on `3491abd` in deterministic
+PAL FS-UAE, with the same executable and the stick centred. `tools/a500_walk_in.py`
+counts physical fields from the first alley Copper list. The guest completes the walk at
+X `$78` by clearing `$990F`. The sprite endpoint uses the active list's sprite 0 position.
+
+| Setup | Fields to sprite endpoint | Fields to guest endpoint | Passes at guest endpoint |
+|---|---:|---:|---:|
+| A500 | 1,453 (29.06 s) | 1,460 (29.20 s) | 1,200 |
+| A1200-fast | 80 (1.60 s) | 78 (1.56 s) | 1,200 |
+
+The original under NTSC atari800 ran 1,200 alley passes from the first `play` marker to
+`$64BB`, the store that ends the walk, over 56 reference frames. The displayed position
+closely followed the guest on both Amiga setups. The A500 executed zero pacing spins in
+the walk-in.
+
+MEASURED over 50 A500 fields from 60 fields after the first alley list. The guest ran 82
+passes, with 35 fields without a pass even though 49 fields serviced a VBI. Out of 142,101
+cycles per field, the presenter took 53,965, DLI work 46,736 and collisions 17,564. The
+translated main code got 4,289 cycles, or 3%. In a diagnostic build, `rt_vbi_present`
+returned after sound on three of every four VBI counts once the current list had the
+alley's 25 DLI requests. The walk-in completed after 889 fields (17.78 s) with 1,200
+passes. The diagnostic repeats displayed lists and was built separately. The next changes
+need to give guest code more time while meeting the full-picture deadline on each field.
+[Profile method](amiga-build.md#profiles) [Alley plan](open-work.md)

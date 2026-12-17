@@ -120,8 +120,10 @@ A500's own checks and speed are item 25's.
 
          1. Add repeatable full-frame accounting for the walk-in, keys to pause and first-bin
             approach. Record the build, machine settings, launch path and input for the
-            reported slowdown. Pair each PAL scanout with the full atari800 picture due
-            under O6 using matched guest state and input. Use the list the Copper latches
+            reported slowdown. The automatic walk-in has a repeatable physical-field probe
+            from the first alley list to the guest and sprite endpoints, at 29.2 seconds
+            on PAL A500 FS-UAE and 1.6 on `a1200-fast`. Pair each PAL scanout with the full
+            atari800 picture due under O6 using matched guest state and input. Use the list the Copper latches
             at field start to link a publication to its scanout. Track guest passes and Copper
             publications in the same intervals to locate the cause of each miss. Report
             the longest run of failed fields and the lowest count of valid frames in
@@ -136,6 +138,10 @@ A500's own checks and speed are item 25's.
             a VBI spent the entire field in the build with VERTB masked. Trace the remaining
             missed fields and the keys startup gap, mostly between conversion entry and
             publication or return. [Measurements](design.md#measured-alley-cadence)
+            In a one-second automatic walk-in trace, 49 fields serviced a VBI and 35
+            had no guest pass. Main code got 3% of CPU cycles. Include this case when
+            checking that shorter services return time to the guest, even in fields
+            where VBI delivery is healthy. [Walk-in measurements](design.md#automatic-alley-walk-in)
          3. Reduce the cost of a changed frame. Start with sprite placement and Copper
             patching or emission on the long captures, which converted zero playfield slots.
             Sprite row patches now handle size and HPOS changes that affect only empty rows.
@@ -146,8 +152,11 @@ A500's own checks and speed are item 25's.
             Price the layout and palette portions of `buildCopper`, which still averaged
             37,765 and 53,103 cycles per recoloured build in these windows. Check whether
             the sprite eligibility scan can reuse its result across unchanged segments and
-            PM rows. Then measure DLI replay and placement and the VBI collision walk up to
-            the publication deadline. Run the existing atari800 frame and collision checks.
+            PM rows. Measure DLI replay and placement and the VBI collision walk up to
+            the publication deadline on the same walk-in input. Presentation, DLI work
+            and collisions occupy about 83% of CPU cycles in the trace. Track the CPU time
+            returned to guest code and the whole-picture deadlines together. Run the
+            existing atari800 frame and collision checks.
             [Sprite costs](runtime.md#the-presenter)
          4. Reduce the cost of a guest pass. At about 18.7 reference passes per field, the
             entire A500 field would allow only about 7,600 cycles a pass. The keys model
