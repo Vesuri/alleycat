@@ -32,8 +32,9 @@ PLANTS = {
                    "if (!was != !now)\n                return false;"),
     "copied-dlis": ("s_listDlis[list] = s_listDlis[from];", "(void)list;"),
     "copied-planes": ("| plane[2]) + delta;", "| plane[2]); (void)delta;"),
-    "position": ("words[t.pos[k]] = spritePosition(s_pos[k]);", "(void)words;"),
-    "delay": ("words[t.delay[k]] = s_delay[t.delays[k] - kPresentFirst];", "(void)words;"),
+    "position": ("words[t.pos[k]] = value;", "(void)words;"),
+    "delay": ("words[t.delay[k]] = value;", "(void)words;"),
+    "palette-current": ("if (!samePalette)\n        s_paletteCurrent = 0;", "(void)samePalette;"),
     "dlist-mark": ("if (r.marked && !granulesDirty(r.addr >> 3, (uint16_t)(r.addr + r.n - 1) >> 3))",
                    "if (r.marked)"),
 }
@@ -77,9 +78,9 @@ def compare(t: Lib, f: Lib):
     top = bytearray(0x50)
     top[0], top[0x1B], top[0x1D] = 0x52, 0x11, 2
     top[0x40], top[0x43], top[0x47], top[0x49] = 0x3A, 0x90, 0xA0, 0x50
-    for epoch in range(26):
+    for epoch in range(29):
         list_ = (1, 2, 0)[epoch % 3]  # a copy from 2 to 0 crosses a 64K boundary downward
-        frame = min(epoch, 24)    # the last input repeats with both identities unchanged
+        frame = min(epoch, 24)    # the last inputs move only the player
         top[0x17], top[0x18] = 0x34 + (frame % 8) * 2, 0x52
         top[0x1A] = 0x80 + (frame % 8) * 2
         top[0x12] = 0x26 + (frame % 8) * 2
@@ -98,7 +99,7 @@ def compare(t: Lib, f: Lib):
         latch[0x18] = v
         colours = [(16 if frame != 10 else 18, 3, 0x17, 0x94 + 2 * (frame % 4))]
         inp = Input(top, [(top, 32, first), (latch, 32, second)],
-                    [(20, 5, 0, 0x56 + frame)], colours if frame < 14 else [])
+                    [(20, 5, 0, 0x56 + epoch)], colours if frame < 14 else [])
         untouched = {i: t.reader(i)[0](t.copper_chip[i], 8192) for i in range(3) if i != list_}
         for lib in t, f:
             why = lib.present(ram, inp, frame == 0, list_)
@@ -152,7 +153,7 @@ def main():
             if why:
                 print(f"copper-template: {'plant fails' if a.expect_fail else 'FAIL'} ({why})")
                 return 0 if a.expect_fail else 1
-    print("copper-template: FAIL plant survived" if a.expect_fail else "copper-template: ok (52 frames)")
+    print("copper-template: FAIL plant survived" if a.expect_fail else "copper-template: ok (58 frames)")
     return int(a.expect_fail)
 
 

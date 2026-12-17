@@ -339,6 +339,8 @@ class Profile(Reduction):
                             calls, cycles = self.replay_samples.get(key, (0, 0))
                             self.replay_samples[key] = calls + 1, cycles + pos - c - self.replay_start
                             self.replay_start = None
+                    elif mark == "copper":
+                        self.presenter_events.append((len(self.fields), tot - c, "copper"))
                     else:
                         self.events.append((len(self.fields), mark))
                         self.sample_publication(mark, pos)
@@ -493,6 +495,8 @@ def alley_marks(elf, by, base):
         ("present", "rt_vbi_present"), ("built", "_Z14presentConvertv"),
         ("passes", "g_55E3"), ("calls66ba", "g_5607"), ("delay_calls", "rt_hle_pace_alley"),
         ("delay_entry", "rt_clock_alley"))}
+    if "_Z13presentCopperv" in by:
+        marks["copper"] = base + by["_Z13presentCopperv"]
     for symbol, event, pattern in (
         ("rt_vbi_present", "return", r"rts\s*$"),
         ("rt_clock_alley", "turns", r"rts\s*$"),
@@ -581,8 +585,8 @@ def display_probes(elf, by, base):
 
 
 FIELD_COUNTS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unchanged",
-                "pending", "published", "late", "carried", "passes", "calls66ba", "delay_calls")
-PRESENTER_PHASES = ("build", "convert", "present", "outside", "unknown")
+                "pending", "published", "late", "carried", "missed", "passes", "calls66ba", "delay_calls")
+PRESENTER_PHASES = ("build", "copper", "convert", "present", "outside", "unknown")
 FIELD_COLUMNS = (*FIELD_COUNTS, "presenter_at_start", *(f"{p}_cycles" for p in PRESENTER_PHASES))
 
 
@@ -593,6 +597,7 @@ def alley_fields(red):
         row["field"] = i + 1
     vbi = next_source = source = built = None
     accepted = wrote = False
+    on_time = set()
     for field, event in red.events:
         row = rows[field]
         if event == "vbi":
@@ -620,17 +625,39 @@ def alley_fields(red):
                 row["carried"] += 1
             elif field > source:
                 row["late"] += 1
+            else:
+                on_time.add(source)
             if built is not None:
                 rows[built]["changed"] += 1
         elif event.startswith("return"):
             if built is not None and not wrote:
                 rows[built]["unchanged"] += 1
+                if field == source:
+                    on_time.add(source)
             if source is not None:
                 rows[source]["pending"] -= 1
             source = built = None
         else:
             row[event] += 1
+    for field, row in enumerate(rows):
+        row["missed"] = int(field not in on_time or row["vbi"] != 1 or bool(row["dropped"]))
     return rows
+
+
+def longest_presenter_phases(red):
+    """Measure complete phases, including interrupt time in the preemptible phases."""
+    starts = [0]
+    for field in red.fields:
+        starts.append(starts[-1] + field["total"])
+    previous = None
+    longest = {}
+    for field, offset, phase in red.presenter_events:
+        now = starts[field] + offset
+        if previous and previous[0] in ("build", "copper", "convert"):
+            kind, at, first = previous
+            longest[kind] = max(longest.get(kind, (0, 0, 0)), (now - at, first, field + 1))
+        previous = phase, now, field + 1
+    return longest
 
 
 def presenter_fields(red):
@@ -818,11 +845,25 @@ def load(path: Path) -> tuple[dict, Profile, Attr]:
     return m, red, Attr(m["syms"], m["base"], m["prog"], m.get("dli_cache"))
 
 
+def execution_cycles(red: Profile):
+    """Inclusive work below each call, excluding interrupts that preempt that call."""
+    totals = collections.Counter()
+    for stack, cycles in red.stacks.items():
+        calls = set()
+        for frame in reversed(stack):
+            if isinstance(frame, tuple):
+                break
+            calls.add(frame)
+        for call in calls:
+            totals[call] += cycles
+    return totals
+
+
 def display_costs(red: Profile, meta: dict) -> list[str]:
     if not (probes := getattr(red, "display_probes", None)):
         return []
     copies, widths, stores, selection, source_stores = probes
-    inclusive = red.inclusive()
+    inclusive = execution_cycles(red)
     out = []
     for name in ("buildSprites", "patchSpriteRows", "presentConvert"):
         pcs = [pc + meta["base"] for pc, symbol, _ in meta["syms"] if name in symbol]
@@ -849,6 +890,8 @@ def display_costs(red: Profile, meta: dict) -> list[str]:
     if samples := red.publish_cycles:
         out.append(f"  build to COP1LC: {len(samples)} complete publications, "
                    f"{sum(samples) / len(samples):,.0f} cycles mean, {max(samples):,} longest (elapsed)")
+    for phase, (cycles, first, last) in longest_presenter_phases(red).items():
+        out.append(f"  longest {phase}: {cycles:,} elapsed cycles (fields {first}–{last})")
     return out
 
 
@@ -891,6 +934,9 @@ def progress(red: Profile, m: dict) -> list[str]:
                    f"{totals['unchanged']} unchanged, "
                    f"{totals['pending']} pending, {totals['published']} published, "
                    f"{totals['late']} late, {totals['carried']} from before the window")
+        longest_miss = max((sum(1 for _ in run) for missed, run in groupby(rows, lambda row: row["missed"])
+                            if missed), default=0)
+        out.append(f"  cadence: {totals['missed']} field deadlines missed, longest run {longest_miss} fields")
         out.append(f"  longest runs without progress: {longest_no_event(rows, 'passes')} fields "
                    f"without a pass, {longest_no_event(rows, 'published')} without a publication")
         if getattr(red, "presenter_events", None):
@@ -950,6 +996,13 @@ def progress(red: Profile, m: dict) -> list[str]:
                        if calls]
             out.append(f"  {kind}: {builds} complete builds, " + ", ".join(details))
         out.extend(display_costs(red, m))
+    inclusive = execution_cycles(red)
+    for label in ("buildCopper", "templateMatches", "patchPalette", "patchCopper", "copyCopperTemplate", "emitCopper"):
+        funcs = [pc for name, pc in at.items() if label in name]
+        calls = sum(red.counts[pc] for pc in funcs)
+        if calls:
+            cycles = sum(inclusive[pc] for pc in funcs)
+            out.append(f"  {label}: {calls} calls, {cycles / calls:,.1f} inclusive cycles each")
     if "_ZN12_GLOBAL__N_1L11patchCopperEi" in at:
         out.append(f"  Copper lists patched: {entries('_ZN12_GLOBAL__N_1L11patchCopperEi')}")
     return out

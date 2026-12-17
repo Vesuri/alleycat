@@ -112,7 +112,7 @@ A500's own checks and speed are item 25's.
       one verified change per commit and compare each optimization with its parent on
       the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
-      7. **Restore alley speed.** The PAL A500 setup in FS-UAE took 998 fields (19.96 s)
+      7. **Restore alley speed.** The PAL A500 setup in FS-UAE takes 1,075 fields (21.50 s)
          from the first alley list to the cat visibly reaching centre. The original completes
          the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL
          fields for the automatic walk-in and at least 95% of the reference pass rate on the
@@ -120,18 +120,10 @@ A500's own checks and speed are item 25's.
          current pictures per second. Picture reuse avoided publication throughout the
          50-field automatic walk-in trace, where the parent published 22 lists.
          [Picture reuse](design.md#reusing-the-picture-after-pm-only-changes),
-         [DLI replay](design.md#retaining-dli-records), and
-         [Collision scans](design.md#reusing-collision-rows)
+         [DLI replay](design.md#retaining-dli-records),
+         [Collision scans](design.md#reusing-collision-rows),
+         and [Changed pictures](design.md#making-changed-pictures-cheaper).
 
-         4. **Make genuinely changed pictures meet their deadline.** Update the sprite
-            words and Copper value slots that changed. Keep sprite placement and the Copper
-            layout while their effective inputs hold. In the long walk-in and first-bin
-            windows, `buildCopper` averaged 56,309 and 60,192 cycles per recoloured build.
-            Price the template match, palette patch and full emission separately. Trace
-            the longest VERTB-masked builds and the keys startup conversion stall. Where
-            the deadline still fails, shorten the masked section by preparing work from a
-            frozen input into a free buffer. Publish only a complete list with matching
-            planes and sprites before the Copper latches it. Count every missed deadline.
          5. **Fit the guest passes in the time saved.** The walk-in needs about 21.4
             passes per field at reference speed. At 142,100 cycles per field, that leaves
             about 6,630 cycles a pass if the guest gets the entire field. The keys model
@@ -144,6 +136,9 @@ A500's own checks and speed are item 25's.
             original's counts, including work the overloaded run missed. A working split
             for the automatic walk-in is about 35,000 cycles of field work and 4,800 per
             pass. Rebalance it using the measured mixes and check the longest fields.
+            Include the keys startup walk and conversion and the full Copper emissions
+            that still span fields. Measure the guest time left after nested VBI service
+            and recover the full walk-in speed.
             Use the automatic walk-in, keys to pause and first-bin approach to check
             both speed and cadence, and recheck the title for shared changes. Extend the
             ledger to pair each scanout with the full atari800 picture due under O6 from

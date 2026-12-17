@@ -256,7 +256,7 @@ done
 
 job copper-template case_run copper-template "the Copper template against full emission" \
 	tests/copper_template_diff.py --tmp "$out"
-for p in offset mixed source compact-timing col-split col-layout split-gen position delay dlist-mark timing-key record-key copied-dlis copied-planes; do
+for p in offset mixed source compact-timing col-split col-layout split-gen position delay dlist-mark timing-key record-key copied-dlis copied-planes palette-current; do
 	job copper-template-$p case_run "copper-template-$p" "Copper template plant $p fails" \
 		tests/copper_template_diff.py --tmp "$out" --plant "$p" --expect-fail
 done

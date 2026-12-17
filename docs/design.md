@@ -336,3 +336,38 @@ guest and presenter work as the simulation progresses at different rates.
 The automatic walk-in with the stick centred took 1,099 → 998 fields (21.98 → 19.96 s)
 from the first alley list to the sprite at centre. Guest completion took 1,109 → 1,003
 fields, with 1,200 passes on each build. [Alley plan](open-work.md)
+
+#### Making changed pictures cheaper
+
+MEASURED in deterministic PAL A500 FS-UAE using `tools/a500_profile.sh title alley
+alley-keys alley-walk-in alley-fence-long` and `a500_profile.py report` on the collision-reuse
+build and the changed-picture build. The cycle costs include callees and exclude preempting
+interrupts. Each window uses the same input and capture anchor on the two builds.
+
+| Capture | `buildCopper` cycles per call | Copper patch cycles per call | Full emission cycles per call | Presenter deadlines missed |
+|---|---:|---:|---:|---:|
+| Play+60 (20 fields) | — | — | — | 2 → 0 |
+| Keys to pause (222 → 218 fields) | 55,657 → 73,084 | 29,581 → 31,422 | 148,649 → 152,917 | 140 → 106 |
+| Extended walk-in (400 fields) | 56,309 → 37,038 | 29,639 → 16,213 | 174,104 → 182,031 | 219 → 207 |
+| First-bin approach (250 fields) | 60,192 → 52,626 | 29,902 → 27,666 | 175,834 → 187,578 | 198 → 207 |
+
+In the extended walk-in and first-bin windows, the template match averaged 3,258 and
+3,230 cycles. A palette pass averaged 33,255 and 33,261 cycles. The walk-in needed it
+in 31 of 68 patches and the first-bin approach in 47 of 59. Sprite builds averaged
+27,492 → 26,225 cycles on the walk-in and 27,139 → 28,552 at the first bin. The walk-in
+changed 698 → 731 sprite rows and the first-bin window changed 582 on each build.
+The windows ran 523 → 622 and 215 → 255 guest passes. The first-bin anchor was X 48 at
+play+328 and play+297. The title ran 241 → 227 attract steps in 100 fields, with 97
+publications and zero dropped presentations on both builds.
+
+The longest VERTB-masked builds in the extended walk-in and first-bin windows went from
+288,672 → 111,640 and 283,376 → 119,498 elapsed cycles. The keys startup still converted
+272 slots and its longest conversion interval was about 2.98 million cycles including
+preemption, roughly 21 PAL fields. The longest masked keys build fell from 992,876 to
+821,012 cycles. The two rebuilt keys pictures still averaged roughly 341,000 cycles
+each in DLI placement. The publication ledger counts source-field deadlines. The
+alley gate still requires agreement with the expected full scanout in each field.
+
+The unprofiled automatic walk-in took 998 → 1,075 fields (19.96 → 21.50 s) to reach
+visible centre. Guest completion took 1,003 → 1,078 fields with 1,200 passes in each run.
+[Alley plan](open-work.md) [Profile method](amiga-build.md#profiles)

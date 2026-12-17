@@ -318,7 +318,6 @@ class Tape:
         g.cmd("break rt_vbi_service")
         g.cmd("break *stop_exit")
         stats = "((char *)&g_presentStats)"
-        delivered = "(g_dliCount + g_dliEvaluated)"
         prev = None
         keeps = []      # the keeps' (kept, back) at each VBI: the frame shown ran between the last two
         for k in range(120):
@@ -327,7 +326,6 @@ class Tape:
             g.cmd(f"dump binary memory {d}/present-{name}-ram.bin {gm} {gm + 0x10000}")
             c0 = g.value(f"*(unsigned int *)({stats} + 4)")
             l0 = g.value("g_vbiLate")
-            d0 = g.value(delivered)
             g.cmd("continue", timeout=600)
             if g.pc() == stop_exit:
                 v = g.value("g_vbiCount")
@@ -336,14 +334,15 @@ class Tape:
                 self.log(f"stopped kind={kind} vblank={v} {why}")
                 return False
             n = g.value(f"*(unsigned short *)({stats} + 10)")
-            got = g.value(delivered) - d0
+            # Service finishes the previous frame's DLIs after this breakpoint. The
+            # frozen input counts one frame, even when evaluations straddle the stop.
             latched = g.value("(rt_present_cur == &g_presentIn[0] ? g_presentIn[1] : "
                               "g_presentIn[0]).dlis")
             if (k >= 1 and n > 0 and g.value(f"*(unsigned int *)({stats} + 4)") == c0 and
-                    g.value("g_vbiLate") == l0 and got == n and prev == n and latched == n and
+                    g.value("g_vbiLate") == l0 and prev == n and latched == n and
                     keeps[-1][0] > keeps[-2][0]):
                 break
-            prev = got
+            prev = latched
         else:
             self.log(f"present-missed {name}")
             return False

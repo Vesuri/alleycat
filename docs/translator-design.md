@@ -1051,8 +1051,21 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    buffer on later builds with the same structure. A matching template may also be copied
    into a free buffer. Its sprite pointers and each group of list-owned plane pointers are
    rebased to the destination's DMA addresses. Shared plane pointers and WAIT positions are
-   copied as emitted. The Copper and COP1LC may own two distinct buffers, and neither can be
-   modified while it is owned. The DLI generators retain their own
+   copied as emitted. A new walk can keep the template when the plane mapping, delays, DLI
+   schedule, sprite destinations and palette bindings all match. A PM-only change can keep
+   the palette values and the raster colour record while the template matches. A free buffer
+   can skip its palette patch only when it already holds those values or copies them from a
+   current buffer. A simple sprite layout keeps its positions when the HPOS segments and
+   placement-relevant occupancy match. A single HPOS segment depends only on whether that
+   sprite has any occupied rows.
+   The Copper and COP1LC may own two distinct buffers, and neither can be modified while it
+   is owned. With VERTB masked, the presenter finishes the walk and sprite preparation and
+   sets the display work for the frozen input. It then enables VERTB for the Copper and the
+   conversions. A nested VBI restarts only the collecting input and uses the current list
+   for DLI delivery. The Copper emitter reads the frozen input and prepared layout, and writes
+   only the free list. Publication follows conversion and is indivisible with respect to VERTB.
+   A quit or service stop during preparation after the unmask prevents publication.
+   The DLI generators retain their own
    stores and the read instants of point 4. HPOS and SIZE are shared with the collision walk.
    A cacheable handler can use a second lowering. Its indexed reads are either statically
    inside the kept ranges or checked against the same set before the read. Sound stores and

@@ -539,12 +539,13 @@ void presentSwap();
 // guest memory as it is now; returns a loud stop's text, or 0. A frame that changes nothing
 // builds nothing (PresentStats.built 0), and the list on show stays.
 const char* presentFrame(int list);
-// presentFrame in two parts: the walk, the copper list and the marks cleared; then the lines
-// the walk found to convert, which may run with guest code preempting it (VbiDelivery.cpp).
+// Prepare the walk, sprite words and conversion work with VERTB masked. The Copper and
+// conversions can run with VERTB enabled once the walk and frozen input are ready.
 const char* presentBuild(int list);
+const char* presentCopper();
 void presentConvert();
-// A stop while the conversions run (a VBI or a DLI that preempts them stops): the conversions
-// left are given up, so the stop waits no longer than one more conversion. Until the next build.
+bool presentReady();
+// A stop while the presenter runs cancels publication and any remaining conversions.
 void presentAbort();
 // At a vertical blank while the presenter still runs: the frame collected so far is dropped,
 // and the next starts.

@@ -163,7 +163,10 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   the field where the write occurred. A write in a later field than its source VBI is
   late. Publications whose source preceded the capture are counted as carried, and
   accepted frames whose presenter has yet to return are pending. The profile reports those
-  boundaries separately. It also reports passes, `$66BA` calls, VCOUNT turns per completed
+  boundaries separately. A field misses the presenter deadline if it serves other than one
+  VBI, drops its input, or fails to publish or prove the picture unchanged by the end of the source field.
+  This counts each missed field once. Full-picture validation requires the scanout oracle
+  in the alley acceptance step. The profile also reports passes, `$66BA` calls, VCOUNT turns per completed
   delay call, waits, spins, dropped guest cycles and DLI, sprite and conversion workload.
   The profile aligns the short window to its requested guest VBI even if an alignment
   field missed delivery. The comparison groups complete `rt_clock_alley` calls by turn
@@ -174,15 +177,17 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   The collision rows give call counts and per-call costs for the scan, candidate selection and
   walk, and price the walk separately at a read and at the VBI. HITCLR uses self cycles because
   the clock tail-calls it. The collision read's inclusive cost includes DLI evaluation.
-  The alley reports also group `placeDlis` and `buildCopper` cycles by completed unchanged,
-  recoloured and rebuilt presenter calls. The Copper patch and emission counts show which
-  path ran in the capture. Sprite builds and conversions use inclusive cycles per call.
+  The alley reports group `placeDlis` cycles by completed unchanged, recoloured and rebuilt
+  presenter calls. The template match, copy, palette pass, patch and emission each report
+  inclusive cycles per call and call counts. These costs and the sprite and conversion costs
+  exclude preempting interrupt work.
   The inline debug scopes identify PM source selection and HSCROL copy instructions. The
   report counts PM source changes and copied bytes from the stores in those scopes. It
   measures mean and longest elapsed cycles from `presentBuild` to the COP1LC store, including
   intervening interrupts and only counting publications whose build started in the capture.
   The ledger also records the presenter phase at each field boundary and its elapsed
-  cycles in that field. The build runs from `presentBuild` entry to return. The convert
+  cycles in that field. The masked build runs from `presentBuild` entry to return.
+  `presentCopper` starts the preemptible Copper interval. The convert
   interval runs from `presentConvert` entry to the COP1LC store or the presenter's
   return. The rest of `rt_vbi_present` is reported as present. Elapsed phase times
   include preempting interrupts. A capture can start with an unknown phase until
@@ -271,4 +276,6 @@ surface in named scenes of the current build: the instrument of item 25's speed 
 7. `tools/amiga_alley.sh`: on the `a1200-030` setup, the same tape into the alley; its frame,
    with its 25 DLIs evaluated and main code's stores into their read set kept, against
    atari800's `present-alley`, and against the real video, with four controls
-   ([runtime](runtime.md), "The keeps").
+   ([runtime](runtime.md), "The keeps"). The capture checks the DLI count in two consecutive
+   frozen inputs. The breakpoint at VBI service entry precedes the final DLI evaluations of
+   the frame that ended.

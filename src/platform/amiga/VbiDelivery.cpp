@@ -58,7 +58,7 @@ static inline bool leftButton() { return !(*(volatile uint8_t*)0xBFE001 & 0x40);
 
 static int stop(uint16_t kind, const char* name, uint16_t guestAddr = 0)
 {
-    if (s_presenting)       // preempting the conversions: they give up, and the stop is taken
+    if (s_presenting)       // a stop preempting preparation or conversion cancels publication
         presentAbort();
     rt_stop.kind = kind;
     rt_stop.name = name;
@@ -131,7 +131,7 @@ extern "C" int rt_vbi_service()
 }
 
 // After the VBI's services and its deferred VBI, at IPL 2 (a DLI preempts it, and the VBI its
-// conversions): the frame that ended, shown from the next vertical blank. Returns 0, or 2 to
+// Copper and conversions): the frame that ended, shown from the next vertical blank. Returns 0, or 2 to
 // stop.
 extern "C" int rt_vbi_present()
 {
@@ -160,15 +160,19 @@ extern "C" int rt_vbi_present()
     // the copper interrupts the frame's DLIs only for a handler that is no band generator (T17)
     g_presentDliIrq = !dliEvaluates(guestRead16(0x0200));
     const char* why = presentBuild(list);
-    if (why) {
-        s_presenting = false;
-        return stop(kStopService, why);
+    if (!why) {
+        // The new walk is complete. Copper emission reads the frozen input and touches only
+        // the free list. A nested VBI restarts the other input.
+        *kIntena = 0x8020;
+        why = presentCopper();
+        if (!why)
+            presentConvert();
+        // Keep the COP1LC write and its ownership change together. rt_level3 reenables VERTB.
+        *kIntena = 0x0020;
     }
-    // the conversions with the VBI enabled: it preempts them as the Atari's VBI would, with
-    // the registers the delivery saved (entries.s)
-    *kIntena = 0x8020;
-    presentConvert();
     s_presenting = false;
+    if (why)
+        return stop(kStopService, why);
     uint16_t v1 = beamLine();
     uint8_t t1 = todFrames();
     // the frames from CIA-A's TOD, which counts every vertical sync, the VBI masked or not
@@ -176,7 +180,7 @@ extern "C" int rt_vbi_present()
     g_presentStats.lines = (uint16_t)(frames * g_frameLines + (v1 >= v0 ? v1 - v0 : v1 + g_frameLines - v0));
     if (g_presentStats.lines > g_presentStats.maxLines)
         g_presentStats.maxLines = g_presentStats.lines;
-    if (g_presentStats.built) {
+    if (presentReady()) {
         displayShow(list);
         g_presentStats.shown = (uint16_t)list;
         s_before = s_cop1lc;

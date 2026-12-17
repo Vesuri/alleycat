@@ -402,9 +402,10 @@ way out), it also:
 **Nesting** (T13). The OS's VBI runs at IPL 3. The deferred VBI and the presenter run at IPL 2,
 so a DLI's copper interrupt preempts them, as the Atari's NMIs preempt the VBI. In the
 presenter, which holds no guest register, the DLI takes the registers the VBI saved. VERTB is
-masked in the deferred VBI and the presenter's build, and enabled in its conversions. A VBI that
-preempts them runs the OS's VBI and the deferred VBI with the saved registers, drops the frame
-it ends (`presentRestart`), and returns into the conversions (`rt_vbi_nested`). The report's
+masked in the deferred VBI and the presenter's walk and sprite preparation. It is enabled
+during Copper generation and conversion. A preempting VBI runs the OS's VBI and the deferred
+VBI with the saved registers, drops the frame it ends (`presentRestart`), and returns to the
+presenter (`rt_vbi_nested`). The report's
 `late` counts these VBIs. A VBI or a DLI that comes in one of exec's level-1 or level-2 handlers
 holds none of the guest's registers. It is owed: its enable goes off with the request kept, and
 on the handler's return to guest code the wrapper turns it on again (below, "Takeover"). MEASURED:
@@ -572,9 +573,8 @@ is at the delivery's guest time and the real time since, as in the deferred VBI.
 delivery puts `stop_vbi` in the frame's PC and returns into it, in user mode with the
 interrupted registers, which go into the stop record. The interrupted PC goes in as the
 record's 68000 address. If the VBI interrupted a lower-level interrupt (supervisor mode), the
-stop waits for the next VBI. If it preempted the presenter's conversions, they give up the lines
-left (`presentAbort`), so the stop waits for one conversion at most, not for the rest of the
-frame's (the title's take up to 25 frames).
+stop waits for the next VBI. If it preempted the presenter, `presentAbort` cancels publication
+and skips the remaining conversions after the current Copper or conversion call returns.
 
 **The OS's VBI** (`vbi.cpp`, `osVbi`) does what AltirraOS does from the NMI dispatch to `JMP
 (VVBLKD)` (`$E891–$E8AB`, `$E71D–$E865`), on the guest memory and through `chipRead` and
@@ -751,7 +751,8 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   if a sector lands in PM memory. A changed byte marks that page's row in all three lists.
   Building one list consumes its marks. With normal width and consistent right-edge
   visibility on each object's occupied rows, the builder redraws only the marked rows of
-  those objects and finds sprite positions from their occupied rows and HPOS segments. It
+  those objects and keeps placement if the HPOS segments and the occupancy they use agree.
+  For a single HPOS segment, only the transition between zero and some occupied rows matters. It
   checks the selected PM group's bytes where a size or HPOS segment could make the layout
   ineligible. Each missile's two bits are tested separately. Other layouts run the span builder,
   which uses the union of the page marks when its layout and mask still hold. A changed layout or mask
@@ -879,8 +880,15 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   A free buffer can copy the emitted instructions and DLI schedule from another buffer with
   this layout. It rebases the sprite pointers and each list-owned plane pointer group to its
   own DMA addresses. Shared planes keep the emitted pointers.
-  Subsequent builds update the slots in the buffer that is free and publish it through COP1LC.
+  The next build keeps the layout if its plane mapping, delays, DLI lines, sprite MOVE
+  destinations and palette bindings match. The free buffer updates only changed value words.
+  On a PM-only build the palette pass is skipped when the buffer already holds the current
+  palette. A copy of a current list inherits its palette. Colour slots are grouped by line
+  so a patch preserves the raster colour record without checking the line of each slot.
   The Copper's running list and its pending list retain their contents during a build.
+  The presenter freezes the input and prepares the walk and sprites with VERTB masked.
+  The Copper and conversions run with VERTB enabled. The list and its ownership are
+  published together after conversion. A stop during those phases cancels publication.
   `COPPER_TEMPLATE_OFF` uses full emission with per-line suppression of equal values.
 - **MEASURED for alley step 5 on the PAL A500** with `tools/a500_profile.sh title alley alley-keys`,
   on step 5 and its parent. Cycles per completed call from `a500_profile.py compare`:

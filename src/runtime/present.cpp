@@ -2790,10 +2790,12 @@ __attribute__((noinline)) bool spritesUnchanged(int list, int key)
 }
 
 template <class Expand>
-void patchSpriteObject(int list, int sp, const uint8_t* dirty, uint8_t& count, Expand expand)
+bool patchSpriteObject(int list, int sp, const uint8_t* dirty, uint8_t& count, Expand expand)
 {
     uint16_t* words = g_present.sprites[list] + sp * kPresentSpriteWords + 2 + (sp & 1);
     uint32_t* rows = s_sprLines[list][sp];
+    const bool occupied = count != 0;
+    bool rowsChanged = false;
     pmRows(dirty, [&](int line) {
         int row = line - kPresentFirst;
         if (row < 0 || row >= kPresentLines)
@@ -2806,6 +2808,7 @@ void patchSpriteObject(int list, int sp, const uint8_t* dirty, uint8_t& count, E
         old = word;
         if (word && was)
             return;
+        rowsChanged = true;
         uint32_t bit = kBit32[row & 31];
         uint32_t& occupancy = rows[row >> 5];
         if (word) {
@@ -2816,30 +2819,34 @@ void patchSpriteObject(int list, int sp, const uint8_t* dirty, uint8_t& count, E
             count--;
         }
     });
+    return s_spr.n[sp] == 1 ? occupied != (count != 0) : rowsChanged;
 }
 
-__attribute__((noinline)) const char* patchSpriteRows(int list, int key, SprKeep& keep, uint16_t* first)
+__attribute__((noinline)) bool patchSpriteRows(int list, int key, SprKeep& keep)
 {
     const PmRows& dirty = s_pmObjectRows[list];
+    bool placementChanged = false;
     for (int sp = 0; sp < 4; sp++) {
         if ((key & (1 << sp)) && (dirty.pages & (16u << sp))) {
             const uint8_t* pm = s_pmBase + 0x400 + 0x100 * sp;
-            patchSpriteObject(list, sp, dirty.row[sp + 1], keep.count[sp],
-                              [&](int line) { return s_double[pm[line]]; });
+            placementChanged |= patchSpriteObject(list, sp, dirty.row[sp + 1], keep.count[sp],
+                                                   [&](int line) { return s_double[pm[line]]; });
         }
         int missile = sp + 4;
         if ((key & (1 << missile)) && (dirty.pages & 8)) {
             int shift = 2 * sp;
             const uint8_t* pm = s_pmBase + 0x300;
             const uint16_t* words = kMissileWords.w[(key >> (8 + shift)) & 3];
-            patchSpriteObject(list, missile, dirty.row[0], keep.count[missile],
-                              [&](int line) { return words[(pm[line] >> shift) & 3]; });
+            placementChanged |= patchSpriteObject(list, missile, dirty.row[0], keep.count[missile],
+                                                   [&](int line) { return words[(pm[line] >> shift) & 3]; });
         }
     }
+    return placementChanged;
+}
 
+const char* placeSimpleSprites(int list, const SprKeep& keep, uint16_t* first)
+{
     s_npos = 0;
-    s_maskList = -1;
-    keep.masked = false;
     s_care = (1u << kPresentPfColours) - 1;
     for (int sp = 0; sp < kPresentSprites; sp++) {
         first[sp] = 0xFFFF;
@@ -2876,6 +2883,14 @@ const char* prepareSprites(int& key)
     return why;
 }
 
+void useSpritePlacement(const SprKeep& keep)
+{
+    for (int k = 0; k < keep.npos; k++)
+        s_pos[k] = keep.pos[k];
+    s_npos = keep.npos;
+    s_care = keep.care;
+}
+
 // A list owns its sprite words and the Copper MOVEs that supply its positions.
 const char* buildSprites(int list, int key)
 {
@@ -2899,10 +2914,7 @@ const char* buildSprites(int list, int key)
         for (int k = 0; k < kPmRowBytes / 4; k++)
             marked |= ((const Long*)dirty)[k];
         if (!marked) {
-            for (int k = 0; k < keep.npos; k++)
-                s_pos[k] = keep.pos[k];
-            s_npos = keep.npos;
-            s_care = keep.care;
+            useSpritePlacement(keep);
             g_presentStats.spriteLines = keep.lines;
             g_presentStats.positions = s_npos;
             g_presentStats.spritesKept++;
@@ -2911,9 +2923,16 @@ const char* buildSprites(int list, int key)
         }
     }
     uint16_t first[kPresentSprites];
-    if (keep.valid && key >= 0 && keep.simple == key)
-        why = patchSpriteRows(list, key, keep, first);
-    else
+    bool placementSame = false;
+    if (keep.valid && key >= 0 && keep.simple == key) {
+        bool moved = patchSpriteRows(list, key, keep);
+        placementSame = same && !moved;
+        why = 0;
+        if (placementSame)
+            useSpritePlacement(keep);
+        else
+            why = placeSimpleSprites(list, keep, first);
+    } else
         why = drawSpriteSpans(list, same && maskSame ? dirty : 0, keep, first);
     keep.valid = false;
     if (why)
@@ -2922,41 +2941,47 @@ const char* buildSprites(int list, int key)
         keep.planeGen = 0;
 
     uint16_t nlines = 0;
-    uint16_t* blocks = g_present.sprites[list];
-    const uint16_t vstop = g_presentTop + kPresentLines;
-    for (int sp = 0; sp < kPresentSprites; sp++) {
+    for (int sp = 0; sp < kPresentSprites; sp++)
         nlines = (uint16_t)(nlines + keep.count[sp]);
-        uint16_t h = first[sp] == 0xFFFF ? 0 : first[sp];
-        uint16_t* blk = blocks + sp * kPresentSpriteWords;
-        uint16_t pos = (uint16_t)((g_presentTop << 8) | ((h >> 1) & 0xFF));
-        uint16_t ctl = (uint16_t)(((vstop & 0xFF) << 8) | ((g_presentTop >> 8) << 2) |
-                                  ((vstop >> 8) << 1) | (h & 1));
-        if (blk[0] != pos)
-            blk[0] = pos;
-        if (blk[1] != ctl)
-            blk[1] = ctl;
-    }
     g_presentStats.spriteLines = nlines;
     g_presentStats.positions = s_npos;
-    if (nsig >= 0) {
-        for (int k = 0; k < longs; k++)
-            was[k] = sig[k];
-        for (int k = 4 * longs; k < nsig; k++)
-            keep.sig[k] = s_sprSig[k];
-        keep.nsig = (uint16_t)nsig;
-        keep.inWindow = 0;
+    if (!placementSame) {
+        const uint16_t vstop = g_presentTop + kPresentLines;
         for (int sp = 0; sp < kPresentSprites; sp++) {
-            keep.first[sp] = first[sp];
-            if (positionInWindow(first[sp]))
-                keep.inWindow |= (uint8_t)(1u << sp);
+            uint16_t h = first[sp] == 0xFFFF ? 0 : first[sp];
+            uint16_t* blk = g_present.sprites[list] + sp * kPresentSpriteWords;
+            uint16_t pos = (uint16_t)((g_presentTop << 8) | ((h >> 1) & 0xFF));
+            uint16_t ctl = (uint16_t)(((vstop & 0xFF) << 8) | ((g_presentTop >> 8) << 2) |
+                                      ((vstop >> 8) << 1) | (h & 1));
+            if (blk[0] != pos)
+                blk[0] = pos;
+            if (blk[1] != ctl)
+                blk[1] = ctl;
         }
-        for (int k = 0; k < s_npos; k++) {
-            keep.pos[k] = s_pos[k];
-            if (positionInWindow(s_pos[k].hstart))
-                keep.inWindow |= (uint8_t)(1u << s_pos[k].sprite);
+    }
+    if (nsig >= 0) {
+        if (!same) {
+            for (int k = 0; k < longs; k++)
+                was[k] = sig[k];
+            for (int k = 4 * longs; k < nsig; k++)
+                keep.sig[k] = s_sprSig[k];
+            keep.nsig = (uint16_t)nsig;
         }
-        keep.npos = s_npos;
-        keep.care = s_care;
+        if (!placementSame) {
+            keep.inWindow = 0;
+            for (int sp = 0; sp < kPresentSprites; sp++) {
+                keep.first[sp] = first[sp];
+                if (positionInWindow(first[sp]))
+                    keep.inWindow |= (uint8_t)(1u << sp);
+            }
+            for (int k = 0; k < s_npos; k++) {
+                keep.pos[k] = s_pos[k];
+                if (positionInWindow(s_pos[k].hstart))
+                    keep.inWindow |= (uint8_t)(1u << s_pos[k].sprite);
+            }
+            keep.npos = s_npos;
+            keep.care = s_care;
+        }
         keep.lines = nlines;
         keep.simple = key;
         keep.valid = true;
@@ -3052,13 +3077,17 @@ int s_moves;            // the MOVEs since that WAIT
 // nibble of one with the high nibble of another. The slot is the MOVE's data word.
 struct ColourSlot {
     int16_t offset, lo, hi;
-    uint8_t colour, line;                 // line 0: the top's initial colours
+    uint16_t colour;
+};
+struct ColourLine {
+    uint16_t end, line;                    // one past this line's slots, and its scanline
 };
 static_assert(sizeof(PresentInput) < 32768 && 2 * kPresentCopperWords < 32768,
               "Copper template slots and sources use signed word indexes");
 const int kColourSlots = 512;
 struct CopperTemplate {
     ColourSlot colour[kColourSlots];
+    ColourLine colourLine[kPresentLines + 1]; // top and at most one group per display line
     uint16_t pos[kMaxPos];
     uint16_t delay[kPresentLines];
     uint16_t ownPlane[kPresentLines];       // first data word of each list-owned pointer group
@@ -3067,7 +3096,7 @@ struct CopperTemplate {
     uint16_t sources[kMaxBands + kPresentColWrites];
     uint32_t splitSerial;
     uint8_t delays[kPresentLines], dlis[kPresentLines];
-    uint16_t ncolour, nband, care, top, ownGen, moves;
+    uint16_t ncolour, ncolourLine, nband, care, top, ownGen, moves;
     uint16_t sprites;                       // the eight pairs of sprite pointer MOVEs
     uint8_t npos, ndelay, ndli, nownPlane;
     bool irq, on, fifth, valid;
@@ -3078,6 +3107,7 @@ uint16_t* s_copBase;
 
 #ifndef COPPER_TEMPLATE_OFF
 bool s_templateReady[kPresentLists];
+uint8_t s_paletteCurrent;              // lists with the last built palette and template
 
 inline uint8_t colourSource(int16_t source);
 
@@ -3224,40 +3254,44 @@ inline uint8_t colourSource(int16_t source)
 __attribute__((always_inline)) inline uint8_t slotColour(const ColourSlot& slot)
 {
     uint8_t lo = colourSource(slot.lo);
-    return slot.lo == slot.hi ? lo : (uint8_t)((lo & 15) | (colourSource(slot.hi) & 0xF0));
+    return slot.hi ? (uint8_t)((lo & 15) | (colourSource(slot.hi) & 0xF0)) : lo;
 }
 
 // Reserve every MOVE the source registers can change, even if this frame has equal colours.
 // Overwritten writes on the same line give one source, the last write in the frame's order.
 void templateColours(int line, const uint16_t* source, bool fifth, uint16_t care)
 {
+    if (!care)
+        return;
     bool changed = line == 0;
-    if (care && line)
+    if (line)
         waitLine(line);
     const uint8_t* reg = kColourSources.reg[fifth];
     ColourSlot* next = s_template.colour + s_template.ncolour;
     const ColourSlot* end = s_template.colour + kColourSlots;
-    for (int i = 0; care; i++, care >>= 1) {
-        if (!(care & 1))
-            continue;
-        uint16_t lo = source[reg[i]];
-        uint16_t hi = i == 5 ? source[kColpf0 + 2 - kColpm0] : lo;
-        ColourSlot slot = {(int16_t)(2 * (s_cop - s_copBase + 1)), (int16_t)lo, (int16_t)hi,
-                           (uint8_t)i, (uint8_t)line};
-        if (next < end)
-            *next++ = slot;
-        else
-            s_template.valid = false;
-        uint8_t value = slotColour(slot);
-        MOVE(kColourSources.copper[i], kAtariPalette[value]);
-        if (s_col[i] != value) {
-            s_col[i] = value;
-            changed = true;
+    for (int base = 0; care; base += 8, care >>= 8) {
+        for (uint32_t offsets = kPmRowOffsets.packed[(uint8_t)care]; offsets; offsets >>= 4) {
+            uint16_t i = (uint16_t)(base + (int)(offsets & 15) - 1);
+            uint16_t lo = source[reg[i]];
+            uint16_t hi = i == 5 ? source[kColpf0 + 2 - kColpm0] : 0;
+            ColourSlot slot = {(int16_t)(2 * (s_cop - s_copBase + 1)), (int16_t)lo, (int16_t)hi, i};
+            if (next < end)
+                *next++ = slot;
+            else
+                s_template.valid = false;
+            uint8_t value = slotColour(slot);
+            MOVE(kColourSources.copper[i], kAtariPalette[value]);
+            if (s_col[i] != value) {
+                s_col[i] = value;
+                changed = true;
+            }
         }
     }
+    uint16_t scanline = (uint16_t)(line ? line : kPresentFirst);
     s_template.ncolour = (uint16_t)(next - s_template.colour);
+    s_template.colourLine[s_template.ncolourLine++] = {s_template.ncolour, scanline};
     if (changed)
-        recordChange(line ? line : kPresentFirst);
+        recordChange(scanline);
 }
 
 // the top's colours: every one, at the display's first WAIT
@@ -3373,7 +3407,7 @@ const char* emitCopper(int list, bool on)
     if (s_recordTemplate) {
         for (int i = 0; i < kColourRegs; i++)
             source[i] = (uint16_t)(kColpm0 + i);
-        s_template.ncolour = 0;
+        s_template.ncolour = s_template.ncolourLine = 0;
         templateColours(0, source, in.top[kPrior] & 0x10, 0xFFFF);
     } else
         setAllColours(kPresentFirst, in.top);
@@ -3469,7 +3503,7 @@ const char* emitCopper(int list, bool on)
 }
 
 #ifndef COPPER_TEMPLATE_OFF
-bool templateMatches(bool on)
+__attribute__((noinline)) bool templateMatches(bool on)
 {
     CopperTemplate& t = s_template;
     if (!t.valid || t.on != on || t.irq != g_presentDliIrq || t.top != g_presentTop ||
@@ -3521,31 +3555,50 @@ void keepTemplate(bool on)
         t.dlis[k] = s_dliAt[k];
 }
 
+__attribute__((noinline)) void patchPalette(uint16_t* words)
+{
+    const CopperTemplate& t = s_template;
+    clearChanges();
+    const ColourSlot* s = t.colour;
+    bool changed = true;
+    for (const ColourLine* line = t.colourLine, *end = line + t.ncolourLine; line < end; line++) {
+        for (const ColourSlot* e = t.colour + line->end; s < e; s++) {
+            uint8_t value = slotColour(*s);
+            uint16_t& word = *(uint16_t*)((uint8_t*)words + s->offset);
+            uint16_t rgb = kAtariPalette[value];
+            if (word != rgb)
+                word = rgb;
+            uint8_t& colour = s_col[s->colour];
+            if (colour != value) {
+                colour = value;
+                changed = true;
+            }
+        }
+        if (changed)
+            recordChange(line->line);
+        changed = false;
+    }
+}
+
 __attribute__((noinline)) void patchCopper(int list)
 {
     uint16_t* words = g_present.copper[list];
     const CopperTemplate& t = s_template;
-    clearChanges();
-    uint8_t line = 0;
-    bool changed = true;
-    for (const ColourSlot* s = t.colour, *e = s + t.ncolour; s < e; s++) {
-        if (s->line != line) {
-            if (changed)
-                recordChange(line ? line : kPresentFirst);
-            line = s->line;
-            changed = false;
-        }
-        uint8_t value = slotColour(*s);
-        *(uint16_t*)((uint8_t*)words + s->offset) = kAtariPalette[value];
-        changed |= s_col[s->colour] != value;
-        s_col[s->colour] = value;
+    const uint8_t bit = (uint8_t)(1u << list);
+    if (!(s_paletteCurrent & bit)) {
+        patchPalette(words);
+        s_paletteCurrent |= bit;
     }
-    if (changed)
-        recordChange(line ? line : kPresentFirst);
-    for (uint8_t k = 0; k < t.npos; k++)
-        words[t.pos[k]] = spritePosition(s_pos[k]);
-    for (uint8_t k = 0; k < t.ndelay; k++)
-        words[t.delay[k]] = s_delay[t.delays[k] - kPresentFirst];
+    for (uint8_t k = 0; k < t.npos; k++) {
+        uint16_t value = spritePosition(s_pos[k]);
+        if (words[t.pos[k]] != value)
+            words[t.pos[k]] = value;
+    }
+    for (uint8_t k = 0; k < t.ndelay; k++) {
+        uint16_t value = s_delay[t.delays[k] - kPresentFirst];
+        if (words[t.delay[k]] != value)
+            words[t.delay[k]] = value;
+    }
     g_presentStats.lineMoves = t.moves;
     g_presentStats.dlis = s_sigReq;
     g_presentStats.bands = s_nband;
@@ -3587,16 +3640,21 @@ __attribute__((noinline)) bool copyCopperTemplate(int list)
     for (uint8_t k = 0; k < s_listDlis[from] && k < kPresentMaxDli; k++)
         s_listDli[list][k] = s_listDli[from][k];
     s_listDlis[list] = s_listDlis[from];
+    if (s_paletteCurrent & (1u << from))
+        s_paletteCurrent |= (uint8_t)(1u << list);
     return true;
 }
 #endif
 
-const char* buildCopper(int list, bool on)
+__attribute__((noinline)) const char* buildCopper(int list, bool on, bool samePalette)
 {
 #ifndef COPPER_TEMPLATE_OFF
+    if (!samePalette)
+        s_paletteCurrent = 0;
     if (!templateMatches(on)) {
         for (int l = 0; l < kPresentLists; l++)
             s_templateReady[l] = false;
+        s_paletteCurrent = 0;
         keepTemplate(on);
     }
     if (s_templateReady[list] || copyCopperTemplate(list)) {
@@ -3610,10 +3668,13 @@ const char* buildCopper(int list, bool on)
     s_recordTemplate = false;
     if (!why && s_template.valid) {
         s_templateReady[list] = true;
+        s_paletteCurrent = (uint8_t)(1u << list);
         s_template.moves = g_presentStats.lineMoves;
         return 0;
     }
     s_template.valid = false;
+#else
+    (void)samePalette;
 #endif
     return emitCopper(list, on);
 }
@@ -4115,8 +4176,9 @@ const char* walkKeys()
     return 0;
 }
 
-// The frame presentSwap froze, by the walk, or by the copper list and the sprites alone when
-// only colours, players and missiles changed.
+bool s_copperOn, s_samePalette;
+
+// Prepare the frozen frame's walk and sprites while guest memory and the walk are stable.
 const char* build(int list)
 {
     g_presentStats.built = 0;
@@ -4129,7 +4191,8 @@ const char* build(int list)
     }
     const uint8_t* regs = s_in->top;
     uint8_t dmactl = regs[kDmactl];
-    bool on = (dmactl & 0x20) && (dmactl & 0x03);
+    bool on = s_copperOn = (dmactl & 0x20) && (dmactl & 0x03);
+    s_samePalette = same == kPmOnly;
     if (same == kRecolour || same == kPmOnly) {
         // checkBands passes: its registers are structural(), whose bands and top are the last
         // frame built's, and that frame passed it
@@ -4143,8 +4206,6 @@ const char* build(int list)
         }
         if (!why)
             why = buildSprites(list, key);
-        if (!why)
-            why = buildCopper(list, on);
         if (why) {
             s_sigValid = false;
             return why;
@@ -4169,7 +4230,6 @@ const char* build(int list)
     if (same == kRebuild) {
         s_nruns = 0;
         s_sigDlLen = 0;
-        s_template.valid = false;
         why = walkList(regs, on);
         if (!why)
             why = placeDlis(*s_in, s_band, s_nband);
@@ -4183,8 +4243,6 @@ const char* build(int list)
         why = prepareSprites(key);
     if (!why)
         why = buildSprites(list, key);
-    if (!why)
-        why = buildCopper(list, on);
     if (why)
         return why;
     keepBuilt(*s_in);
@@ -4309,6 +4367,18 @@ const char* presentBuild(int list)
 
 void presentAbort() { s_abort = true; }
 
+bool presentReady() { return g_presentStats.built && !s_abort; }
+
+const char* presentCopper()
+{
+    if (s_buildList < 0 || s_abort)
+        return 0;
+    const char* why = buildCopper(s_buildList, s_copperOn, s_samePalette);
+    if (why)
+        s_sigValid = false;
+    return why;
+}
+
 void presentConvert()
 {
     uint8_t n = s_npend;
@@ -4340,6 +4410,8 @@ int presentListDlis(int list, const uint8_t*& lines)
 const char* presentFrame(int list)
 {
     const char* why = presentBuild(list);
+    if (!why)
+        why = presentCopper();
     if (!why)
         presentConvert();
     return why;

@@ -28,6 +28,7 @@ def cadence():
     assert fields[1]["changed"] == 1 and not fields[1]["published"] and not fields[1]["pending"]
     assert fields[2]["dropped"] == fields[3]["published"] == fields[3]["late"] == 1
     assert not fields[3]["vbi"] and fields[4]["pending"] == 1
+    assert [row["missed"] for row in fields] == [0, 1, 1, 1, 1]
     assert longest_no_event(fields, "published") == 2
     assert longest_no_event(fields, "passes") == 5
 
@@ -38,14 +39,15 @@ def presenter_timing():
     red.presenter_events = [
         (0, 10, "outside"),                  # a publication or return closes carried work
         (0, 20, "present"), (0, 40, "build"),
-        (2, 30, "present"), (2, 40, "convert"),
+        (2, 30, "present"), (2, 35, "copper"), (2, 40, "convert"),
         (3, 10, "present"), (3, 15, "outside"),
     ]
     stages = presenter_fields(red)
     assert [r["presenter_at_start"] for r in stages] == ["unknown", "build", "build", "convert"]
     assert [r["build_cycles"] for r in stages] == [60, 100, 30, 0]
+    assert [r["copper_cycles"] for r in stages] == [0, 0, 5, 0]
     assert [r["convert_cycles"] for r in stages] == [0, 0, 60, 10]
-    assert [r["present_cycles"] for r in stages] == [20, 0, 10, 5]
+    assert [r["present_cycles"] for r in stages] == [20, 0, 5, 5]
     assert [r["unknown_cycles"] for r in stages] == [10, 0, 0, 0]
     assert all(sum(v for k, v in r.items() if k.endswith("_cycles")) == 100 for r in stages)
 
@@ -107,6 +109,7 @@ def display_work():
     red.self.update({0x410: 200, 0x412: 100, 0x510: 96})
     red.counts.update({0x300: 2, 0x310: 3, 0x412: 63, 0x510: 2})
     red.stacks[(0x300,)] = 120
+    red.stacks[(0x300, ("irq", 0x600), 0x700)] = 300
     report = display_costs(red, dict(base=0, syms=[(0x300, "patchSpriteRows", "present.o")]))
     assert report == [
         "  patchSpriteRows: 2 calls, 60.0 inclusive cycles each, 3 sprite rows changed, 40.0 cycles per changed row",
