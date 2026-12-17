@@ -224,3 +224,31 @@ alley's 25 DLI requests. The walk-in completed after 889 fields (17.78 s) with 1
 passes. The diagnostic repeats displayed lists and was built separately. The next changes
 need to give guest code more time while meeting the full-picture deadline on each field.
 [Profile method](amiga-build.md#profiles) [Alley plan](open-work.md)
+
+#### Rebuilding an identical picture
+
+MEASURED in the same 50-field automatic walk-in trace. Of the 35 fields without a new
+pass, 24 executed zero user-mode instructions from the translated program. In 19 of those
+24 fields the VBI still called `presentSwap` to admit a build. Its input comes from the
+field that ended, and its build and publication can span later fields. The OS's VBI and
+the DLIs can also affect that input independently of main code.
+
+`compareLast` calls `placeDlis`, then checks display marks, PM bytes, PM registers and timed
+writes. When its input comparison returns `kRecolour`, the presenter builds sprites and
+updates the Copper list even if the change never reaches a visible row. The first branch
+into `kRecolour` in the 21 completed changed builds was an HPOS or SIZE register mismatch
+at the top (7), mismatch in their write count (5), changed PM bytes in the selected source
+(6), or a PM dirty granule (2). One took the top-register or band difference branch. These
+are the branches taken and some builds had several differences.
+
+In that trace, `buildSprites` averaged 26,308 inclusive cycles per field and `patchCopper`
+11,263. `rt_dli_run` averaged 27,070 inclusive cycles per field and `frameScan` 6,302.
+These averages include fields where the calls did not run.
+
+The trace has 22 Copper publications, including one whose build started before the
+window. Of the 21 with both scanouts available for comparison, 20 were followed by
+identical RGB pixels. A write in field N takes effect at the next Copper start in
+field N+1. Compare the screenshots of those two fields, stored with trace fields N+1
+and N+2. This comparison establishes when the output repeated. The full-picture gate
+checks each scanout against the reference picture due in that field.
+[Alley plan](open-work.md)

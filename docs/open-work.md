@@ -112,67 +112,73 @@ A500's own checks and speed are item 25's.
       one verified change per commit and compare each optimization with its parent on
       the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
-      7. **Restore alley cadence and close the budget.** The owner sees about 1 FPS on the A500.
-         The keys window on FS-UAE's PAL A500 has a second with just five guest passes and two
-         Copper publications. The extended walk-in has 93 identical video samples in a row
-         with 39 publications between them on the baseline. The current long moving captures
-         project 226–256% load at the reference pass rate. [Measurements](design.md#measured-alley-cadence)
+      7. **Restore alley speed.** The PAL A500 setup in FS-UAE took 1,453 fields (29.06 s)
+         from the first alley list to the cat visibly reaching centre. The original completes
+         the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL fields for
+         the automatic walk-in and at least 95% of the reference pass rate on the keys tape
+         as the working speed checkpoint. Step 8 still requires 50 complete, current pictures
+         per second. The measured A500 trace had 20 visually identical outputs across 21
+         comparable Copper publications. [Measurements](design.md#automatic-alley-walk-in)
 
-         1. Add repeatable full-frame accounting for the walk-in, keys to pause and first-bin
-            approach. Record the build, machine settings, launch path and input for the
-            reported slowdown. The automatic walk-in has a repeatable physical-field probe
-            from the first alley list to the guest and sprite endpoints, at 29.2 seconds
-            on PAL A500 FS-UAE and 1.6 on `a1200-fast`. Pair each PAL scanout with the full
-            atari800 picture due under O6 using matched guest state and input. Use the list the Copper latches
-            at field start to link a publication to its scanout. Track guest passes and Copper
-            publications in the same intervals to locate the cause of each miss. Report
-            the longest run of failed fields and the lowest count of valid frames in
-            any one-second interval. Check that the meter catches a field where one
-            sprite updates and the rest of the picture is stale, and a complete frame
-            displayed a field late.
-         2. Trace the longest stalls from VBI through build, conversion, publication and
-            scanout. Account for fields that miss VBI service, builds still in flight, lists
-            that repeat the same picture, and intervals when main code makes no progress.
-            The extended profiles now record elapsed presenter phases per field. MEASURED
-            in the walk-in and first-bin approach, 53 of 63 and 34 of 47 fields without
-            a VBI spent the entire field in the build with VERTB masked. Trace the remaining
-            missed fields and the keys startup gap, mostly between conversion entry and
-            publication or return. [Measurements](design.md#measured-alley-cadence)
-            In a one-second automatic walk-in trace, 49 fields serviced a VBI and 35
-            had no guest pass. Main code got 3% of CPU cycles. Include this case when
-            checking that shorter services return time to the guest, even in fields
-            where VBI delivery is healthy. [Walk-in measurements](design.md#automatic-alley-walk-in)
-         3. Reduce the cost of a changed frame. Start with sprite placement and Copper
-            patching or emission on the long captures, which converted zero playfield slots.
-            Sprite row patches now handle size and HPOS changes that affect only empty rows.
-            In the 400-field walk-in, sprite builds averaged 59,577 cycles against 106,046
-            on the parent, with 13 fields without a VBI against 63. In the 250-field first-bin
-            approach they averaged 57,381 against 134,607, with 14 fields without a VBI
-            against 47. The guest workload differed and the first-bin run made fewer passes.
-            Price the layout and palette portions of `buildCopper`, which still averaged
-            37,765 and 53,103 cycles per recoloured build in these windows. Check whether
-            the sprite eligibility scan can reuse its result across unchanged segments and
-            PM rows. Measure DLI replay and placement and the VBI collision walk up to
-            the publication deadline on the same walk-in input. Presentation, DLI work
-            and collisions occupy about 83% of CPU cycles in the trace. Track the CPU time
-            returned to guest code and the whole-picture deadlines together. Run the
-            existing atari800 frame and collision checks.
-            [Sprite costs](runtime.md#the-presenter)
-         4. Reduce the cost of a guest pass. At about 18.7 reference passes per field, the
-            entire A500 field would allow only about 7,600 cycles a pass. The keys model
-            already estimates 10,071 before field work. Use the keys and moving workloads
-            to price pacing, keeps, PM stores, position writes and collision reads. Preserve
-            guest timing and the `$66BA` call path.
-         5. Reprice field and pass work together at the reference pass and frame rates.
-            Use atari800's tapes to count the work in full-speed frames and measure unit costs
-            on the A500. Account for builds and VBIs the overloaded capture missed. Check
-            the longest frame costs as well as the average. Judge each change by matched work
-            and by the long cadence captures, and recheck the title for shared changes.
-            [Validation scope](checks.md)
-      8. **Accept the alley.** On the PAL A500, repeat the 20-field window, the extended walk-in
-         and first-bin approach, and the play-to-pause capture. Require one VBI and one
-         complete, current game picture in every PAL field. Verify the entire scanout
-         against the expected frame for that field. A stale region, a mixed frame that
+         1. **Reuse the picture before building it.** Start with the player and missile
+            comparison in `presentBuild`. Changes in recorded HPOS and SIZE writes, PM
+            bytes and PM dirty marks selected the changed path first in 20 of 21 completed
+            changed builds in the walk-in trace. Use the existing marks to limit the
+            comparison to affected inputs. Prove equality on occupied, visible sprite
+            rows and effective positions and widths. Use the selected PM source and
+            preserve snapshot-to-live changes that alter the picture. Combine this
+            with the display-list, plane, scroll, palette and DLI schedule checks against
+            the buffers due to be on show. Keep those buffers and skip sprite generation,
+            Copper patches and publication when the picture and its timed effects agree.
+            Measure the admission cost, builds, publications and guest passes on the
+            same 50 physical fields. Exercise unused writes and marks that prove
+            reusable, and sprite, colour and scroll changes without a new pass that must
+            reach the display.
+         2. **Cut the DLI cost in every field.** Price the alley's `$76E3` warm replays,
+            their record copies, and `placeDlis` by matched DLI index and step count.
+            Reuse the placed bands and value sources when the entry latch, timed path and
+            saved dependencies agree. When the same display record can be reused, apply
+            the handler's guest stores and latch effects without copying that record
+            again. Cover keep-set changes, collision-register writes, timing and cache
+            misses with the existing differential and sabotage checks.
+         3. **Cut the collision cost in every field.** Time `collideFrame`, its PM scan
+            and walk, and the work charged to collision reads and HITCLR. Use the scan's
+            existing occupancy and reuse machinery to avoid rescanning unchanged inputs.
+            Reuse a result only with the same timed DMA and position inputs, occupied
+            rows and latch interval. Keep the before-read and before-clear ordering and
+            compare every affected read against atari800.
+         4. **Make genuinely changed pictures meet their deadline.** Update the sprite
+            words and Copper value slots that changed. Keep sprite placement and the Copper
+            layout while their effective inputs hold. In the long walk-in and first-bin
+            windows, `buildCopper` averaged 37,765 and 53,103 cycles per recoloured build.
+            Price the template match, palette patch and full emission separately. Trace
+            the longest VERTB-masked builds and the keys startup conversion stall. Where
+            the deadline still fails, shorten the masked section by preparing work from a
+            frozen input into a free buffer. Publish only a complete list with matching
+            planes and sprites before the Copper latches it. Count every missed deadline.
+         5. **Fit the guest passes in the time saved.** The walk-in needs about 21.4
+            passes per field at reference speed. At 142,100 cycles per field, that leaves
+            about 6,630 cycles a pass if the guest gets the entire field. The keys model
+            prices a pass at 10,071 cycles before per-field work. Measure the translated
+            path, pacing and `$66BA`, keeps, PM stores, position writes and collision reads
+            on matched input. Reduce the hot paths in the translator and runtime, preserving
+            the original timing and the `$66BA` call path.
+         6. **Close the budget against the reference.** Measure the work per pass and
+            the unchanged, changed and startup field costs separately. Price them at the
+            original's counts, including work the overloaded run missed. A working split
+            for the automatic walk-in is about 35,000 cycles of field work and 4,800 per
+            pass. Rebalance it using the measured mixes and check the longest fields.
+            Use the automatic walk-in, keys to pause and first-bin approach to check
+            both speed and cadence, and recheck the title for shared changes. Extend the
+            ledger to pair each scanout with the full atari800 picture due under O6 from
+            matched guest state and input. Track guest passes, the Copper list actually
+            latched, failed fields, the longest failure run and the worst rolling second.
+            The meter must catch a single moving sprite over a stale field and a full
+            picture delivered one field late. [Validation scope](checks.md)
+      8. **Accept the alley.** On the PAL A500, repeat the automatic walk-in, the 20-field
+         window, the extended walk-in and first-bin approach, and the play-to-pause capture.
+         Require one VBI and one complete, current game picture in every PAL field. Verify
+         the entire scanout against the expected frame for that field. A stale region, a mixed frame that
          disagrees with the reference's raster timing, a late publication or a dropped
          presentation fails the field. The A500 keys and joystick tapes and their controls
          must pass, with no guest cycles dropped in the alley and the existing reference
