@@ -110,31 +110,46 @@ A500's own checks and speed are item 25's.
       optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
       O14, O19.)
 
-      7. **Close the pass budget.** Recompute `make feasibility` with the new measured
-         runtime and the reference's pass counts. The phase calculation and regular delay
-         stride are cheaper, and the two hottest generated stores have guarded PM paths.
-         The report prices pacing, keeps, RANDOM, position writes and collision entries.
-         Free Copper buffers now reuse matching layouts with owned scrolling planes. The
-         template emitter uses a fixed palette source table and advances through its slots in
-         order. The sprite scan skips empty groups of PM rows. The keys capture still projects
-         222.7% load at the reference pass rate, with 733 cycles per pass left after frame work.
-         Reduce the per-field DLI and sprite costs
-         as well as the per-pass costs. MEASURED in the reference's NTSC keys tape from
-         play to pause, 1,988 of 3,884 writes into PM RAM repeat the byte already there.
-         A trial skipped equal bytes at the guarded stores before the next collision scanline.
-         In each of two 221-field PAL keys captures the trial omitted 47 of 192 hooks at
-         those sites and ran 177 passes against the parent's 223. It also missed the a1200-030
-         input check's `$66BA` rate tolerance. The trial was discarded. Price changes to keeps,
-         PM stores and waits against the keys and fence workloads. Recheck the title for
-         shared changes.
-         [Measurements](design.md#feasibility) [Validation scope](checks.md)
-      8. **Accept the alley.** On the PAL A500, repeat the 20-field window and the
-         play-to-pause cadence capture. Require a VBI per emulated field and every changed
-         alley frame published on schedule, with no late or dropped presentations. The
-         A500 keys and joystick tapes and their controls must pass, with no guest cycles
-         dropped in the alley and the existing reference tolerances of 5% for passes and
-         15% for `$66BA` calls. Check the moving alley segment of the A500's steered route
-         under the same field accounting. Record the result in the runtime, translator
+      7. **Restore alley cadence and close the budget.** The owner sees about 1 FPS on the A500.
+         The keys window on FS-UAE's PAL A500 has a second with just five guest passes and two
+         Copper publications. The extended walk-in has 93 identical video samples in a row
+         with 39 publications between them. The longer moving captures project 241–250% load
+         at the reference pass rate. [Measurements](design.md#measured-alley-cadence)
+
+         1. Add repeatable video and field accounting for the walk-in, keys to pause and
+            first-bin approach. Record the build, machine settings, launch path and input for
+            the reported slowdown. Compare the visible cat, guest passes and Copper
+            publications over the same intervals. Record the longest repeat and the slowest
+            one-second window alongside the averages.
+         2. Trace the longest stalls from VBI through build, conversion, publication and
+            scanout. Account for fields that miss VBI service, builds still in flight, lists
+            that repeat the same picture, and intervals when main code makes no progress.
+            Identify which work masks or preempts the VBI and which work holds up a new list.
+         3. Reduce the cost of a changed frame. Start with sprite placement and Copper
+            patching or emission on the long captures, which converted zero playfield slots.
+            Reuse sprite placement and Copper layout where their inputs permit. Then measure
+            the DLI replay and placement work and the VBI collision walk, including their
+            contribution to missed deadlines. Run the existing atari800 frame and collision checks.
+         4. Reduce the cost of a guest pass. At about 18.7 reference passes per field, the
+            entire A500 field would allow only about 7,600 cycles a pass. The keys model
+            already estimates 10,034 before field work. Use the keys and moving workloads
+            to price pacing, keeps, PM stores, position writes and collision reads. Preserve
+            guest timing and the `$66BA` call path.
+         5. Reprice field and pass work together at the reference pass and frame rates.
+            Use atari800's tapes to count the work in full-speed frames and measure unit costs
+            on the A500. Account for builds and VBIs the overloaded capture missed. Check
+            the longest frame costs as well as the average. Judge each change by matched work
+            and by the long cadence captures, and recheck the title for shared changes.
+            [Validation scope](checks.md)
+      8. **Accept the alley.** On the PAL A500, repeat the 20-field window, the extended walk-in
+         and first-bin approach, and the play-to-pause capture. Require a VBI per emulated
+         field and every changed alley frame published on schedule, with no late or dropped
+         presentations. Check the video and pass cadence during the visible movement that
+         reproduced the slowdown. The A500 keys and joystick tapes and their controls must
+         pass, with no guest cycles dropped in the alley and the existing reference
+         tolerances of 5% for passes and 15% for `$66BA` calls. Check the moving alley
+         segment of the A500's steered route under the same field accounting. Record the
+         result in the runtime, translator
          design and feasibility docs. The full A500 route acceptance below covers the
          rooms and return to the title as well.
 

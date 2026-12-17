@@ -83,6 +83,10 @@ feasibility`. The load and pass budget use the reference's main-code pass counts
 the title's idle passes. The model prices keeps and PM stores by their measured entry names
 and uses observed calls per pass for these entries in the alley, where checked stores can
 take either path. It also uses observed calls per pass for the VCOUNT hook and wait setup.
+The load is projected demand at the reference rate. It combines the saturated run's
+average frame work with the estimated cost of running the reference's passes each field.
+Skipped builds and missed VBIs change the amount of frame work measured by that run.
+Actual progress and display cadence come from the field ledger and video samples.
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
@@ -121,3 +125,34 @@ Two consequences of the 68000 shape the memory contract: a word access at an odd
 faults, so the x86 ports' byte-reversed guest RAM with native little-endian words cannot be
 used unchanged for 6502 pointers at arbitrary zero-page addresses; and there is no scaled
 index or 32-bit multiply, so the translator lowers through the 68000 form of every idiom.
+
+### Measured alley cadence
+
+MEASURED on the `261661a` runtime in deterministic FS-UAE on the PAL A500 setup. The
+standard alley, keys and fence captures repeated their field ledgers from the previous
+profiling session. The extended walk-in starts at play+60 with the stick held right.
+The extended first-bin approach starts at X 48 on the ground, play+484 in this run,
+with right held throughout.
+
+| Capture | PAL fields | Guest passes | Fields without a VBI | Copper publications (late) | Projected load |
+|---|---:|---:|---:|---:|---:|
+| Play+60, stick right | 20 | 47 | 0 | 8 (8) | 196.6% |
+| Play+1 to pause | 227 | 277 | 24 | 70 (69) | 222.7% |
+| Extended walk-in | 400 | 336 | 63 | 120 (120) | 241.0% |
+| Extended first-bin approach | 250 | 180 | 47 | 64 (63) | 249.8% |
+
+The keys capture's first 50 fields completed five passes and published two lists. Its
+longest completed build-to-publication interval was 1,879,552 cycles, about 265 ms
+including preemption. The first 93 video samples of the extended walk-in were identical
+despite 39 Copper publications in the 92 intervening fields. Across the walk-in capture
+there were 52 changes between consecutive video samples. During the 250-field first-bin
+approach the visible cat's silhouette changed 31 times, with four to eight changes in a
+rolling second. These are emulator measurements for the recorded input.
+
+The long walk-in converted zero playfield slots. On its 120 recoloured builds
+`buildSprites`, `buildCopper` and `placeDlis` averaged about 106,000, 66,300 and 13,900
+inclusive cycles per call respectively. Those three calls already exceed a field's
+budget. The DLI surface averaged 42,100 cycles per field across the capture. The keys
+estimate prices a guest pass at 10,034 cycles, which at 18.7 passes per field exceeds
+the full field budget before any frame work. [Alley plan](open-work.md)
+[Profile method](amiga-build.md#profiles)

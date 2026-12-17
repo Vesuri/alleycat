@@ -163,6 +163,16 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   measures mean and longest elapsed cycles from `presentBuild` to the COP1LC store, including
   intervening interrupts and only counting publications whose build started in the capture.
   `python3 tests/alley_profile_check.py` checks field ownership and cycle attribution.
+- **Video cadence.** The extended captures used the `alley` and `alley-fence` input and
+  alignment, with 400 and 250 fields in consecutive chunks of up to 40. Read the
+  Barto screenshots from the raw traces before discarding them. Each screenshot shows
+  the field immediately before its trace field, so the gap from sample N to sample N+1
+  belongs to ledger field N. Compare decoded RGB images for full-picture changes.
+  For the first-bin approach, the visible cat is the dark silhouette in the
+  754-by-576 capture's rectangle x=0–269, y=452–479. Count changes in its binary
+  mask with green below 32, over consecutive samples and sliding 50-field windows.
+  Thresholds 24 and 40 gave the same approach counts. A publication can produce
+  a repeat of the previous picture. [Measured cadence](design.md#measured-alley-cadence)
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18
