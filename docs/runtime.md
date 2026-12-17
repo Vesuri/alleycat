@@ -751,10 +751,12 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   the last page and row across a vertical blank that can preempt the store. The wait snapshot
   and live source selection compare the marked bytes in those pages. SIOV checks every page
   if a sector lands in PM memory. A changed byte marks that page's row in all three lists.
-  Building one list consumes its marks. With a stable normal-width
-  layout, the builder redraws only the marked rows of those objects and finds sprite positions
-  from their occupied rows and HPOS segments. Other layouts run the span builder, which uses
-  the union of the page marks when its layout and mask still hold. A changed layout or mask
+  Building one list consumes its marks. With normal width and consistent right-edge
+  visibility on each object's occupied rows, the builder redraws only the marked rows of
+  those objects and finds sprite positions from their occupied rows and HPOS segments. It
+  checks the selected PM group's bytes where a size or HPOS segment could make the layout
+  ineligible. Each missile's two bits are tested separately. Other layouts run the span builder,
+  which uses the union of the page marks when its layout and mask still hold. A changed layout or mask
   rebuilds the affected list. The span builder clears occupied sprite rows with one longword
   store per row. Control words are written only when their values change. A sprite's new HSTART
   takes effect through a Copper SPRxPOS slot on the first line it shows there. A build that
@@ -940,6 +942,19 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   222 fields and 277 in 227, and had 69 late publications each. Play+60 ran 38 and 47
   passes in 20 fields. The 40-field fence windows ran 30 and 25 passes and started at
   play+360 and play+484. [Profile method](amiga-build.md#profiles) [Feasibility](design.md#feasibility)
+- **MEASURED with sprite patches across empty size and HPOS segments on the PAL A500.**
+  `tools/a500_profile.sh` ran the parent and this build in the same named scenes. In the
+  extended walk-in, `buildSprites` averaged 106,046 and 59,577 inclusive cycles over 120
+  and 145 calls. In the extended first-bin approach, it averaged 134,607 and 57,381 over
+  64 and 84 calls. Every call in both current captures used `patchSpriteRows`. The parent
+  used the span builder throughout both windows and expanded zero double-width rows.
+  The extra eligibility checks averaged 970 cycles per call over 2,320 calls in the
+  walk-in and 1,036 over 938 in the first-bin approach. The keys window's average sprite
+  build cost was 70,299 and 54,792 cycles over 70 and 78 calls. Each keys run converted
+  272 slots. Both long captures converted zero. The title took 17,854 and 19,859 cycles a
+  sprite build over 100 and 99 calls. The title's eligibility checks never entered the
+  occupancy scan. The runs differed in guest progress, sprite patches and Copper work.
+  [Profile method](amiga-build.md#profiles) [Cadence](design.md#measured-alley-cadence)
 - **Build, then conversions.** `presentBuild` walks, writes the copper list and clears the marks
   it read, with VERTB masked; `presentConvert` then converts the lines the walk found, with
   VERTB enabled (above, "Nesting"). A write meanwhile marks its granule again for the next

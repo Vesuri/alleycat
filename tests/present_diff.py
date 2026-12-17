@@ -758,6 +758,8 @@ def main():
         masked[0] += r is not None
         unmasked[0] += bool(r)
 
+    if "pm-keys" in args[2:]:
+        failures += empty_sprite_span_check(lib)
     nstates = len(args) - 2
     print(f"present: {total} pixels compared over {nstates} frames; {pm_changed[0]} frames' "
           f"sprites built again after PM memory changed; {dli_recoloured[0]} recoloured by their "
@@ -1162,6 +1164,51 @@ def pm_wait_check(lib, state, ram, pram, inp, spr0, spr1):
         out += pm_display_check(lib, state, ram, inp)
     lib.present(ram, inp, True)
     return out
+
+
+def empty_sprite_span_check(lib):
+    """An occupied row entering a wide or clipped range changes how its sprite is built."""
+    ram = bytearray(0x10000)
+    ram[0x9000:0x9006] = bytes((0x42, 0, 0xB8, 0x41, 0, 0x90))
+    top = bytearray(0x50)
+    top[3] = top[4] = top[5] = 0x52
+    top[0x1B], top[0x1D] = 0x11, 3
+    top[0x40], top[0x43], top[0x47], top[0x49] = 0x3E, 0x90, 0xA0, 0x50
+    ram[0xA710], ram[0xA310], ram[0xA314] = 0x81, 1, 4
+    # The empty range starts and ends within a group with data. M0 is clipped
+    # while M1 has data in the shared missile byte.
+    moves = [(18, 0, 11, 1), (23, 0, 11, 0), (18, 0, 4, 0xF0), (23, 0, 4, 0x52)]
+    why = lib.present(ram, Input(top, [], []), True)
+    if why:
+        return [f"empty sprite spans: initial frame stopped: {why}"]
+
+    def check(expected):
+        why = lib.present(ram, Input(top, [], moves), False)
+        if why:
+            return [f"empty sprite spans: {why}"]
+        words = lib.L.present_sprites(0)
+        for (sp, line), want in expected.items():
+            i = sp * SPRITE_WORDS + 2 + 2 * (line - 8)
+            got = tuple(words[i:i + 2])
+            if got != want:
+                return [f"empty sprite spans: sprite {sp} line {line}: {got} instead of {want}"]
+        return []
+
+    empty = {(3, 16): (0, 0xC003), (3, 20): (0, 0), (4, 16): (0x3000, 0),
+             (4, 20): (0, 0), (5, 20): (0, 0x3000), (6, 20): (0, 0)}
+    failures = check(empty)
+    ram[0xA717] = 0x80            # exactly at the closing line, at normal width
+    empty[3, 23] = (0, 0xC000)
+    failures += check(empty)
+    ram[0xA714] = 0x81
+    failures += check(empty | {(3, 20): (0, 0xF000), (6, 20): (15, 15)})
+    ram[0xA714] = 0
+    failures += check(empty)
+    ram[0xA314] = 5
+    failures += check(empty)
+    ram[0xA314] = 4
+    failures += check(empty)
+    return failures
 
 
 def pm_display_check(lib, state, ram, inp):

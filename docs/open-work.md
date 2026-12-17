@@ -115,13 +115,14 @@ A500's own checks and speed are item 25's.
       7. **Restore alley cadence and close the budget.** The owner sees about 1 FPS on the A500.
          The keys window on FS-UAE's PAL A500 has a second with just five guest passes and two
          Copper publications. The extended walk-in has 93 identical video samples in a row
-         with 39 publications between them. The longer moving captures project 241–250% load
-         at the reference pass rate. [Measurements](design.md#measured-alley-cadence)
+         with 39 publications between them on the baseline. The current long moving captures
+         project 226–256% load at the reference pass rate. [Measurements](design.md#measured-alley-cadence)
 
          1. Add repeatable full-frame accounting for the walk-in, keys to pause and first-bin
             approach. Record the build, machine settings, launch path and input for the
             reported slowdown. Pair each PAL scanout with the full atari800 picture due
-            under O6 using matched guest state and input. Track guest passes and Copper
+            under O6 using matched guest state and input. Use the list the Copper latches
+            at field start to link a publication to its scanout. Track guest passes and Copper
             publications in the same intervals to locate the cause of each miss. Report
             the longest run of failed fields and the lowest count of valid frames in
             any one-second interval. Check that the meter catches a field where one
@@ -137,12 +138,20 @@ A500's own checks and speed are item 25's.
             publication or return. [Measurements](design.md#measured-alley-cadence)
          3. Reduce the cost of a changed frame. Start with sprite placement and Copper
             patching or emission on the long captures, which converted zero playfield slots.
-            Reuse sprite placement and Copper layout where their inputs permit. Then measure
-            the DLI replay and placement work and the VBI collision walk, including their
-            contribution to missed deadlines. Run the existing atari800 frame and collision checks.
+            Sprite row patches now handle size and HPOS changes that affect only empty rows.
+            In the 400-field walk-in, sprite builds averaged 59,577 cycles against 106,046
+            on the parent, with 13 fields without a VBI against 63. In the 250-field first-bin
+            approach they averaged 57,381 against 134,607, with 14 fields without a VBI
+            against 47. The guest workload differed and the first-bin run made fewer passes.
+            Price the layout and palette portions of `buildCopper`, which still averaged
+            37,765 and 53,103 cycles per recoloured build in these windows. Check whether
+            the sprite eligibility scan can reuse its result across unchanged segments and
+            PM rows. Then measure DLI replay and placement and the VBI collision walk up to
+            the publication deadline. Run the existing atari800 frame and collision checks.
+            [Sprite costs](runtime.md#the-presenter)
          4. Reduce the cost of a guest pass. At about 18.7 reference passes per field, the
             entire A500 field would allow only about 7,600 cycles a pass. The keys model
-            already estimates 10,034 before field work. Use the keys and moving workloads
+            already estimates 10,071 before field work. Use the keys and moving workloads
             to price pacing, keeps, PM stores, position writes and collision reads. Preserve
             guest timing and the `$66BA` call path.
          5. Reprice field and pass work together at the reference pass and frame rates.

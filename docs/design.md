@@ -92,17 +92,19 @@ PAL field, with the reference's raster timing. [Alley plan](open-work.md)
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
-| title+120 | 100,506 | presenter 47,761, DLIs 23,682, collisions 7,769, OS VBI 2,924 | 163.8% | 30% |
-| alley, play+60 | 120,009 | presenter 51,781, DLIs 42,699, collisions 13,421, clock 1,620 | 196.6% | 13% |
-| alley, keys to pause | 126,660 | presenter 61,008, DLIs 42,212, collisions 12,979, clock 1,508 | 222.7% | 7% |
+| title+120 | 103,051 | presenter 51,307, DLIs 23,688, collisions 7,863, OS VBI 2,924 | 165.7% | 28% |
+| alley, play+60 | 119,607 | presenter 51,052, DLIs 43,880, collisions 12,716, clock 1,776 | 213.0% | 11% |
+| alley, keys to pause | 126,020 | presenter 58,727, DLIs 42,536, collisions 14,195, clock 1,539 | 222.7% | 8% |
+| alley, extended walk-in | 126,737 | DLIs 47,892, presenter 45,254, collisions 21,777, clock 1,794 | 226.4% | 7% |
+| alley, extended first-bin approach | 129,749 | DLIs 48,207, presenter 46,865, collisions 22,765, clock 1,706 | 255.6% | 5% |
 
-The current 100-field title window ran 253 attract steps, 2.53 a field against the reference's
-2.86. It published 100 Copper lists and dropped no presentations. The parent ran 244 steps,
-published 99 lists and dropped no presentations in its window.
+The 100-field title+120 windows ran 253 and 229 attract steps (2.53 and 2.29 a field
+against the reference's 2.86). They dropped no presentations. The parent published 100
+Copper lists and emitted one template. The current build published 99 and emitted six.
+The occupancy scan added for the alley ran zero times in the title window.
 
-The parent's keys window projected 233.0% load. The current one has fewer PM stores and keep
-calls per pass and a lower per-field runtime cost. It leaves 733 cycles per pass for an
-estimated 10,034 at the reference's 18.7 passes per field. The translated main path accounts
+The current keys estimate leaves 768 cycles per pass for an estimated 10,071 at the
+reference's 18.7 passes per field. The translated main path accounts
 for 3,177 cycles per pass. Its two hottest stores
 at `$6FA6` and `$6FAB` cost 174 and 162 static cycles on the emitted PM path, excluding runtime
 bodies. The highest per-field costs are the presenter and DLIs. [Alley plan](open-work.md)
@@ -167,4 +169,30 @@ inclusive cycles per call respectively. Those three calls already exceed a field
 budget. The DLI surface averaged 42,100 cycles per field across the capture. The keys
 estimate prices a guest pass at 10,034 cycles, which at 18.7 passes per field exceeds
 the full field budget before any frame work. [Alley plan](open-work.md)
+[Profile method](amiga-build.md#profiles)
+
+MEASURED with sprite patches allowed across empty size and HPOS segments, using the same
+scenes and machine settings as the parent. The extended first-bin approach again started
+at X 48 on the ground, at play+405 on this build.
+
+| Capture | PAL fields | Guest passes | Fields without a VBI | Copper publications (late) |
+|---|---:|---:|---:|---:|
+| Play+60, stick right | 20 | 41 | 0 | 10 (9) |
+| Play+1 to pause | 222 | 281 | 15 | 78 (73) |
+| Extended walk-in | 400 | 460 | 13 | 144 (143) |
+| Extended first-bin approach | 250 | 175 | 14 | 84 (83) |
+
+The walk-in averaged 214,436 elapsed cycles from build entry to publication over 144
+completed publications, with a maximum of 458,906. The parent averaged 303,243 over
+120 publications with a maximum of 620,042. The new run served more VBIs and dropped
+188 presentations and 644,669 guest cycles, against 179 presentations and 459,787
+guest cycles on the parent. Fields spent entirely in the masked build without a VBI
+fell from 53 to 5 in the walk-in and from 34 to 9 in the first-bin approach. The keys
+capture's lowest rolling second had 10 passes and 5 publications, against 5 and 2 on
+the parent. The longest keys stretch without a publication was still 23 fields.
+`buildCopper` still averaged 37,765 and 53,103 inclusive cycles per recoloured build in
+the current walk-in and first-bin approach. `patchCopper` averaged 28,049 and 29,761
+cycles over 140 and 75 calls. The 4 and 9 full emissions averaged 174,688 and 175,570.
+The short and first-bin runs completed fewer guest passes. Each capture's guest workload depends
+on how far that build advanced in game time. [Sprite costs](runtime.md#the-presenter)
 [Profile method](amiga-build.md#profiles)

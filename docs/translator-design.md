@@ -328,6 +328,11 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
   A pacing wait can retire the carried mark once it has collected it. The presenter keeps
   separate marks by page for the live bytes, the wait snapshot and each Copper buffer. A
   simple sprite patch takes the marks of its own player's page or the shared missile page.
+  A size or position change on an empty range leaves the sprite words independent of
+  other objects. The simple patch is eligible when every occupied row of each active
+  player has normal width, and all occupied rows of each object agree on whether it
+  starts inside the display's right edge. A missile's occupied rows use its own two
+  bits in the shared byte. The test uses the same selected PM bytes as the row builder.
   The general sprite builder uses the union because objects can cover each other on a row.
   When selected live or snapshot PM changes, the presenter updates each page's bitmap
   of nonempty groups of eight rows. The sprite scan skips empty groups of the enabled

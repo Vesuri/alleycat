@@ -2590,8 +2590,29 @@ const char* drawSpriteSpans(int list, const uint8_t* dirty, SprKeep& keep, uint1
     return 0;
 }
 
-// Normal-width players and unmasked missiles have a fixed sprite and colour on each row.
-// HPOS can change without changing the data words, while the sprite stays inside the window.
+// The PM group map skips empty groups. Clip the first and last groups to this segment,
+// and on the missile page test just this object's bits.
+bool spriteRowsOccupied(int sp, int from, int to)
+{
+    int page = sp < 4 ? sp + 1 : 0;
+    const uint8_t* pm = s_pmBase + 0x300 + 0x100 * page;
+    uint8_t mask = sp < 4 ? 0xFF : (uint8_t)(3u << (2 * (sp - 4)));
+    uint32_t groups = s_pmGroups[page];
+    int end = (to + 7) >> 3;
+    for (int group = from >> 3; group < end; group++) {
+        group = firstMarkedRow(&groups, group, end);
+        if (group == end)
+            break;
+        int first = group * 8, last = first + 8;
+        for (int row = from > first ? from : first; row < last && row < to; row++)
+            if (pm[row] & mask)
+                return true;
+    }
+    return false;
+}
+
+// Normal-width players and unmasked missiles have a fixed sprite and colour on each
+// occupied row. Empty rows do not constrain width or visibility.
 int simpleSpriteKey(const PresentInput& in)
 {
     uint8_t dma = in.top[kDmactl], ctl = in.top[kGractl];
@@ -2604,13 +2625,32 @@ int simpleSpriteKey(const PresentInput& in)
     for (int sp = 0; sp < kPresentSprites; sp++) {
         if (!(active & (1 << sp)))
             continue;
-        if (sp < 4 && (s_spr.n[8 + sp] != 1 || (s_spr.seg[8 + sp][0].value & 1)))
-            return -1;
+        if (sp < 4) {
+            const Seg* size = s_spr.seg[8 + sp];
+            int n = s_spr.n[8 + sp];
+            for (int k = 0; k < n; k++)
+                if ((size[k].value & 1) &&
+                    spriteRowsOccupied(sp, size[k].from, k + 1 < n ? size[k + 1].from : kLast))
+                    return -1;
+        }
         const Seg* hp = s_spr.seg[sp];
         bool visible = 2 * hp[0].value + kHstart < kWindowStop;
-        for (int k = 1; k < s_spr.n[sp]; k++)
-            if ((2 * hp[k].value + kHstart < kWindowStop) != visible)
-                return -1;
+        int n = s_spr.n[sp];
+        int k = 1;
+        while (k < n && (2 * hp[k].value + kHstart < kWindowStop) == visible)
+            k++;
+        if (k < n) {
+            bool occupied = false;
+            for (int j = 0; j < n; j++) {
+                if (!spriteRowsOccupied(sp, hp[j].from, j + 1 < n ? hp[j + 1].from : kLast))
+                    continue;
+                bool shown = 2 * hp[j].value + kHstart < kWindowStop;
+                if (occupied && visible != shown)
+                    return -1;
+                visible = shown;
+                occupied = true;
+            }
+        }
         if (!visible)
             active &= ~(1 << sp);
     }
