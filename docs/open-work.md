@@ -103,12 +103,14 @@ A500's own checks and speed are item 25's.
          including 12,642 self cycles in sprite row updates and 7,736 in Copper palette patches.
          A repeat of the current build ran 207 steps, published 96 lists, dropped four
          presentations and spun on none of 311 waits.
-    - **The alley's plan for 50 FPS on the PAL A500.** Run one NTSC frame's worth of guest time
-      per PAL field at the original's pass rate.
-      Publish every changed frame in time for the next Copper start. An unchanged frame can
-      keep the list already on show. Use one verified change per commit and compare each
-      optimization with its parent on the same workload. ([Design](design.md) O2, O6, O10,
-      O14, O19.)
+    - **The alley's plan for 50 full frames per second on the PAL A500.** Run one NTSC
+      frame's worth of guest time per PAL field at the original's pass rate. Each PAL
+      scanout counts at most once and must show the entire game picture due for that
+      field, including the playfield, scrolling, palette, players and missiles, with
+      the original's timed changes. Publish in time for its Copper start. Reuse the
+      displayed frame when the entire picture due for the new field is identical. Use
+      one verified change per commit and compare each optimization with its parent on
+      the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
       7. **Restore alley cadence and close the budget.** The owner sees about 1 FPS on the A500.
          The keys window on FS-UAE's PAL A500 has a second with just five guest passes and two
@@ -116,11 +118,15 @@ A500's own checks and speed are item 25's.
          with 39 publications between them. The longer moving captures project 241–250% load
          at the reference pass rate. [Measurements](design.md#measured-alley-cadence)
 
-         1. Add repeatable video and field accounting for the walk-in, keys to pause and
-            first-bin approach. Record the build, machine settings, launch path and input for
-            the reported slowdown. Compare the visible cat, guest passes and Copper
-            publications over the same intervals. Record the longest repeat and the slowest
-            one-second window alongside the averages.
+         1. Add repeatable full-frame accounting for the walk-in, keys to pause and first-bin
+            approach. Record the build, machine settings, launch path and input for the
+            reported slowdown. Pair each PAL scanout with the full atari800 picture due
+            under O6 using matched guest state and input. Track guest passes and Copper
+            publications in the same intervals to locate the cause of each miss. Report
+            the longest run of failed fields and the lowest count of valid frames in
+            any one-second interval. Check that the meter catches a field where one
+            sprite updates and the rest of the picture is stale, and a complete frame
+            displayed a field late.
          2. Trace the longest stalls from VBI through build, conversion, publication and
             scanout. Account for fields that miss VBI service, builds still in flight, lists
             that repeat the same picture, and intervals when main code makes no progress.
@@ -142,16 +148,16 @@ A500's own checks and speed are item 25's.
             and by the long cadence captures, and recheck the title for shared changes.
             [Validation scope](checks.md)
       8. **Accept the alley.** On the PAL A500, repeat the 20-field window, the extended walk-in
-         and first-bin approach, and the play-to-pause capture. Require a VBI per emulated
-         field and every changed alley frame published on schedule, with no late or dropped
-         presentations. Check the video and pass cadence during the visible movement that
-         reproduced the slowdown. The A500 keys and joystick tapes and their controls must
-         pass, with no guest cycles dropped in the alley and the existing reference
-         tolerances of 5% for passes and 15% for `$66BA` calls. Check the moving alley
-         segment of the A500's steered route under the same field accounting. Record the
-         result in the runtime, translator
-         design and feasibility docs. The full A500 route acceptance below covers the
-         rooms and return to the title as well.
+         and first-bin approach, and the play-to-pause capture. Require one VBI and one
+         complete, current game picture in every PAL field. Verify the entire scanout
+         against the expected frame for that field. A stale region, a mixed frame that
+         disagrees with the reference's raster timing, a late publication or a dropped
+         presentation fails the field. The A500 keys and joystick tapes and their controls
+         must pass, with no guest cycles dropped in the alley and the existing reference
+         tolerances of 5% for passes and 15% for `$66BA` calls. Apply the same full-frame
+         check to the moving alley segment of the A500's steered route. Record the
+         result in the runtime, translator design and feasibility docs. The full A500
+         route acceptance below covers the rooms and return to the title as well.
 
     - A500 input and full route. The input reaches the registers (TRIG0 0 and PORTA `$F7`
       with the fire button and the stick right, MEASURED). The title's main code misses a

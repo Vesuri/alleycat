@@ -86,7 +86,9 @@ take either path. It also uses observed calls per pass for the VCOUNT hook and w
 The load is projected demand at the reference rate. It combines the saturated run's
 average frame work with the estimated cost of running the reference's passes each field.
 Skipped builds and missed VBIs change the amount of frame work measured by that run.
-Actual progress and display cadence come from the field ledger and video samples.
+The field ledger records guest progress and publication timing. Video samples show
+whether pixels changed. Full-frame acceptance requires the whole picture due for each
+PAL field, with the reference's raster timing. [Alley plan](open-work.md)
 
 | Screen | Runtime a field | Of it | Estimated load | Estimated pass capacity |
 |---|---|---|---|---|
@@ -147,7 +149,9 @@ including preemption. The first 93 video samples of the extended walk-in were id
 despite 39 Copper publications in the 92 intervening fields. Across the walk-in capture
 there were 52 changes between consecutive video samples. During the 250-field first-bin
 approach the visible cat's silhouette changed 31 times, with four to eight changes in a
-rolling second. These are emulator measurements for the recorded input.
+rolling second. These emulator measurements track activity in the recorded input.
+Full-frame throughput still needs a field-by-field comparison against the expected
+whole picture.
 
 The long walk-in converted zero playfield slots. On its 120 recoloured builds
 `buildSprites`, `buildCopper` and `placeDlis` averaged about 106,000, 66,300 and 13,900
