@@ -123,30 +123,31 @@ A500's own checks and speed are item 25's.
       first playable frame until the cat is shown at the centre, took 849 PAL fields. The
       first alley list came at field 30, the sprite reached the centre at 840 and the guest
       finished at 849. The reference runs those 1,200 passes in 56 NTSC frames, 21.43 a
-      field under O6; the A500 ran 1.41 (6.6%), and the translated main code got 2.8% of
-      the CPU. Each item below is priced at the reference's rate:
+      field under O6. The A500 ran 1.41 (6.6%), and the translated main code got 2.3% of
+      the CPU. The meter charges the deferred VBI to field service even when its generated
+      entry is the root of the captured stack. Each item below is priced at the reference's rate.
 
       | Work | Now | Target |
       |---|---:|---:|
-      | Translated main code, a pass | 2,841 | 2,300 |
-      | Runtime calls from main code, a pass | 8,615 | 1,000 |
+      | Translated main code, a pass | 2,266 | 2,300 |
+      | Runtime calls from main code, a pass | 8,326 | 1,000 |
       | DLIs, a VBI | 46,609 | 5,000 |
       | Collisions beyond the calls, a VBI | 20,895 | 4,000 |
-      | Delivery, OS VBI, sound, clock, waits, guest VBI, the rest, a VBI | 13,946 | 9,000 |
+      | Delivery, OS VBI, sound, clock, waits, guest VBI, the rest, a VBI | 15,206 | 9,000 |
       | Presenter, a changed picture | 143,663 | 25,000 |
       | Presenter, an unchanged picture | 51,964 | 2,000 |
-      | A field: 21.43 passes, one VBI, a changed picture | 470,592 (332%) | 114,000 (80%) |
+      | A field: 21.43 passes, one VBI, a changed picture | 453,340 (320%) | 114,000 (80%) |
 
-      The runtime has to fall about sixfold, from about 410,000 cycles a field at the
+      The runtime has to fall about sixfold, from about 405,000 cycles a field at the
       reference's rate to about 64,000; at the busiest reference field's 24 passes the
-      targets come to 122,000 (86%). The field's own work (81,450 cycles a VBI and the
+      targets come to 122,000 (86%). The field's own work (82,710 cycles a VBI and the
       picture) fills the field before a single pass, and the runtime calls from main code
-      cost three times the code that makes them. No function takes more than 9% of the
+      cost about 3.7 times the code that makes them. No function takes more than 9% of the
       cycles: the cost is in the shape of the runtime, not in one routine. Each runtime call
       from main code works out the guest time and the frame position, and most bring the
       frame's keeps or collisions up to it before they return: 875–1,771 cycles a call
       besides the DLI evaluation and the collision walk they trigger (keeps 1.94 a pass, PM
-      stores 1.27, the pacing hook 1.01, P0PL and P1PL 0.52 each, RANDOM 0.34, HITCLR
+      stores 1.27, the pacing hook 1.01, P0PL and P1PL 0.52 each, RANDOM 0.22, HITCLR
       0.26, HPOSP0 and HPOSP1 0.10 each, the wait's setup 0.15 at 6,312). Nearly every DLI
       (19,795 of 19,979) replays its recorded steps, about 1,920 cycles a DLI, though
       `$76E3`'s writes are constants and bytes at addresses fixed by the DLI counter. An
@@ -164,8 +165,20 @@ A500's own checks and speed are item 25's.
          inside a word). The pacing hook compares a5 with the count at which VCOUNT reaches
          `$41` and returns the turns without C. RANDOM advances the poly17 index by the
          cycles since its last read. Targets: the pacing hook and RANDOM 150 cycles a call
-         (1,342 and 1,349 now), the wait's setup 1,000 (6,312). Checks: `make test-pace`,
+         (1,342 and 1,145 now), the wait's setup 1,000 (6,312). Checks: `make test-pace`,
          `make test-host`, and `make test-input`'s pacing.
+
+         MEASURED on the same 1,200-pass walk-in and 100-field title workloads, against the
+         current runtime's 849 walk-in fields and 252 title steps. A folded beam position
+         and an assembly VCOUNT search took 561 cycles a hook, 7,238 a wait, 902 fields,
+         and 230 title steps. Grouping the PM snapshot copy cut the wait to 6,039 cycles
+         in a build that took 968 fields and ran 236 title steps. Computing conservative
+         count bounds took 567 cycles a hook, 6,588 a wait, 969 fields and 242 title steps.
+         The standalone incremental RANDOM entry with native wrap handling took 806
+         cycles a read, 1,045 fields and 249 title steps. The current runtime's wait and
+         hook together cost 2,294 cycles a pass. The folded frame-position build
+         cut that combined cost to 1,743 cycles a pass but increased the time
+         to finish the walk-in.
       2. **Accesses log, the frame resolves** (T17 point 4 revised first). Main code's
          keeps, PM stores, HPOS and SIZE writes and HITCLR append a5, the address and the
          byte before to one frame log in `entries.s`, with no C call and no DLI evaluation.
@@ -213,7 +226,7 @@ A500's own checks and speed are item 25's.
          every store: read them once where the loop stores nothing into them. Take the rest
          from `make feasibility`'s reference-weighted instructions. Cut the interrupt delivery (4,510
          cycles a VBI), the OS VBI (2,899) and the sound (2,526). Targets: 2,300 cycles a
-         pass (2,841 observed, 3,177 reference-weighted) and 9,000 a VBI for the fixed work.
+         pass (2,266 observed, 3,177 reference-weighted) and 9,000 a VBI for the fixed work.
          Checks: `make test-m68k`, `make test-blocks`, `make test-host`, `make
          test-stress`, `make gen-check`, `make contracts`, and `make test-os` for the VBI.
       7. **Restore alley speed.** At most 60 PAL fields from the first alley list to the cat

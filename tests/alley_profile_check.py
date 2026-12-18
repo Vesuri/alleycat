@@ -11,8 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from a500_profile import (Profile, alley_fields, completed_alley_passes, display_costs,
-                          longest_no_event, main_calls, presenter_fields)
+from a500_profile import (Profile, alley_fields, buckets, completed_alley_passes, display_costs,
+                          load, longest_no_event, main_calls, presenter_fields)
 
 
 def cadence():
@@ -67,13 +67,20 @@ def costs():
                    ((("irq", 0x900), 0x200, 0x300), 0x300): 1000})
     red.nat.update({((0x200,), 0x200): 1, ((0x400, 0x500), 0x500): 1,
                     ((0xA00, 0x800), 0x800): 2, ((0xA00, 0x810), 0x810): 1})
+    # The supervisor delivers the deferred VBI on its own stack. Its generated
+    # entry can appear as a root with no delivery frame beneath it.
+    red.at.update({((0xA10,), 0xA12): 150, ((0xA10, 0x820), 0x820): 250,
+                   ((0xA00, 0x800, 0xA10, 0x820), 0x820): 350})
+    red.nat[((0xA10, 0x820), 0x820)] = 1
     red.counts[0xA00] = 1
     meta = dict(base=0, prog=(0xA00, 0xB00), syms=[
         (0x200, "rt_hle_pace_alley", "entries.o"), (0x300, "rt_clock_alley", "clock.o"),
         (0x400, "rt_hle_wait_alley", "entries.o"), (0x500, "rt_clock_wait", "clock.o"),
         (0x600, "_Z7realNowv", "RealTime.o"), (0x700, "rt_clock_spin", "clock.o"),
         (0x800, "rt_keep_ccr", "entries.o"), (0x810, "rt_pm_store_ccr", "entries.o"),
-        (0x900, "rt_level3", "entries.o"), (0xA00, "g_560F", "program.o"),
+        (0x820, "pokey_r_random", "entries.o"), (0x900, "rt_level3", "entries.o"),
+        (0xA00, "g_560F", "program.o"), (0xA10, "g_5CEC", "program.o"),
+        (0xA12, "g_5CEF", "program.o"),
     ])
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "profile.pkl.gz"
@@ -84,6 +91,8 @@ def costs():
         assert ent == {"rt_hle_pace_alley": (0.5, 55), "rt_clock_wait": (0.5, 25),
                        "rt_keep": (1, 100), "rt_pm_store": (0.5, 80)}
         assert body == {"clock": 50, "other": 100, "collide": 80}, body
+        _, reduced, attr = load(path)
+        assert buckets(reduced, attr)["guest vbi"] == 150
 
 
 def build_costs():

@@ -157,6 +157,16 @@ def surface(name: str, obj: str) -> str:
     return "other"
 
 
+def deferred_vbi_labels() -> set[str]:
+    # The Atari OS dispatches through VVBLKD at $E829. Its measured targets are
+    # the generated roots that can appear after the runtime switches stacks.
+    with (REPO / "annotations/indirect.csv").open() as src:
+        rows = csv.DictReader(line for line in src if not line.startswith("#"))
+        return {f"g_{int(target[1:], 16):04X}" for row in rows
+                if row["image"] == "game" and row["site"] == "$E829"
+                for target in row["targets"].split()}
+
+
 class Attr:
     def __init__(self, syms, base, prog, dli_cache=None):
         self.addrs = [a + base for a, _, _ in syms]
@@ -164,6 +174,8 @@ class Attr:
         self.prog = (prog[0] + base, prog[1] + base)
         self.dli_cache = dli_cache      # (address, size) of the run's rt_dli_cache: code runs there
         self.cache = {}
+        vbi_labels = deferred_vbi_labels()
+        self.vbi_entries = {addr + base for addr, name, _ in syms if name in vbi_labels}
 
     def func(self, pc: int) -> tuple[str, str]:
         if pc >= 0xF80000:
@@ -449,7 +461,9 @@ def owner(at: Attr, st: tuple, pc) -> str:
                 own = k
                 break
     if gen:
-        return "guest vbi" if own == "delivery" else (own or "main")
+        if own == "delivery" or pc in at.vbi_entries or any(fr in at.vbi_entries for fr in st):
+            return "guest vbi"
+        return own or "main"
     return own or "other"
 
 
@@ -478,7 +492,7 @@ def call_frame(at: Attr, st: tuple):
     stack and outside such a call."""
     under = False
     for fr in st:
-        if not isinstance(fr, int):
+        if not isinstance(fr, int) or fr in at.vbi_entries:
             return None
         gen = at.func(fr)[1] == "program.o"
         if not gen:
@@ -498,8 +512,8 @@ def for_the_frame(at: Attr, fr) -> bool:
     if not isinstance(fr, int):
         return True
     name, obj = at.func(fr)
-    return at.owner(fr) == "delivery" or (obj == "collide.o" and "walk" in name) or \
-        "dliEvalTo" in name
+    return (fr in at.vbi_entries or at.owner(fr) == "delivery" or
+            (obj == "collide.o" and "walk" in name) or "dliEvalTo" in name)
 
 
 ALLEY_PACING = ("rt_hle_pace_alley", "rt_clock_wait")

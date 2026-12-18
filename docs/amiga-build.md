@@ -135,8 +135,9 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   an alley profile at the reference's pass rate (1,200 passes in 56 fields, the automatic
   walk-in's, by default): the translated main code and its runtime calls a completed pass,
   the rest of the runtime a served VBI, the presenter's unchanged and changed pictures a
-  call, and the field they make with a changed picture each field
-  ([alley plan](open-work.md)).
+  call, and the field they make with a changed picture each field. The generated
+  targets of the Atari OS's deferred VBI dispatch in `annotations/indirect.csv`
+  identify handler work when the stack has no delivery frame. [Alley plan](open-work.md)
 - **Automatic alley walk-in.** `tools/a500_walk_in.py` leaves the stick centred and times
   the walk from the first Copper list with the alley's 25 DLI requests to sprite 0 at X
   `$78` and the guest clearing its walk-in flag at `$990F`. It counts physical fields and
