@@ -424,6 +424,8 @@ static void evalTo(int line, int cycle);
 void dliEvalTo(int line, int cycle)
 {
     uint8_t first = st.next;
+    if (first >= st.n || !due(st.line[first], line, cycle))
+        return;
     evalTo(line, cycle);
     keepSwapOut();                      // memory as main code left it (keep.cpp)
     if (st.next != first)
@@ -432,26 +434,24 @@ void dliEvalTo(int line, int cycle)
 
 static void evalTo(int line, int cycle)
 {
-    for (;;) {
+    while (st.next < st.n && due(st.line[st.next], line, cycle)) {
 #if !defined(DLI_CACHE_OFF) && !defined(DLI_CACHE_CHECK)
         // the DLIs that replay, in assembly, with memory as of the next one's start, up to the
         // access or the first kept store after that start, whichever comes first (no store
         // between them changes what they read; rt_dli_run's due rule: a line, and a cycle at or
         // past the DLI's start); the rest here
-        if (st.next < st.n && !s_pokeLabel) {
+        if (!s_pokeLabel) {
             int sl, sc;
             keepSwapTo(st.line[st.next]);
             if (keepAfter(st.line[st.next], sl, sc) && (sl < line || (sl == line && sc <= cycle)))
                 rt_dli_run(sl, sc - 1);     // the DLIs that start before the store
             else
                 rt_dli_run(line, cycle);
+            if (st.next >= st.n || !due(st.line[st.next], line, cycle))
+                return;
         }
 #endif
-        if (st.next >= st.n)
-            return;
         int L = st.line[st.next];
-        if (!due(L, line, cycle))
-            return;
         uint8_t k = st.next++;
         if (!(rt_chip_latch[kNmien] & 0x80))
             continue;                   // no DLI

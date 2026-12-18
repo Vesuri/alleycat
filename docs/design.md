@@ -413,3 +413,44 @@ The first-bin runs reached X 48 at play+297 and play+393. The title ran 227 → 
 steps over 100 fields. The unprofiled automatic walk-in reached visible centre after
 1,075 → 996 fields (21.50 → 19.92 s). Guest completion took 1,078 → 1,003 fields with
 1,200 passes on both builds. [Alley plan](open-work.md) [Profile method](amiga-build.md#profiles)
+
+#### Pricing the original alley workload
+
+MEASURED in deterministic PAL A500 FS-UAE with `tools/a500_profile.sh` and
+`tools/a500_walk_in.py`. The DLI evaluator now returns as soon as its next DLI
+lies beyond the requested beam position. This avoids swapping in the kept bytes
+and trying batched replay before a DLI can start. The automatic walk-in reached
+visible centre in 996 → 839 fields (19.92 → 16.78 s), with 1,200 guest passes
+to complete the walk on both builds. The original takes about 56 frames.
+
+| Profile | Passes, parent → current | Missed presenter deadlines, parent → current |
+|---|---:|---:|
+| Alley, 20 fields | 32 → 31 | 5 → 10 |
+| Extended walk-in, 400 fields | 507 → 660 | 270 → 265 |
+| Keys to pause, 218 → 224 fields | 304 → 366 | 115 → 111 |
+| First-bin approach, 250 fields | 360 → 322 | 203 → 210 |
+
+The title ran 243 → 252 attract steps in 100 fields. The keys-based
+`make feasibility` estimate fell from 9,768 to 8,985 cycles per pass on the
+all-tape mix. Pacing, replay and publication vary across the live runs.
+
+DERIVED by `tools/alley_scanout.py budget` using the original's centred walk
+through play+70 and the A500's extended walk-in profile for steady prices.
+The reference has 1,516 passes and 12 unchanged, 57 changed and one startup
+field. The model prices a pass at 7,971 cycles and charges 65,864 shared cycles
+per field before picture work. Completed presenter calls took a mean of 53,593
+cycles for unchanged pictures and 151,449 for changed pictures, excluding
+nested interrupts. Startup samples peaked at 174,154 cycles for one full Copper
+emission and 2,619,512 for one conversion. The most occupied field during startup
+left no measured main-code time. At the original's workload all 70 fields
+exceed the A500 budget. With the keys and bin workload and their corresponding
+A500 prices, 201 of 204 and all 170 fields exceed the budget.
+
+The full scanout comparison gave zero complete, current pictures in 70
+automatic walk-in fields, 204 keys fields and 170 fixed first-bin fields. All
+three captures matched the play checkpoint and input schedule. Their per-field
+checkpoints and pixels then differed from the NTSC reference. The Copper latches
+agreed with the traced publications in every sampled field. The worst rolling
+second had zero current pictures in each scene.
+
+[Profile method](amiga-build.md#profiles) [Alley plan](open-work.md)

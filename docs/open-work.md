@@ -112,7 +112,7 @@ A500's own checks and speed are item 25's.
       one verified change per commit and compare each optimization with its parent on
       the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
 
-      7. **Restore alley speed.** The PAL A500 setup in FS-UAE takes 996 fields (19.92 s)
+      7. **Restore alley speed.** The PAL A500 setup in FS-UAE takes 839 fields (16.78 s)
          from the first alley list to the cat visibly reaching centre. The original completes
          the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL
          fields for the automatic walk-in and at least 95% of the reference pass rate on the
@@ -123,28 +123,20 @@ A500's own checks and speed are item 25's.
          [DLI replay](design.md#retaining-dli-records),
          [Collision scans](design.md#reusing-collision-rows),
          [Changed pictures](design.md#making-changed-pictures-cheaper),
-         and [Guest passes](design.md#reducing-the-cost-of-guest-passes).
+         [Guest passes](design.md#reducing-the-cost-of-guest-passes), and
+         [Reference-weighted budget](design.md#pricing-the-original-alley-workload).
 
-         6. **Close the budget against the reference.** Measure the work per pass and
-            the unchanged, changed and startup field costs separately. Price them at the
-            original's counts, including work the overloaded run missed. A working split
-            for the automatic walk-in is about 35,000 cycles of field work and 4,800 per
-            pass. Rebalance it using the measured mixes and check the longest fields.
-            The keys model currently prices a pass at 9,768 cycles. The walk-in needs
-            about 21.4 passes per field, leaving about 6,630 cycles per pass even with
-            the entire field available. Reduce the remaining per-pass work as well as
-            the field work. The reference-weighted translated path spends the most at
-            the patched PM stores and the indexed reads that feed them.
-            Include the keys startup walk and conversion and the full Copper emissions
-            that still span fields. Measure the guest time left after nested VBI service
-            and recover the full walk-in speed.
-            Use the automatic walk-in, keys to pause and first-bin approach to check
-            both speed and cadence, and recheck the title for shared changes. Extend the
-            ledger to pair each scanout with the full atari800 picture due under O6 from
-            matched guest state and input. Track guest passes, the Copper list actually
-            latched, failed fields, the longest failure run and the worst rolling second.
-            The meter must catch a single moving sprite over a stale field and a full
-            picture delivered one field late. [Validation scope](checks.md)
+         6. **Close the budget against the reference.** The walk-in model prices each
+            main pass at about 8,000 cycles. Its roughly 21.4 passes per field leave
+            about 6,630 cycles per pass with the entire field available. At the
+            busiest measured reference field's 24 passes, a 35,000-cycle field
+            service leaves about 4,450 cycles per pass. Cut time in the patched
+            PM stores and the indexed reads that feed them. Reduce shared VBI and DLI
+            work and shorten the long startup conversions and full Copper emissions.
+            Use the reference-weighted budget to check the longest fields and the
+            full scanout ledger to check speed and cadence on the automatic walk-in,
+            keys to pause and first-bin approach. Recheck the title after shared
+            changes. [Profile method](amiga-build.md#profiles) [Validation scope](checks.md)
       8. **Accept the alley.** On the PAL A500, repeat the automatic walk-in, the 20-field
          window, the extended walk-in and first-bin approach, and the play-to-pause capture.
          Require one VBI and one complete, current game picture in every PAL field. Verify

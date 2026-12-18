@@ -893,6 +893,11 @@ past one NTSC frame. B and C are not built; C's saving can be measured later as 
 
 ### T17 DLIs on the copper (decided)
 
+The evaluator leaves memory untouched when the next DLI's start is after the
+requested line and cycle. It starts with live memory, and only swaps in kept
+bytes when there is a due DLI to replay or run. It restores the live bytes
+before returning to the caller.
+
 The owner's decision O14 ([design](design.md)), settled by the read-time measurement below.
 
 1. **The generator.** The translator compiles each DLI handler (the closure of
