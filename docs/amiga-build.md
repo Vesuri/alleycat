@@ -127,7 +127,16 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   `alley-walk-in` and `alley-fence-long` use the same input and alignment as
   `alley` and `alley-fence`, over 400 and 250 fields respectively. These diagnostics
   hold START for up to 70 VBIs and release it before measuring play. The input tests
-  use their original START and fire taps.
+  use their original START and fire taps. `alley-walk-centre` is the automatic walk-in
+  with the stick centred: it profiles from the first playable frame, 10 fields a capture
+  and one from X 100 on, until the guest has finished the walk-in at X `$78` and the list
+  on show has sprite 0 there, as `tools/a500_walk_in.py` times it, and records the fields
+  of the first alley list and of both arrivals. `a500_profile.py demand PROFILE` prices
+  an alley profile at the reference's pass rate (1,200 passes in 56 fields, the automatic
+  walk-in's, by default): the translated main code and its runtime calls a completed pass,
+  the rest of the runtime a served VBI, the presenter's unchanged and changed pictures a
+  call, and the field they make with a changed picture each field
+  ([alley plan](open-work.md)).
 - **Automatic alley walk-in.** `tools/a500_walk_in.py` leaves the stick centred and times
   the walk from the first Copper list with the alley's 25 DLI requests to sprite 0 at X
   `$78` and the guest clearing its walk-in flag at `$990F`. It counts physical fields and

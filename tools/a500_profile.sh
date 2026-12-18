@@ -36,7 +36,7 @@ for s in $SCENES; do
 		rc=1
 		continue
 	fi
-	grep -E '^(start|profiled|stopped|missed|reached (pause|fence-approach))' "$OUTDIR/$NAME-$s.txt"
+	grep -E '^(start|profiled|stopped|missed|walk-centre|reached (pause|fence-approach))' "$OUTDIR/$NAME-$s.txt"
 	python3 tools/a500_profile.py report "$out" || rc=1
 done
 exit $rc

@@ -7,6 +7,8 @@ usage: a500_profile.py drive SCENE [OUT.pkl.gz]         (amiga/diag_run.sh's DRI
        a500_profile.py report PROFILE.pkl.gz [--top N]
        a500_profile.py compare A.pkl.gz B.pkl.gz
        a500_profile.py same A.pkl.gz B.pkl.gz           (exit 1 unless every PC's cycles match)
+       a500_profile.py demand PROFILE.pkl.gz [--passes N]  (an alley profile at the reference's
+                                                         pass rate, 1,200/56 a field by default)
 
 - **A scene** is an input script (reference/input's form, SCENES) run on the A500 setup by
   tools/a500_tape.py to a state, then N vertical blanks more, then FIELDS fields profiled (`monitor profile`, every
@@ -60,7 +62,12 @@ SCENES = {
     "alley-joystick": (START, "game-entry,title,play", "play", 60, 20),
     "alley-fence": (START, "game-entry,title,play", "play", 0, 40),
     "alley-fence-long": (START, "game-entry,title,play", "play", 0, 250),
+    # The automatic walk-in, the stick centred: from the first playable frame until the guest
+    # has finished it and the displayed sprite 0 is at the centre (fields 0: until then).
+    "alley-walk-centre": (START, "game-entry,title,play", "play", 0, 0),
 }
+WALK_CENTRE = 0x78         # $9912's initial walk-in target, reached at $64BB (tools/a500_walk_in.py)
+WALK_LIMIT = 1500          # fields: a walk-in that has not ended by then fails the scene
 # The guest's progress in a window: the main loops' passes (reference/budget.tsv's pass heads)
 # and the title's attract steps, the first instruction after `DEC $9913` goes negative in
 # title_frame_code (`LDA #$50` at $577D, DERIVED from the code: one step every 81 passes).
@@ -800,6 +807,39 @@ def capture_keys(g, t, v0, red, capture, pause_pc, initial):
     raise ValueError("keys cadence did not reach pause within 450 emulated fields")
 
 
+def capture_walk_centre(g, t, red, capture):
+    """Profile until the guest's walk-in has ended at the centre and the list on show puts
+    sprite 0 there: 10 fields a capture, then 1 from X 100 on. Returns the fields of the
+    first alley list (its 25 DLI requests, the walk-in flag set), of the guest's arrival and of
+    the displayed arrival, counted from the capture's start."""
+    shown = "g_presentStats.shown"
+    counters = {
+        "x": "*(unsigned char *)(rt_guest + 0x9987)",
+        "walk": "*(unsigned char *)(rt_guest + 0x990F)",
+        "dlis": f"((unsigned char *)&'(anonymous namespace)::s_listDlis')[{shown}]",
+        "sprpos": f"g_present.sprites[{shown}][0]",
+        "sprctl": f"g_present.sprites[{shown}][1]",
+    }
+    marks = dict(first=None, guest=None, shown=None)
+    while len(red.fields) < WALK_LIMIT:
+        now = sample(g, counters)
+        # present.cpp: HSTART = 2*HPOS + 40, its low bit in SPRxCTL
+        hstart = (now["sprpos"] & 255) * 2 + (now["sprctl"] & 1)
+        shown_x = (hstart - 40) // 2 if hstart else -1
+        n = len(red.fields)
+        if marks["first"] is None and now["dlis"] == 25 and now["walk"] == 1:
+            marks["first"] = n
+        if marks["guest"] is None and not now["walk"] and now["x"] == WALK_CENTRE:
+            marks["guest"] = n
+        if marks["shown"] is None and shown_x == WALK_CENTRE and now["x"] == WALK_CENTRE:
+            marks["shown"] = n
+        if marks["guest"] is not None and marks["shown"] is not None:
+            t.log("walk-centre " + " ".join(f"{k}={v}" for k, v in marks.items()))
+            return marks
+        capture_fields(g, red, capture, 1 if now["x"] >= 100 else 10)
+    raise ValueError(f"alley-walk-centre: the walk-in did not end within {WALK_LIMIT} fields")
+
+
 def guest_checkpoint(g):
     from alley_scanout import CHECKPOINT
     expressions = {addr: f"*(unsigned char *)(rt_guest + {addr})" for addr in CHECKPOINT}
@@ -928,6 +968,8 @@ def drive(scene: str, out: Path) -> int:
         else:
             if optical:
                 checkpoints, applied = capture_scanout(g, t, red, capture, scene, fields)
+            elif scene == "alley-walk-centre":
+                walk = capture_walk_centre(g, t, red, capture)
             else:
                 chunk = 40 if alley else fields
                 for start in range(0, fields, chunk):
@@ -949,6 +991,8 @@ def drive(scene: str, out: Path) -> int:
             meta["replay_scope"] = "append"
             if optical:
                 meta.update(scanout_states=checkpoints, scanout_events=applied, scanout_anchor=anchor)
+            if scene == "alley-walk-centre":
+                meta["walk_centre"] = walk
         elif scene == "title":
             meta["title_counters"] = counts
         t.quit(run)
@@ -1268,6 +1312,54 @@ def same(a: Path, b: Path) -> int:
     return 1 if diff or not sa else 0
 
 
+# The automatic walk-in's reference rate: 1,200 alley passes over 56 NTSC frames (MEASURED,
+# docs/design.md "Automatic alley walk-in"), which O6 runs in 56 PAL fields.
+WALK_PASSES_PER_FIELD = 1200 / 56
+FIELD_CYCLES = 141876
+
+
+def demand(path: Path, per_field: float) -> int:
+    """An alley profile's work priced at the reference's pass rate: the translated main code
+    and the bodies of its runtime calls a completed pass (main_calls), the rest of the runtime
+    a served VBI, and the presenter a completed call by kind. The projection charges one VBI
+    and one changed picture to every field, as 50 complete pictures a second need."""
+    m, red, at = load(path)
+    rows = alley_fields(red)
+    passes = sum(r["passes"] for r in rows)
+    vbis = sum(r["vbi"] for r in rows)
+    if not passes or not vbis:
+        raise ValueError(f"{path}: no completed passes or VBIs to price")
+    n = len(red.fields)
+    _, calls, surf = main_calls(path, alley_pacing=True)
+    total = buckets(red, at)
+    translated = total["main"] / passes
+    bodies = sum(b for _, b in calls.values()) * n / passes
+    field = collections.Counter({k: v - surf.get(k, 0) * n for k, v in total.items()
+                                 if k not in ("main", "present")})
+    kinds = collections.defaultdict(list)
+    for p in red.picture_work:
+        kinds[p["kind"]].append(p["cycles"])
+    print(f"a500_profile: {m['scene']}, {n} fields, {passes} passes, {vbis} VBIs served")
+    print(f"  translated main code     {translated:9,.0f} cycles a pass")
+    print(f"  runtime calls from it    {bodies:9,.0f} cycles a pass")
+    for name, (cf, bf) in sorted(calls.items(), key=lambda kv: -kv[1][1]):
+        if cf and bf * n / passes >= 20:
+            print(f"    {name:26s} {cf * n / passes:5.2f} a pass, {bf / cf:7,.0f} cycles a call")
+    print(f"  the rest but the presenter {sum(field.values()) / vbis:7,.0f} cycles a VBI")
+    for name, c in field.most_common():
+        if c / vbis >= 200:
+            print(f"    {name:26s} {c / vbis:7,.0f}")
+    for kind in ("unchanged", "changed", "startup"):
+        if kinds[kind]:
+            print(f"  presenter, {kind:9s} picture {sum(kinds[kind]) / len(kinds[kind]):9,.0f} "
+                  f"cycles a call ({len(kinds[kind])} calls)")
+    changed = kinds["changed"] and sum(kinds["changed"]) / len(kinds["changed"])
+    need = per_field * (translated + bodies) + sum(field.values()) / vbis + (changed or 0)
+    print(f"  at {per_field:.2f} passes a field, with a changed picture each field: "
+          f"{need:,.0f} cycles, {100 * need / FIELD_CYCLES:.0f}% of the A500's {FIELD_CYCLES:,}")
+    return 0
+
+
 def main(argv=None) -> int:
     from alley_scanout import SCENES as scanout_scenes
     ap = argparse.ArgumentParser()
@@ -1282,7 +1374,12 @@ def main(argv=None) -> int:
         p = sub.add_parser(c)
         p.add_argument("a", type=Path)
         p.add_argument("b", type=Path)
+    p = sub.add_parser("demand")
+    p.add_argument("profile", type=Path)
+    p.add_argument("--passes", type=float, default=WALK_PASSES_PER_FIELD)
     a = ap.parse_args(argv)
+    if a.cmd == "demand":
+        return demand(a.profile, a.passes)
     if a.cmd == "drive":
         out = a.out or (Path(os.environ["PROFILE_OUT"]) if os.environ.get("PROFILE_OUT") else None)
         if out is None:

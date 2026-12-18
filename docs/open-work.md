@@ -110,33 +110,117 @@ A500's own checks and speed are item 25's.
       the original's timed changes. Publish in time for its Copper start. Reuse the
       displayed frame when the entire picture due for the new field is identical. Use
       one verified change per commit and compare each optimization with its parent on
-      the same workload. ([Design](design.md) O2, O6, O10, O14, O19.)
+      the same workload. ([Design](design.md) O2, O6, O10, O14, O19; the measurements so
+      far: [picture reuse](design.md#reusing-the-picture-after-pm-only-changes),
+      [DLI replay](design.md#retaining-dli-records),
+      [collision scans](design.md#reusing-collision-rows),
+      [changed pictures](design.md#making-changed-pictures-cheaper),
+      [guest passes](design.md#reducing-the-cost-of-guest-passes),
+      [reference-weighted budget](design.md#pricing-the-original-alley-workload).)
 
-      7. **Restore alley speed.** The PAL A500 setup in FS-UAE takes 839 fields (16.78 s)
-         from the first alley list to the cat visibly reaching centre. The original completes
-         the guest walk in 56 NTSC frames, about 1.12 s at O6's PAL rate. Use up to 60 PAL
-         fields for the automatic walk-in and at least 95% of the reference pass rate on the
-         keys tape as the working speed checkpoint. Step 8 still requires 50 complete,
-         current pictures per second. Picture reuse avoided publication throughout the
-         50-field automatic walk-in trace, where the parent published 22 lists.
-         [Picture reuse](design.md#reusing-the-picture-after-pm-only-changes),
-         [DLI replay](design.md#retaining-dli-records),
-         [Collision scans](design.md#reusing-collision-rows),
-         [Changed pictures](design.md#making-changed-pictures-cheaper),
-         [Guest passes](design.md#reducing-the-cost-of-guest-passes), and
-         [Reference-weighted budget](design.md#pricing-the-original-alley-workload).
+      MEASURED by `make profile PROFILE_SCENES=alley-walk-centre` and `a500_profile.py
+      demand` on b0a5ad9's runtime: the automatic walk-in, the stick centred, from the
+      first playable frame until the cat is shown at the centre, took 849 PAL fields. The
+      first alley list came at field 30, the sprite reached the centre at 840 and the guest
+      finished at 849. The reference runs those 1,200 passes in 56 NTSC frames, 21.43 a
+      field under O6; the A500 ran 1.41 (6.6%), and the translated main code got 2.8% of
+      the CPU. Each item below is priced at the reference's rate:
 
-         6. **Close the budget against the reference.** The walk-in model prices each
-            main pass at about 8,000 cycles. Its roughly 21.4 passes per field leave
-            about 6,630 cycles per pass with the entire field available. At the
-            busiest measured reference field's 24 passes, a 35,000-cycle field
-            service leaves about 4,450 cycles per pass. Cut time in the patched
-            PM stores and the indexed reads that feed them. Reduce shared VBI and DLI
-            work and shorten the long startup conversions and full Copper emissions.
-            Use the reference-weighted budget to check the longest fields and the
-            full scanout ledger to check speed and cadence on the automatic walk-in,
-            keys to pause and first-bin approach. Recheck the title after shared
-            changes. [Profile method](amiga-build.md#profiles) [Validation scope](checks.md)
+      | Work | Now | Target |
+      |---|---:|---:|
+      | Translated main code, a pass | 2,841 | 2,300 |
+      | Runtime calls from main code, a pass | 8,615 | 1,000 |
+      | DLIs, a VBI | 46,609 | 5,000 |
+      | Collisions beyond the calls, a VBI | 20,895 | 4,000 |
+      | Delivery, OS VBI, sound, clock, waits, guest VBI, the rest, a VBI | 13,946 | 9,000 |
+      | Presenter, a changed picture | 143,663 | 25,000 |
+      | Presenter, an unchanged picture | 51,964 | 2,000 |
+      | A field: 21.43 passes, one VBI, a changed picture | 470,592 (332%) | 114,000 (80%) |
+
+      The runtime has to fall about sixfold, from about 410,000 cycles a field at the
+      reference's rate to about 64,000; at the busiest reference field's 24 passes the
+      targets come to 122,000 (86%). The field's own work (81,450 cycles a VBI and the
+      picture) fills the field before a single pass, and the runtime calls from main code
+      cost three times the code that makes them. No function takes more than 9% of the
+      cycles: the cost is in the shape of the runtime, not in one routine. Each runtime call
+      from main code works out the guest time and the frame position, and most bring the
+      frame's keeps or collisions up to it before they return: 875–1,771 cycles a call
+      besides the DLI evaluation and the collision walk they trigger (keeps 1.94 a pass, PM
+      stores 1.27, the pacing hook 1.01, P0PL and P1PL 0.52 each, RANDOM 0.34, HITCLR
+      0.26, HPOSP0 and HPOSP1 0.10 each, the wait's setup 0.15 at 6,312). Nearly every DLI
+      (19,795 of 19,979) replays its recorded steps, about 1,920 cycles a DLI, though
+      `$76E3`'s writes are constants and bytes at addresses fixed by the DLI counter. An
+      unchanged picture costs 51,964 cycles (`placeDlis` alone 9,135): the presenter works
+      out the picture's placement and keys before it compares. Steps 1–6 change that shape,
+      in this order, each step's parts one commit each (a contract revision in [translator
+      design](translator-design.md) before the code that depends on it). Each commit is
+      judged by `a500_profile.py demand` on `alley-walk-centre` against its parent, with the
+      checks of the code it changes ([checks](checks.md)), and `make profile`'s title again
+      where the code is shared. The figures reached go into the table.
+
+      1. **Frame positions from a5.** At the VBI and at each wait's fold the clock records
+         a5's count at the frame's start and the factor that turns a count into a scanline
+         and cycle by one MULU (an alley frame is about 12,400 counts at the alley's K,
+         inside a word). The pacing hook compares a5 with the count at which VCOUNT reaches
+         `$41` and returns the turns without C. RANDOM advances the poly17 index by the
+         cycles since its last read. Targets: the pacing hook and RANDOM 150 cycles a call
+         (1,342 and 1,349 now), the wait's setup 1,000 (6,312). Checks: `make test-pace`,
+         `make test-host`, and `make test-input`'s pacing.
+      2. **Accesses log, the frame resolves** (T17 point 4 revised first). Main code's
+         keeps, PM stores, HPOS and SIZE writes and HITCLR append a5, the address and the
+         byte before to one frame log in `entries.s`, with no C call and no DLI evaluation.
+         Only the reads the beam decides (the collision registers, VCOUNT, RANDOM) and the
+         VBI resolve the log. Targets: a keep or PM store 80 cycles (875 and 1,107 now), a
+         register write 100 (1,387–1,463). Checks: `make test-host`, `make test-present`,
+         `make test-collide`, `make test-blocks` for the emitted stores, the keep
+         differentials, and plants (an entry dropped, a time a line late).
+      3. **The alley's DLIs as a slot map** (O14's table handlers; T17 point 1 revised
+         first). The translator proves that each of `$76E3`'s writes is a constant or the
+         byte at an address fixed by the DLI counter `$02A8`, with branches only on the
+         counter, and emits each counter value's writes: register, source and cycle, WSYNC
+         included. Each write gets
+         a slot in the Copper template. At the VBI the runtime fills the off-screen list's
+         slots from guest memory, taking from the frame log the byte before the first
+         store after each DLI's start. The same commit classifies the other handlers
+         (`$5ABA`, `$49A3`, `$4956`, `$49F4`, `$8BEF`); those it does not cover keep the
+         replay. Target: the alley's DLIs 5,000 cycles a VBI (46,609 now). Checks: `make
+         test-present` and its plants, `make test-blocks`, `make gen-check`, `make
+         test-host`.
+      4. **Collisions on candidate rows.** The walk visits only the rows where the players
+         whose collision registers the game reads have data. The walk-in reads only P0PL
+         and P1PL: the cat's two players against the others. A read walks the candidate
+         rows the beam has passed since the last read, and takes the PM byte or position
+         from before the store for a row drawn before it (the frame log). Targets: a
+         collision read 300 cycles (1,727 and 1,771 now, besides the walk), the frame's
+         collisions 4,000 a VBI (20,895). Checks: `make test-collide` with its
+         shifted-player control and plants, and `tests/pm_store_diff.py`.
+      5. **The presenter on a kept template.** A frame with no log entry and no chip write
+         that reaches the picture keeps the shown list without working out its keys. A
+         changed frame converts only the PM rows the log names (796 cycles a changed row
+         now), rewrites the sprite control words only for the bands whose position or size
+         changed, and pokes values into the template's slots (O14). A full emission only
+         when the display list or the playfield's DMA changes: the walk-in now emits 20 full
+         lists, 179,127 cycles each, in pairs 4–6 fields apart from field 163 on, at 506,226
+         cycles a picture. Targets: an unchanged picture 2,000 cycles, a changed one 25,000,
+         and no full emission in the walk-in after the alley's first picture. Checks: `make
+         test-present` and its plants, `make test-amiga`.
+      6. **The translated pass and the VBI's fixed work.** Each JSR (eight in the pass's
+         loop, more in its routines) pushes the return address's two bytes on the guest
+         stack (24 cycles) besides the native call: call without them where `make
+         contracts`' stack analysis proves that no code reads them (T10 revised first). The
+         cat's redraw at `$6FA4–$6FAB` (16 rows, two self-modified stores a row, each 16
+         instructions with its range check and dirty mark) reads the patched operands at
+         every store: read them once where the loop stores nothing into them. Take the rest
+         from `make feasibility`'s reference-weighted instructions. Cut the interrupt delivery (4,510
+         cycles a VBI), the OS VBI (2,899) and the sound (2,526). Targets: 2,300 cycles a
+         pass (2,841 observed, 3,177 reference-weighted) and 9,000 a VBI for the fixed work.
+         Checks: `make test-m68k`, `make test-blocks`, `make test-host`, `make
+         test-stress`, `make gen-check`, `make contracts`, and `make test-os` for the VBI.
+      7. **Restore alley speed.** At most 60 PAL fields from the first alley list to the cat
+         shown at the centre, on `alley-walk-centre` and unprofiled with
+         `tools/a500_walk_in.py`, and at least 95% of the reference's pass rate on the keys
+         tape. The alley's first picture (272 slots converted, 2,965,536 cycles over fields
+         4–25 of the walk-in) comes before the first alley list and is a screen change's.
       8. **Accept the alley.** On the PAL A500, repeat the automatic walk-in, the 20-field
          window, the extended walk-in and first-bin approach, and the play-to-pause capture.
          Require one VBI and one complete, current game picture in every PAL field. Verify
