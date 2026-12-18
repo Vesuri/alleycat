@@ -617,7 +617,7 @@ static void write_frame(const State *s)
 	fclose(f);
 }
 
-/* --frames FIRST:LAST: every frame of the range as frames/NNNNN.bin, the colour bytes only. */
+/* --frames FIRST:LAST: colour bytes, PM trace, and the alley checkpoint. */
 static unsigned long frames_first = 1, frames_last = 0;
 
 static void write_range_frame(void)
@@ -633,6 +633,12 @@ static void write_range_frame(void)
 	fclose(f);
 	snprintf(name, sizeof name, "%05lu.pm", frame_no);
 	write_pm(dir, name);
+	snprintf(name, sizeof name, "%05lu.state", frame_no);
+	f = open_out(dir, name, "w");
+	/* Cat X, Y, motion, mode, walk-in flag and lives, sampled at frame end. */
+	fprintf(f, "%u %u %u %u %u %u\n", MEMORY_mem[0x9987], MEMORY_mem[0x9996],
+	        MEMORY_mem[0x9995], MEMORY_mem[0x998f], MEMORY_mem[0x990f], MEMORY_mem[0x02a5]);
+	fclose(f);
 }
 
 /* ---- the host trace ---- */

@@ -211,6 +211,57 @@ class Profile(Reduction):
         self.publish_start = None
         self.publish_cycles = []
         self.presenter_events = []
+        self.copper_bases = ()
+        self.scanouts = []
+        self.field_work = []
+        self.picture_work = []
+        self.picture = None
+        self.work_probes = None
+        self._work_cache = {}
+
+    def scanout(self, field, accepted=True):
+        from alley_scanout import latched_list, scanout_digest
+        if self.scanouts:
+            self.scanouts[-1]["pixels"] = scanout_digest(field.shot)
+        if accepted:
+            self.scanouts.append(dict(copper=latched_list(field, self.copper_bases),
+                                      pixels=None, written=[]))
+
+    def sample_work(self, field, stack, mark, cycles):
+        present, level3, emit, convert, attr = self.work_probes
+        if stack not in self._work_cache:
+            irqs = [i for i, fr in enumerate(stack) if isinstance(fr, tuple)]
+            caller = irqs[-1] if irqs else -1
+            if present in stack[caller + 1:]:
+                kind = "picture"
+            elif caller >= 0 and present in stack[:caller]:
+                kind = "nested"
+            elif caller >= 0 and stack[caller][1] == level3:
+                kind = "interrupt"
+            elif caller < 0 and any(for_the_frame(attr, fr) for fr in stack):
+                kind = "shared"
+            else:
+                kind = None
+            self._work_cache[stack] = kind
+        kind = self._work_cache[stack]
+        if kind:
+            field[kind] += cycles
+        if mark == "present":
+            self.picture = dict(field=len(self.fields) + 1, cycles=0, emission=0,
+                                conversion=0, kind="unchanged")
+        if self.picture is None or kind != "picture":
+            return
+        picture = self.picture
+        picture["cycles"] += cycles
+        if emit in stack:
+            picture["emission"] += cycles
+        if convert in stack:
+            picture["conversion"] += cycles
+        if mark and mark.startswith("publish"):
+            picture["kind"] = "startup" if picture["emission"] else "changed"
+        if mark and mark.startswith("return"):
+            self.picture_work.append(picture)
+            self.picture = None
 
     def sample_build(self, pc, stack, cycles, mode):
         start, kinds, returns, placement, copper = self.build_probes
@@ -257,8 +308,13 @@ class Profile(Reduction):
         finished = False
         for f in t.fields:
             if end_pc is not None and any(pc == end_pc for pc, _, _ in t.instructions(f)):
+                if self.copper_bases:
+                    self.scanout(f, accepted=False)
                 finished = True          # exclude the whole field that enters the pause
                 break
+            if self.copper_bases:
+                self.scanout(f)
+            work = collections.Counter()
             off, end = f.insn_off, f.insn_end
             tot = nopc = gap = 0
             while off < end:
@@ -302,6 +358,9 @@ class Profile(Reduction):
                     stack, sps = stack + (pc,), sps + (sp,)
                 elif pend == 3:
                     stack, sps = stack + (("irq", pc),), sps + (sp,)
+                mark = marks.get(pc)
+                if self.work_probes is not None:
+                    self.sample_work(work, stack, mark, c)
                 selfc[pc] += c
                 counts[pc] += 1
                 if self.build_probes is not None and (self.build_active is not None or pc == self.build_probes[0]):
@@ -311,7 +370,7 @@ class Profile(Reduction):
                     elif self.build_active[0] == sr and pc in self.build_probes[2]:
                         self.presenter_events.append((len(self.fields), tot - c, "present"))
                     self.sample_build(pc, stack, c, sr)
-                if (mark := marks.get(pc)) is not None:
+                if mark is not None:
                     if mark == "delay_entry":
                         self.delay_start = pos - c
                     elif mark.startswith("turns"):
@@ -343,6 +402,8 @@ class Profile(Reduction):
                         self.presenter_events.append((len(self.fields), tot - c, "copper"))
                     else:
                         self.events.append((len(self.fields), mark))
+                        if self.copper_bases and mark.startswith("publish"):
+                            self.scanouts[-1]["written"].append(u("<I", d, off - 68)[0])
                         self.sample_publication(mark, pos)
                         if mark == "present":
                             self.presenter_events.append((len(self.fields), tot - c, "present"))
@@ -357,6 +418,8 @@ class Profile(Reduction):
                 nat[(stack, pc)] += 1
                 pend = _opkind(t, pc, cache)
             self.fields.append(dict(cycles=f.cycles, idle=f.idle, total=tot, nopc=nopc, gap=gap))
+            if self.work_probes is not None:
+                self.field_work.append(dict(work))
         self._stack, self._sps, self._pend, self.pos = stack, sps, pend, pos
         self._sup, self._mode = sup, mode
         return len(t.fields), finished
@@ -500,7 +563,7 @@ def alley_marks(elf, by, base):
     for symbol, event, pattern in (
         ("rt_vbi_present", "return", r"rts\s*$"),
         ("rt_clock_alley", "turns", r"rts\s*$"),
-        ("_Z11displayShowi", "publish", r"move\.l\s+\S+,\s*(?:0x)?dff080\b"),
+        ("_Z11displayShowi", "publish", r"move\.l\s+d0,\s*(?:0x)?dff080\b"),
     ):
         insns = subprocess.check_output([OBJDUMP, "-d", f"--disassemble={symbol}", str(elf)], text=True)
         pcs = [int(m[1], 16) for ln in insns.splitlines() if (m := re.match(
@@ -588,6 +651,12 @@ FIELD_COUNTS = ("field", "vbi", "accepted", "dropped", "built", "changed", "unch
                 "pending", "published", "late", "carried", "missed", "passes", "calls66ba", "delay_calls")
 PRESENTER_PHASES = ("build", "copper", "convert", "present", "outside", "unknown")
 FIELD_COLUMNS = (*FIELD_COUNTS, "presenter_at_start", *(f"{p}_cycles" for p in PRESENTER_PHASES))
+WORK_KINDS = ("interrupt", "nested", "picture", "shared")
+WORK_COLUMNS = tuple(f"{kind}_work_cycles" for kind in WORK_KINDS)
+
+
+def field_work(work):
+    return {column: work.get(kind, 0) for column, kind in zip(WORK_COLUMNS, WORK_KINDS)}
 
 
 def alley_fields(red):
@@ -731,9 +800,46 @@ def capture_keys(g, t, v0, red, capture, pause_pc, initial):
     raise ValueError("keys cadence did not reach pause within 450 emulated fields")
 
 
+def guest_checkpoint(g):
+    from alley_scanout import CHECKPOINT
+    expressions = {addr: f"*(unsigned char *)(rt_guest + {addr})" for addr in CHECKPOINT}
+    return tuple(sample(g, expressions).values())
+
+
+def capture_scanout(g, t, red, capture, scene, fields):
+    from alley_scanout import schedule
+    checkpoints, applied = [], []
+    events = {offset: (control, value) for offset, control, value in schedule(scene)}
+    for offset in range(1, fields + 1):
+        if offset in events:
+            control, value = events[offset]
+            t.apply(dict(control=control, value=value))
+            applied.append((offset, control, value))
+        capture_fields(g, red, capture, 1)
+        checkpoints.append(guest_checkpoint(g))
+    return checkpoints, applied
+
+
+def close_scanout(g, red, capture):
+    from amigaxdev import barto
+    for accepted in (True, False):
+        try:
+            g.cmd(f'monitor profile 1 "" "{capture}"', timeout=60)
+            field, = barto.load(str(capture)).fields
+            red.scanout(field, accepted)
+        finally:
+            capture.unlink(missing_ok=True)
+
+
 def drive(scene: str, out: Path) -> int:
     import a500_tape as A
-    tape, stops, state, after, fields = SCENES[scene]
+    from alley_scanout import SCENES as scanout_scenes, START_INPUT
+    optical = scene in scanout_scenes
+    if optical:
+        fields, _ = scanout_scenes[scene]
+        tape, stops, state, after = START_INPUT, "game-entry,title,play", "play", 0
+    else:
+        tape, stops, state, after, fields = SCENES[scene]
     st = A.states()
     events = []
     for ev in filter(None, (e.strip() for e in tape.split(";"))):
@@ -766,13 +872,19 @@ def drive(scene: str, out: Path) -> int:
             t.log(f"missed {state}")
             return 1
         v0 = t.reached[state]
-        if alley and ("key", f"{A.CONSOLE['start']:02x}") in t.held:
+        if alley and not optical and ("key", f"{A.CONSOLE['start']:02x}") in t.held:
             t.apply({"control": "start", "value": "up"})
         if scene.startswith("alley-fence"):
             import a500_steer
             if not a500_steer.steer(t, g, ["room"], v0 + 1800, o, until_approach=True):
                 return 1
-        if alley:
+        if optical:
+            # A profile started at the play PC starts at the next sync. No
+            # fields command here, as that would consume a whole source field.
+            g.cmd("delete")
+            if not all(event.get("done") for event in events):
+                raise ValueError("play reached before the title input script finished")
+        elif alley:
             # A state/VBI breakpoint may be mid-field. Cross a sync and take the
             # next snapshot at a known field boundary for counters and instruction marks.
             g.cmd("delete")
@@ -787,7 +899,7 @@ def drive(scene: str, out: Path) -> int:
                 v = g.value("g_vbiCount")
             if v != v0 + after and after:
                 raise ValueError(f"{scene}: cannot align to {state}+{after}, reached {state}+{v - v0}")
-        t.log(f"start vblank={v} ({state}+{v - v0})")
+        t.log(f"start vblank={v} ({state}+{1 if optical else v - v0})")
         if not alley:
             g.cmd("delete")
         base = (g.value("(long)&rt_vbi_service") & 0xFFFFFFFF) - by["rt_vbi_service"]
@@ -800,16 +912,32 @@ def drive(scene: str, out: Path) -> int:
             red.marks = alley_marks(elf, by, base)
             red.build_probes = build_probes(elf, by, base)
             red.display_probes = display_probes(elf, by, base)
+            emit = next(addr for name, addr in by.items() if "10emitCopperE" in name)
+            red.work_probes = (base + by["rt_vbi_present"], base + by["rt_level3"],
+                               base + emit, base + by["_Z14presentConvertv"],
+                               Attr(syms, base, prog, dli_cache))
+        if optical:
+            # alley_marks verifies the COP1LC instruction uses d0, sampled at the store.
+            red.copper_bases = tuple(sample(g, {
+                i: f"g_present.copperChip[{i}]" for i in range(3)}).values())
+            if 0 in red.copper_bases or len(set(red.copper_bases)) != 3:
+                raise ValueError("invalid Copper list bases")
+            anchor = guest_checkpoint(g)
         if scene == "alley-keys":
             counts, v1 = capture_keys(g, t, v0, red, capture, base + by["g_72C2"], before)
         else:
-            chunk = 40 if alley else fields
-            for start in range(0, fields, chunk):
-                capture_fields(g, red, capture, min(chunk, fields - start))
+            if optical:
+                checkpoints, applied = capture_scanout(g, t, red, capture, scene, fields)
+            else:
+                chunk = 40 if alley else fields
+                for start in range(0, fields, chunk):
+                    capture_fields(g, red, capture, min(chunk, fields - start))
             v1 = g.value("g_vbiCount")
             counts = deltas(before, sample(g, counters))
+            if optical:
+                close_scanout(g, red, capture)
         t.log(f"profiled fields={len(red.fields)} vblank={v1} seconds={time.time() - t0:.0f}")
-        meta = dict(scene=scene, state=state, after=v - v0, vblank=(v, v1), base=base,
+        meta = dict(scene=scene, state=state, after=1 if optical else v - v0, vblank=(v, v1), base=base,
                     syms=syms, prog=prog, dli_cache=dli_cache, elf_size=elf.stat().st_size,
                     setup=os.environ.get("AMIGA_SETUP", "a500"),
                     deterministic=os.environ.get("DETERMINISTIC", "0") == "1")
@@ -819,6 +947,8 @@ def drive(scene: str, out: Path) -> int:
                 raise ValueError("the alley capture contains no main-loop passes")
             meta["alley_counters"] = counts
             meta["replay_scope"] = "append"
+            if optical:
+                meta.update(scanout_states=checkpoints, scanout_events=applied, scanout_anchor=anchor)
         elif scene == "title":
             meta["title_counters"] = counts
         t.quit(run)
@@ -827,9 +957,12 @@ def drive(scene: str, out: Path) -> int:
             raise ValueError(f"{scene}: profile run did not quit cleanly")
         if alley:
             with log.with_suffix(".fields.csv").open("w", newline="") as fp:
-                ledger = csv.DictWriter(fp, FIELD_COLUMNS)
+                ledger = csv.DictWriter(fp, (*FIELD_COLUMNS, *WORK_COLUMNS))
                 ledger.writeheader()
-                ledger.writerows(row | stages for row, stages in zip(rows, presenter_fields(red)))
+                ledger.writerows(row | stages | field_work(work)
+                                 for row, stages, work in zip(rows, presenter_fields(red), red.field_work))
+        red.work_probes = None
+        red._work_cache.clear()
         with gzip.open(out, "wb") as f:
             pickle.dump(dict(meta=meta, red=red.__dict__), f)
         t.log(f"saved {out.name}")
@@ -1136,10 +1269,11 @@ def same(a: Path, b: Path) -> int:
 
 
 def main(argv=None) -> int:
+    from alley_scanout import SCENES as scanout_scenes
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("drive")
-    p.add_argument("scene", choices=sorted(SCENES))
+    p.add_argument("scene", choices=sorted(SCENES.keys() | scanout_scenes.keys()))
     p.add_argument("out", type=Path, nargs="?")
     p = sub.add_parser("report")
     p.add_argument("profile", type=Path)

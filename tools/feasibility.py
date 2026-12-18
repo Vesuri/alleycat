@@ -435,6 +435,99 @@ def unit_call():
     return next(c for k, _, c, _ in RUNTIME if k == 'call')
 
 
+def reference_budget(reference, per_pass, base, prices, frame=FRAME):
+    """Charge one full service per reference source field, including missed deadlines."""
+    rows = []
+    for ref in reference:
+        kind = ref["kind"]
+        fixed = base + prices[kind]
+        rows.append(dict(reference=ref["number"], kind=kind, passes=ref["passes"],
+                         fixed=round(fixed), main=round(ref["passes"] * per_pass),
+                         spare=round(frame - fixed - ref["passes"] * per_pass)))
+    return rows
+
+
+def alley_budget(profile, refdir, cycles, ledger, steady):
+    from alley_scanout import reference_frames
+    m, red, _ = a500_profile.load(profile)
+    if m["setup"] != "a500" or not red.picture_work:
+        raise CostError("the budget needs an A500 profile with completed presenter work")
+    n = len(red.fields)
+    reference = reference_frames(refdir, m["scene"], n)
+    if any("kind" not in ref for ref in reference):
+        raise CostError("the budget needs a continuous atari800 capture")
+    run = budget.Run("ntsc", m["scene"], refdir / "budget.txt")
+    frames = [f for f in run.game if f["screen"] == "alley"]
+    static = figures(frames, tally(run, load_cycles(cycles))["alley"], False)
+    measured, active, _ = a500_profile.load(steady)
+    if measured["syms"] != m["syms"] or measured["setup"] != m["setup"]:
+        raise CostError("startup and steady prices need the same A500 build")
+    _, entries, _ = a500_profile.main_calls(steady, alley_pacing=True)
+    passes = a500_profile.completed_alley_passes(steady)
+    if not passes:
+        raise CostError("no completed alley passes in the profile")
+    frequencies = dict(static["calls_pass"])
+    for name in (*a500_profile.ALLEY_PACING, "rt_keep", "rt_pm_store"):
+        frequencies[name] = entries.get(name, (0, 0))[0] / passes
+    native = 0
+    for name, freq in frequencies.items():
+        count, cost = entries.get(name, (0, 0))
+        native += freq * (cost / count if count else unit_call())
+    per_pass = static["per_pass"] + native
+
+    cadence = a500_profile.alley_fields(active)
+    # Pool regular and nested service, counting each once. Main-thread beam work
+    # is split at its executing field, and normalized by served VBIs.
+    services = sum(row["vbi"] for row in cadence)
+    totals = collections.Counter()
+    for row in active.field_work:
+        totals.update(row)
+    if not services or not totals["interrupt"]:
+        raise CostError("no measured VBI service")
+    fixed = sum(totals[k] for k in ("interrupt", "nested", "shared")) / services
+    samples = collections.defaultdict(list)
+    for picture in active.picture_work:
+        kind = "unchanged" if picture["kind"] == "unchanged" else "changed"
+        samples[kind].append(picture)
+    for picture in red.picture_work:
+        if picture["kind"] == "changed":
+            break
+        if picture["kind"] == "startup":
+            samples["startup"].append(picture)
+    kinds = {"unchanged", "changed", "startup"}
+    if missing := sorted(k for k in kinds if not samples[k]):
+        raise CostError("missing complete picture samples: " + ", ".join(missing))
+    prices = {k: statistics.mean(p["cycles"] for p in pictures) for k, pictures in samples.items()}
+    prices["startup"] = sum(p["cycles"] for p in samples["startup"])
+    result = reference_budget(reference, per_pass, fixed, prices)
+    with ledger.open("w", newline="") as out:
+        writer = csv.DictWriter(out, result[0])
+        writer.writeheader()
+        writer.writerows(result)
+    print(f"{m['scene']} with steady prices from {measured['scene']}: {per_pass:,.0f} cycles/pass "
+          f"({static['per_pass']:,.0f} generated, {native:,.0f} native), {fixed:,.0f} shared cycles/served VBI")
+    for kind in sorted(kinds):
+        pictures = samples[kind]
+        price_kind = "total" if kind == "startup" else "mean"
+        print(f"  {kind}: {len(pictures)} samples, {prices[kind]:,.0f} picture cycles {price_kind}, "
+              f"{max(p['cycles'] for p in pictures):,} maximum, "
+              f"{max(p['emission'] for p in pictures):,} max Copper emission, "
+              f"{max(p['conversion'] for p in pictures):,} max conversion, "
+              f"{sum(r['kind'] == kind for r in result)} reference fields")
+    for scope, trace in (("startup", red), ("steady", active)):
+        peak_nested = max(row.get("nested", 0) for row in trace.field_work)
+        worst_field, work = max(enumerate(trace.field_work, 1), key=lambda item: sum(item[1].values()))
+        frame_cycles = trace.fields[worst_field - 1]["total"]
+        print(f"  {scope}: {peak_nested:,} peak nested IRQ cycles/field, "
+              f"field {worst_field} used {sum(work.values()):,} fixed cycles, "
+              f"{max(0, frame_cycles - sum(work.values())):,} left for main")
+    worst = min(result, key=lambda r: r["spare"])
+    print(f"  projected: {sum(row['spare'] < 0 for row in result)}/{n} fields over budget, "
+          f"worst reference frame {worst['reference']} "
+          f"requires {FRAME - worst['spare']:,} cycles")
+    return result
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)

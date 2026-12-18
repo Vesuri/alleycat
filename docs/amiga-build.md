@@ -165,8 +165,8 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   accepted frames whose presenter has yet to return are pending. The profile reports those
   boundaries separately. A field misses the presenter deadline if it serves other than one
   VBI, drops its input, or fails to publish or prove the picture unchanged by the end of the source field.
-  This counts each missed field once. Full-picture validation requires the scanout oracle
-  in the alley acceptance step. The profile also reports passes, `$66BA` calls, VCOUNT turns per completed
+  This counts each missed field once. The scanout check below also tests the
+  physical display. The profile also reports passes, `$66BA` calls, VCOUNT turns per completed
   delay call, waits, spins, dropped guest cycles and DLI, sprite and conversion workload.
   The profile aligns the short window to its requested guest VBI even if an alignment
   field missed delivery. The comparison groups complete `rt_clock_alley` calls by turn
@@ -208,6 +208,51 @@ surface in named scenes of the current build: the instrument of item 25's speed 
   publication counts are diagnostic. The 50 FPS gate requires the full displayed
   picture to match the expected picture for every PAL field.
   [Measured cadence](design.md#measured-alley-cadence) [Acceptance](open-work.md)
+- **Complete pictures and original workload.** The `alley-scan-walk`,
+  `alley-scan-keys` and `alley-scan-bin` scenes use the same title START
+  schedule as their NTSC references. Gameplay input uses physical offsets
+  from the first whole field after the play PC on both machines. The bin
+  scene moves left at offset 60 and right at offset 124. The steered bin scene measures
+  the cost when the cat actually reaches the bin on the slow build.
+
+  ```sh
+  make atari800
+  python3 tools/alley_scanout.py reference alley-scan-walk tmp/scan-walk-ref
+  make profile PROFILE_SCENES="alley-scan-walk alley-walk-in"
+  python3 tools/alley_scanout.py check tmp/profile/base-alley-scan-walk.pkl.gz \
+    tmp/scan-walk-ref tmp/scan-walk.csv
+  python3 tools/alley_scanout.py budget tmp/profile/base-alley-scan-walk.pkl.gz \
+    tmp/scan-walk-ref build/gen/cycles.csv tmp/scan-walk-budget.csv \
+    --steady tmp/profile/base-alley-walk-in.pkl.gz
+  ```
+
+  Source field N must complete the reference frame at the same offset under
+  O6 and publish or prove reuse by the end of N. The list must be latched in
+  physical field N+1. Its screenshot is stored in the Barto record for N+2.
+  The checker uses the first Copper DMA instruction at a known game list base,
+  the traced COP1LC write or preceding latch for reuse, and the source field's
+  deadline. It compares all four Amiga samples of each of the 336 by 240
+  game pixels through the runtime's 12-bit palette at the fixed PAL aperture.
+  The six guest bytes at the source field's end check pose, motion, walk-in
+  state and lives. Host lockstep covers the rest of guest RAM. Missing
+  observations, state or input divergence, and any pixel or latch mismatch
+  fail a field. The ledger records reference and target passes and the reason
+  for each failure. The report gives the longest consecutive failure and
+  the fewest current pictures in a rolling 50-field window.
+
+  The budget pairs the NTSC reference's passes with generated instruction
+  costs. It prices native calls and ordinary pictures using a steady A500
+  capture, so the alley's entry work does not inflate the cost of each pass.
+  It charges the shared VBI and beam
+  work once per required field, then adds a complete unchanged or changed
+  picture's measured service even if the live trace missed it. Unchanged
+  pictures are identified by equality of the complete reference raster.
+  The first reference field pays for the full emissions and conversions
+  observed before the first ordinary changed publication. Later emissions
+  contribute to the steady changed-picture price. The A500 samples time
+  full Copper emissions separately from conversion and nested IRQ work.
+  The budget ledger records the cycles left in each reference field. Its
+  load is a projection using measured unit costs.
 - **Nearly deterministic.** The A500 model is cycle-exact and the input comes at vertical
   blanks. MEASURED (`a500_profile.py same`): two runs of the alley scene on one build gave the
   same cycles at every one of 2,144 PCs; two of the title differed at 2,317 of 4,212 PCs by 18
