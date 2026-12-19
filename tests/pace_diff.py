@@ -707,8 +707,11 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
     if s[100:300] != s[100 + POLY:300 + POLY] or len(set(s[:POLY])) != 2:
         ck.fail("the bit recurrence's period is not 131071")
     lib.set(skctl=3)
-    for _ in range(cases * 8):
-        t = rng.getrandbits(32)
+    # Step within a cached period, cross a period boundary, then wrap the
+    # whole-cycle clock and read again from before the cached origin.
+    samples = [POLY - 2, POLY - 1, POLY, POLY + 1, 0xFFFFFFFF, 0, 1, POLY, 1]
+    samples.extend(rng.getrandbits(32) for _ in range(cases * 8))
+    for t in samples:
         i = t % POLY
         want = sum(s[i + 9 + m] << m for m in range(8))
         got = lib.l.pace_random_at(t)

@@ -117,7 +117,8 @@ plant alley-ceil 'if (alleyOffset<Regular>(t, step, j) < distance)' \
 plant alley-wrap 'distance = toWrap + kAlleyHit;' 'distance = kAlleyHit;' --alley-clock-only
 plant vcount-half 'lineOfPhase(framePhase(t.cyc)) >> 1);' 'lineOfPhase(framePhase(t.cyc)) >> 2);'
 plant phase-wrap 'phase < kFrame && cycles >= s_frameStart' 'phase < kFrame'
-plant random-index '(p[1] << (8 - i))' '(p[1] << (7 - i))'
+plant random-index 'sample >> (i & 7)' 'sample >> ((i + 1) & 7)'
+plant random-wrap 't.cyc < s_polyEpoch || i >= kPoly17' 'i >= kPoly17'
 plant random-reset 'return 0xFF;' 'return 0x00;'
 plant pm-line 'presentPmWrite(line, f - line * kLine' 'presentPmWrite(line + 1, f - line * kLine'
 plant col-line 'presentColWrite(line, f - line * kLine' 'presentColWrite(line + 1, f - line * kLine'

@@ -811,6 +811,11 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    16,385-byte table of the sequence, 8 steps per byte, indexed by the time modulo 131,071.
    SKCTL's low bits clear (POKEY in reset) read `$FF`; AUDCTL's poly9, which the game never
    selects, is a loud stop.
+   - The runtime caches the last sample's whole-cycle time minus its polynomial index.
+     Subtracting that origin from the next sample advances the previous index by elapsed
+     cycles. A sample outside the cached period recalculates the exact residue, including
+     when the guest clock is rebased or wraps. Two adjacent table bytes provide the eight
+     bits at any bit offset.
    - In the deferred VBI and in a DLI (where it only feeds AUDF2's sound), the time is the
      interrupted guest time plus the Amiga time since the delivery. VCOUNT there is a loud stop:
      the game's handlers make none. WSYNC in the deferred VBI moves nothing: the love screen's

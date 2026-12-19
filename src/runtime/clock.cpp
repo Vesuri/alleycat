@@ -84,6 +84,7 @@ const uint16_t kRAlley = 27149, kRRoom = 30137, kRTitle = 39324, kRFishbowl = 25
 
 uint8_t s_poly17[16385];
 bool s_polyBuilt = false;
+uint32_t s_polyEpoch;
 // VBIs since the last wait: past kPaced, no pacing row runs, and guest time follows real time
 const uint16_t kPaced = 4;
 uint16_t s_vbisSinceWait = kPaced;
@@ -196,13 +197,18 @@ uint8_t clockRandom(GuestTime t)
         return 0xFF;
     if (!s_polyBuilt)
         polyInit();
-    uint32_t i = (t.cyc & kPoly17) + (t.cyc >> 17);     // mod 2^17 - 1, by folding
-    i = (i & kPoly17) + (i >> 17);
-    if (i >= kPoly17)
-        i -= kPoly17;
+    // Subtracting the last period's origin adds elapsed cycles to the
+    // previous sample's index. A clock rebase may enter a different period.
+    uint32_t i = t.cyc - s_polyEpoch;
+    if (t.cyc < s_polyEpoch || i >= kPoly17) {
+        i = (t.cyc & kPoly17) + (t.cyc >> 17);
+        if (i >= kPoly17)
+            i -= kPoly17;
+        s_polyEpoch = t.cyc - i;
+    }
     const uint8_t* p = s_poly17 + (i >> 3);
-    i &= 7;
-    return (uint8_t)((p[0] >> i) + (p[1] << (8 - i)));
+    uint16_t sample = p[0] | (uint16_t)p[1] << 8;
+    return (uint8_t)(sample >> (i & 7));
 }
 
 // ---- the entries (entries.s calls these with the VBI masked) ------------------------------

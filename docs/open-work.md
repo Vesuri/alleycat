@@ -119,40 +119,42 @@ A500's own checks and speed are item 25's.
       [reference-weighted budget](design.md#pricing-the-original-alley-workload).)
 
       MEASURED by `make profile PROFILE_SCENES=alley-walk-centre` and `a500_profile.py
-      demand` on b0a5ad9's runtime: the automatic walk-in, the stick centred, from the
-      first playable frame until the cat is shown at the centre, took 849 PAL fields. The
-      first alley list came at field 30, the sprite reached the centre at 840 and the guest
-      finished at 849. The reference runs those 1,200 passes in 56 NTSC frames, 21.43 a
-      field under O6. The A500 ran 1.41 (6.6%), and the translated main code got 2.3% of
-      the CPU. The meter charges the deferred VBI to field service even when its generated
-      entry is the root of the captured stack. Each item below is priced at the reference's rate.
+      demand`: the automatic walk-in with the stick centred takes 741 PAL fields, down
+      from 849 on b0a5ad9's runtime. The first alley list comes at field 30, the sprite
+      reaches the centre at 736 and the guest finishes at 741. The reference runs the
+      same 1,200 passes in 56 NTSC frames, 21.43 a field under O6. The A500 runs 1.62
+      passes a field (7.6% of the reference's rate), and the translated main code
+      gets 2.5% of the CPU. The meter charges the deferred VBI to field service even
+      when its generated entry is the root of the captured stack. Each item below is
+      priced at the reference's rate.
 
       | Work | Now | Target |
       |---|---:|---:|
-      | Translated main code, a pass | 2,266 | 2,300 |
-      | Runtime calls from main code, a pass | 8,326 | 1,000 |
-      | DLIs, a VBI | 46,609 | 5,000 |
-      | Collisions beyond the calls, a VBI | 20,895 | 4,000 |
-      | Delivery, OS VBI, sound, clock, waits, guest VBI, the rest, a VBI | 15,206 | 9,000 |
-      | Presenter, a changed picture | 143,663 | 25,000 |
-      | Presenter, an unchanged picture | 51,964 | 2,000 |
-      | A field: 21.43 passes, one VBI, a changed picture | 453,340 (320%) | 114,000 (80%) |
+      | Translated main code, a pass | 2,191 | 2,300 |
+      | Runtime calls from main code, a pass | 7,393 | 1,000 |
+      | DLIs, a VBI | 42,616 | 5,000 |
+      | Collisions beyond the calls, a VBI | 22,672 | 4,000 |
+      | Delivery, OS VBI, sound, clock, waits, guest VBI, the rest, a VBI | 15,468 | 9,000 |
+      | Presenter, a changed picture | 133,336 | 25,000 |
+      | Presenter, an unchanged picture | 52,042 | 2,000 |
+      | A field: 21.43 passes, one VBI, a changed picture | 419,470 (296%) | 114,000 (80%) |
 
-      The runtime has to fall about sixfold, from about 405,000 cycles a field at the
-      reference's rate to about 64,000; at the busiest reference field's 24 passes the
-      targets come to 122,000 (86%). The field's own work (82,710 cycles a VBI and the
+      The runtime has to fall about sixfold, from about 373,000 cycles a field at the
+      reference's rate to about 64,000. At the busiest reference field's 24 passes the
+      targets come to 122,000 (86%). The field's own work (80,756 cycles a VBI and the
       picture) fills the field before a single pass, and the runtime calls from main code
-      cost about 3.7 times the code that makes them. No function takes more than 9% of the
-      cycles: the cost is in the shape of the runtime, not in one routine. Each runtime call
-      from main code works out the guest time and the frame position, and most bring the
-      frame's keeps or collisions up to it before they return: 875–1,771 cycles a call
-      besides the DLI evaluation and the collision walk they trigger (keeps 1.94 a pass, PM
-      stores 1.27, the pacing hook 1.01, P0PL and P1PL 0.52 each, RANDOM 0.22, HITCLR
+      cost about 3.4 times the code that makes them. On the parent profile at 453,340
+      cycles a field, no function took more than 9% of the cycles. On that parent,
+      runtime calls from main code worked out the guest time and the frame position, and
+      most brought the frame's keeps or collisions up to it before returning. They took
+      875–1,771 cycles a call besides the DLI evaluation and collision walk they triggered
+      (keeps 1.94 a pass, PM stores 1.27, the pacing hook 1.01, P0PL and P1PL 0.52 each,
+      RANDOM 0.22, HITCLR
       0.26, HPOSP0 and HPOSP1 0.10 each, the wait's setup 0.15 at 6,312). Nearly every DLI
-      (19,795 of 19,979) replays its recorded steps, about 1,920 cycles a DLI, though
-      `$76E3`'s writes are constants and bytes at addresses fixed by the DLI counter. An
-      unchanged picture costs 51,964 cycles (`placeDlis` alone 9,135): the presenter works
-      out the picture's placement and keys before it compares. Steps 1–6 change that shape,
+      (19,795 of 19,979) replayed its recorded steps for about 1,920 cycles a DLI. The
+      writes of `$76E3` are constants and bytes at addresses fixed by the DLI counter. An
+      unchanged picture cost 51,964 cycles (`placeDlis` alone 9,135) because the presenter
+      worked out the picture's placement and keys before comparing. Steps 1–6 proceed
       in this order, each step's parts one commit each (a contract revision in [translator
       design](translator-design.md) before the code that depends on it). Each commit is
       judged by `a500_profile.py demand` on `alley-walk-centre` against its parent, with the
@@ -163,22 +165,19 @@ A500's own checks and speed are item 25's.
          a5's count at the frame's start and the factor that turns a count into a scanline
          and cycle by one MULU (an alley frame is about 12,400 counts at the alley's K,
          inside a word). The pacing hook compares a5 with the count at which VCOUNT reaches
-         `$41` and returns the turns without C. RANDOM advances the poly17 index by the
-         cycles since its last read. Targets: the pacing hook and RANDOM 150 cycles a call
-         (1,342 and 1,145 now), the wait's setup 1,000 (6,312). Checks: `make test-pace`,
-         `make test-host`, and `make test-input`'s pacing.
+         `$41` and returns the turns without C. RANDOM now advances the poly17 index by the
+         cycles since its last read. The pacing hook, RANDOM and wait setup still cost
+         1,339, 1,183 and 5,961 cycles a call against their targets of 150, 150 and 1,000.
+         Checks include `make test-pace`, `make test-host` and `make test-input`'s pacing.
 
-         MEASURED on the same 1,200-pass walk-in and 100-field title workloads, against the
-         current runtime's 849 walk-in fields and 252 title steps. A folded beam position
-         and an assembly VCOUNT search took 561 cycles a hook, 7,238 a wait, 902 fields,
-         and 230 title steps. Grouping the PM snapshot copy cut the wait to 6,039 cycles
-         in a build that took 968 fields and ran 236 title steps. Computing conservative
-         count bounds took 567 cycles a hook, 6,588 a wait, 969 fields and 242 title steps.
-         The standalone incremental RANDOM entry with native wrap handling took 806
-         cycles a read, 1,045 fields and 249 title steps. The current runtime's wait and
-         hook together cost 2,294 cycles a pass. The folded frame-position build
-         cut that combined cost to 1,743 cycles a pass but increased the time
-         to finish the walk-in.
+         MEASURED on the same 1,200-pass walk-in and 100-field title workloads, the
+         incremental RANDOM build takes 741 fields and runs 247 title steps against
+         its parent's 849 fields and 252 steps. Its main-code RANDOM call costs
+         1,183 cycles against 1,145. The walk-in's overall gain comes with fewer
+         keeps and fewer DLI cycles per VBI. The latest folded-count trial on
+         top of incremental RANDOM reduced the hook to 430 cycles. Its wait
+         cost 7,097 cycles, the walk-in took 1,019 fields and the title ran 237
+         steps. The current build keeps the existing hook and wait.
       2. **Accesses log, the frame resolves** (T17 point 4 revised first). Main code's
          keeps, PM stores, HPOS and SIZE writes and HITCLR append a5, the address and the
          byte before to one frame log in `entries.s`, with no C call and no DLI evaluation.
