@@ -567,6 +567,12 @@ def title_skip(hs, ps, lib: Lib, ram: bytes, cases: int, rng, ck: Check) -> None
         if k % 8 == 0:      # a trigger edge (pressed, up before), all else idle: a start
             v, trig, last, stick, consol = rng.randrange(1, 0x80), 0, 1, 0x0F, 7
             d = rng.randrange(200, 20000)
+        elif k == 1:        # one pass, with X different before and after its trigger store
+            v, trig, last, stick, consol = 0x7F, 1, 0, 0x0F, 7
+            d = cyc["up"]
+        elif k == 2:        # the held and released paths disagree at this time limit
+            v, trig, last, stick, consol = 0x7F, 0, 0, 0x0F, 7
+            d = min(cyc.values())
         a3 = (a5 + d) & 0xFFFFFFFF
         idle = 1 <= v <= 0x7F and stick == 0x0F and consol & 7 == 7 and not (trig == 0 and last)
         t = cyc["up" if trig else "held"]
@@ -1058,9 +1064,10 @@ def main(argv=None) -> int:
     if missing:
         print(f"pace: FAIL no {', '.join(missing)}")
     if a.expect_fail:
-        print(f"pace: {'FAIL the plant passed' if ok else 'ok, the plant fails'} "
+        failed = bool(n.get("bad"))
+        print(f"pace: {'ok, the plant fails' if failed else 'FAIL no planted mismatch'} "
               f"({n.get('bad', 0)} mismatches)")
-        return 1 if ok else 0
+        return int(not failed)
     print(f"pace: {'ok' if ok else 'FAIL'} ({n.get('bad', 0)} mismatches)")
     return 0 if ok else 1
 
