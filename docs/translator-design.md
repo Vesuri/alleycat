@@ -778,6 +778,23 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
        The built-in alley timing uses a table of the exact 16.16 advances for up to 255 turns
        at the row's 12 counted cycles and its normal K. The exact search also accepts other
        strides and origins, including the whole-cycle wrap.
+       - **Without C.** At the row's turn and the alley's K, a call leaves the frame of its read
+         in counts of `a5` (`rt_alley_frame`): the next window, the first count `c0` of its
+         NTSC frame and the time at `c0` past the frame's start, `r0` (16.16, under K), and the
+         first count for which that window is the next. Guest time at a count c is then
+         `r0 + (c − c0) × K` past the frame's start, while guest time is not set anew. The
+         entry takes a read with a frame and the window next without C: in the window, the
+         turn at `$41`; else if the last turn's count reaches the window, the first turn in
+         it, ceil(distance / 12) by one MULU; else the last turn's VCOUNT from its phase, `2x +
+         (r0 + x × 27,124) >> 16` (K = 2 + 27,124 / 65,536), less a frame past one, then a MULU
+         by 36,793 and a shift by 23. Both are proved over their whole ranges at compile time.
+         A wait's or VBI's fold moves the frame's counts by the count folded. One that sets
+         guest time anew (the wait's drop or entry, an unpaced VBI) or finds the window passed
+         makes the frame again from guest time at `a5` = 0 at the alley's K (none at another);
+         WSYNC drops it. It is not
+         filled within four frames of the 32-bit whole-cycle wrap, where frames do
+         not follow one another by 29,868 cycles. The other reads call `rt_clock_alley`, which
+         fills the frame.
      - `pace_room` replaces `$1E40–$1E43` with `moveq #2,d6`, `moveq #4,d7`,
        `jsr rt_hle_pace_room`: TAX's and a turn's cycles. X ≤ `$80` runs X + 1 turns and
        leaves `$FF`, above it one turn; N and Z as the last DEX leaves them, the X bit kept.
@@ -811,11 +828,14 @@ inventory](source-inventory.md), "CPU budget"; [external surface](external-surfa
    16,385-byte table of the sequence, 8 steps per byte, indexed by the time modulo 131,071.
    SKCTL's low bits clear (POKEY in reset) read `$FF`; AUDCTL's poly9, which the game never
    selects, is a loud stop.
-   - The runtime caches the last sample's whole-cycle time minus its polynomial index.
-     Subtracting that origin from the next sample advances the previous index by elapsed
-     cycles. A sample outside the cached period recalculates the exact residue, including
-     when the guest clock is rebased or wraps. Two adjacent table bytes provide the eight
-     bits at any bit offset.
+   - In main code, with POKEY running, poly9 clear and the read's count in a word, the entry
+     reads without C: the whole cycle `g_guest + count × K` by K's two words, then modulo
+     131,071 by one fold (2^17 is 1 modulo it), and two adjacent table bytes for the eight
+     bits at any bit offset. The other reads call `rt_clock_random`, which caches the last
+     sample's whole-cycle time minus its polynomial index. Subtracting that origin from the
+     next sample advances the previous index by elapsed cycles. A sample outside the cached
+     period recalculates the exact residue, including when the guest clock is rebased or
+     wraps.
    - In the deferred VBI and in a DLI (where it only feeds AUDF2's sound), the time is the
      interrupted guest time plus the Amiga time since the delivery. VCOUNT there is a loud stop:
      the game's handlers make none. WSYNC in the deferred VBI moves nothing: the love screen's
@@ -1186,7 +1206,7 @@ beyond the traced targets.
 | `make test-host` | the whole program on the host 68000 core in program mode, with the OS ROM on the host 6502 core as the runtime stub (`tests/m68k_host.py`); every tape from `game-entry`, the boot tape from `boot-loader`; the reference's chip accesses replayed and its NMIs and IRQs at its sync points (T13); registers, D and I, the flags a leader reads, and RAM at every event, the whole RAM at every named state; coverage over the run equal to the reference's, none executed but unclassified; the host monitor (T13); the host plants (a one-flag plant, every NMI a visit late, a PHP read as the flags not passed, the monitor's three) | atari800 tapes (`reference/tapes.txt`) with `--trace host` |
 | `make test-stress` | the stress run (T13): every tape as `make test-host` runs it, with each NMI in translated code moved to a drawn 68000 instruction boundary before the next cut, under the monitor, seeds 1 and 2; the plant `stress-temps` fails it and passes the sync run | the same |
 | `make test-os` | the runtime's OS VBI services built for the host (`tests/os_diff.py`): random cases derived from every tape's named states, through the ROM and through the service on the same memory; RAM, chip accesses, the outcome, registers and flags; every ROM instruction of the VBI and SETVBV run; with its plants ([runtime](runtime.md)) | AltirraOS on the host 6502 core |
-| `make test-pace` | the pacing rows and the guest clock (`tests/pace_diff.py`, `tools/pace_check.sh`): each row on the host 68000 core against the translated loop it replaces, from the boot tape's play state, with the runtime's own entries and `clock.cpp` built for the host behind both; `pace_alley` over X and the clock at random (the `$66BA` calls with their X and clock, A, X, the clock, S and memory), `pace_room` for every A, the hooks and the wait entries; the clock's functions against their definitions (the exact time scale, VCOUNT, RANDOM against the polynomial's bit recurrence, WSYNC, the wait's policy, the unpaced rule, the deferred VBI); with plants in the runtime's text, the rows and `clock.cpp`. `make test-blocks` and `make test-host` run the program without the rows, their translated loops in place ([runtime](runtime.md), "Pacing") | the translated loops; the polynomial's recurrence; the formulas of T16 |
+| `make test-pace` | the pacing rows and the guest clock (`tests/pace_diff.py`, `tools/pace_check.sh`): each row on the host 68000 core against the translated loop it replaces, from the boot tape's play state, with the runtime's own entries and `clock.cpp` built for the host behind both; `pace_alley` over X and the clock at random (the `$66BA` calls with their X and clock, A, X, the clock, S and memory), `pace_room` for every A, the hooks and the wait entries; the clock's functions against their definitions (the exact time scale, VCOUNT, RANDOM against the polynomial's bit recurrence, WSYNC, the wait's policy, the unpaced rule, the deferred VBI); the alley hook's turns and RANDOM without C on the host 68000 core over sequences of reads, folds and WSYNCs, against definitions of their own (`tests/clock_fast_diff.py`); with plants in the runtime's text, the rows and `clock.cpp`. `make test-blocks` and `make test-host` run the program without the rows, their translated loops in place ([runtime](runtime.md), "Pacing") | the translated loops; the polynomial's recurrence; the formulas of T16 |
 | `make test-amiga` | the Amiga build on the FS-UAE A500 model: the link audit, the ATR refused unless it is the pinned one, the quit from the VBI, and the translated boot from the boot record's entry to `$932D`, with the RAM and registers at both states, then RTCLOK advancing once per vertical blank, each with its controls ([runtime](runtime.md)) | atari800's boot-loader and game-entry dumps |
 
 Every comparison counts its cases; zero cases fails (lesson 36).

@@ -320,6 +320,7 @@ void clockFold(uint32_t a5, uint32_t k16);
 uint8_t clockVcount(GuestTime t);
 uint8_t clockRandom(GuestTime t);
 void polyInit();
+extern "C" uint8_t rt_poly17[16385];
 // Whether a row waited lately (the unpaced rule, clock.cpp's rt_clock_vbi): for the host tests.
 void clockSetPaced(bool paced);
 // Whether a row waited in the last 4 VBIs: guest time is paced by the rows, not real time.
@@ -347,6 +348,14 @@ struct PaceStats {
 // and the fishbowl's in entries.s's rt_hle_pace_room and rt_hle_pace_fishbowl, once a pass
 // each; none for the title.
 extern "C" uint32_t rt_passes[kPaceRows];
+// The alley hook's frame (clock.cpp, entries.s): the $41 window [lo, hi), the first count whose
+// next window it is, the frame's first count c0 and its time past the frame's start r0 (16.16),
+// in a5's counts.
+struct AlleyFrame {
+    int32_t lo, hi, from, c0;
+    uint32_t r0;
+};
+extern "C" AlleyFrame rt_alley_frame;
 extern PaceStats g_pace;
 extern GuestTime g_realAtDelivery;
 

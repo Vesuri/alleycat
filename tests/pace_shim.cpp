@@ -97,7 +97,12 @@ void pace_set(uint32_t gcyc, uint16_t gfrac, uint32_t k16, uint32_t rcyc, uint16
     rt_chip_latch[0x2F] = skctl;
     g_inVbi = in_vbi;
     g_inDli = 0;
+    rt_alley_frame.hi = -0x7FFFFFFF - 1;    // guest time set anew: no alley frame (clock.cpp)
 }
+// the alley hook's frame (lo, hi, c0, r0), and the AUDCTL latch, for tests/clock_fast_diff.py
+void pace_alley_frame(uint32_t* out) { memcpy(out, &rt_alley_frame, sizeof rt_alley_frame); }
+void pace_audctl(uint8_t v) { rt_chip_latch[0x28] = v; }
+uint8_t pace_skctl() { return rt_chip_latch[0x2F]; }
 void pace_set_dli(uint8_t in_dli) { g_inDli = in_dli; }
 // guest cyc, frac, k16, real cyc, frac, the last wait's target cyc and frac, the waits
 void pace_get(uint32_t* out)

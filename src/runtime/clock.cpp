@@ -19,6 +19,8 @@
 //   dropped (O10).
 // - pace_alley's turns and pace_room's loop (translator/hle.py).
 
+#include <stddef.h>
+
 #include "runtime.h"
 
 extern "C" uint8_t rt_chip_latch[0x50];
@@ -82,7 +84,6 @@ const uint32_t kKAlley = 158196, kKRoom = 142513, kKTitle = 109220, kKFishbowl =
 // 2^32 / K x 65536, rounded down: the limit's lag / K as a 16-bit product
 const uint16_t kRAlley = 27149, kRRoom = 30137, kRTitle = 39324, kRFishbowl = 25573;
 
-uint8_t s_poly17[16385];
 bool s_polyBuilt = false;
 uint32_t s_polyEpoch;
 // VBIs since the last wait: past kPaced, no pacing row runs, and guest time follows real time
@@ -96,12 +97,45 @@ uint32_t s_ratePasses = 0, s_rate66ba = 0;
 
 }  // namespace
 
+// RANDOM's table (polyInit), which entries.s's pokey_r_random reads too
+uint8_t rt_poly17[16385];
 GuestTime g_guest = {0, 0};
 uint32_t g_vbiFold = 0;
 uint32_t g_k16 = kKOther;
 GuestTime g_realAtDelivery = {0, 0};
 PaceStats g_pace = {};
 uint32_t rt_passes[kPaceRows] = {0, 0, 0, 0};
+static_assert(offsetof(PaceStats, calls66ba) == 64 && offsetof(PaceStats, randoms) == 72,
+              "entries.s counts calls66ba at g_pace+64 and randoms at g_pace+72");
+static_assert(offsetof(GuestTime, frac) == 4, "entries.s reads g_guest's fraction at +4");
+
+// The alley hook's frame (entries.s, rt_hle_pace_alley's turns without C): in a5's counts,
+// signed, the window [lo, hi) of counts whose guest time is in VCOUNT $41's two lines, the next
+// for every count from `from` to hi; c0, the first count of the NTSC frame of the count it was
+// filled at; r0, the guest time at c0 past the frame's start (16.16, under K). Filled at the
+// alley's K by rt_clock_alley (its turn's reads), and from guest time at a5 = 0 by a wait or
+// VBI that sets guest time anew (the wait's drop or entry, an unpaced VBI) or finds the window
+// passed; moved by the other waits' and VBIs' folds; dropped by WSYNC and at any other K. hi
+// kNoFrame: none, every count at or past it.
+const int32_t kNoFrame = -0x7FFFFFFF - 1;
+AlleyFrame rt_alley_frame = {0, kNoFrame, 0, 0, 0};
+
+static void alleyFrameDrop() { rt_alley_frame.hi = kNoFrame; }
+// After a fold of a5's count at the frame's K: whether the frame's window is still ahead, and
+// the frame moved into the new a5's counts.
+static bool alleyFrameKept(uint32_t a5)
+{
+    return a5 < 0x40000000 && rt_alley_frame.hi > (int32_t)a5;
+}
+static void alleyFrameMove(uint32_t a5)
+{
+    rt_alley_frame.lo -= (int32_t)a5;
+    rt_alley_frame.hi -= (int32_t)a5;
+    rt_alley_frame.from -= (int32_t)a5;
+    rt_alley_frame.c0 -= (int32_t)a5;
+}
+// The frame from guest time at a5 = 0, at the alley's K, else none (after the alley's namespace).
+static void alleyFrameAtFold();
 
 GuestTime timeScale(int32_t c, uint32_t k16)
 {
@@ -186,7 +220,7 @@ void polyInit()
     uint32_t reg = 0x1FFFF;
     for (int i = 0; i < 16385; i++) {
         reg = ((((reg >> 5) ^ reg) & 0xFF) << 9) + (reg >> 8);
-        s_poly17[i] = (uint8_t)(reg >> 1);
+        rt_poly17[i] = (uint8_t)(reg >> 1);
     }
     s_polyBuilt = true;
 }
@@ -206,7 +240,7 @@ uint8_t clockRandom(GuestTime t)
             i -= kPoly17;
         s_polyEpoch = t.cyc - i;
     }
-    const uint8_t* p = s_poly17 + (i >> 3);
+    const uint8_t* p = rt_poly17 + (i >> 3);
     uint16_t sample = p[0] | (uint16_t)p[1] << 8;
     return (uint8_t)(sample >> (i & 7));
 }
@@ -271,6 +305,7 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
     // g_guest moves by next - t, so that the same a5 - d6 gives next
     GuestTime d = {next.cyc - t.cyc - (t.frac ? 1 : 0), (uint16_t)-t.frac};
     g_guest = timeAdd(g_guest, d);
+    alleyFrameDrop();
     rt_coll_next = 0;
 }
 
@@ -398,12 +433,20 @@ extern "C" void rt_clock_vbi(uint32_t a5)
     g_vbiFold = g_guest.cyc;
     rt_coll_next = 0;
     g_realAtDelivery = realNow();
-    if (s_vbisSinceWait < kPaced)
+    bool paced = s_vbisSinceWait < kPaced;
+    if (paced)
         s_vbisSinceWait++;
     else {
         g_guest = g_realAtDelivery;
         g_pace.unpaced++;
     }
+    // a5's counts move by the count folded. Where guest time was set anew, or the window has
+    // passed (which keeps the frame's counts within a frame and a turn's reach of 0), the frame
+    // is made again from the new guest time.
+    if (paced && alleyFrameKept(a5))
+        alleyFrameMove(a5);
+    else
+        alleyFrameAtFold();
 }
 
 namespace {
@@ -485,6 +528,94 @@ uint32_t alleyTurn(GuestTime t, GuestTime step, uint16_t last)
     return (uint32_t)last << 8 | (lineOfPhase((uint16_t)endPhase) >> 1);
 }
 
+// The fast path's arithmetic (entries.s): K's whole part 2 and its fraction by MULU, VCOUNT
+// from a phase by MULU and a shift, the turns to the window by MULU.
+const uint16_t kAlleyFraction = 27124, kVcountReciprocal = 36793, kTwelfthReciprocal = 5462;
+static_assert(kKAlley == 2 * 65536 + kAlleyFraction, "the alley's K by its parts");
+constexpr bool exactFastVcount()
+{
+    for (uint32_t phase = 0; phase < kFrame; phase++)
+        if ((phase * kVcountReciprocal >> 23) != phase / kVcountCycles)
+            return false;
+    return true;
+}
+static_assert(exactFastVcount(), "VCOUNT from the phase by one MULU");
+constexpr bool exactFastTurns()
+{
+    for (uint32_t d = 1; d <= 255 * kAlleyTurn; d++)
+        if (((d + kAlleyTurn - 1) * kTwelfthReciprocal >> 16) != (d + kAlleyTurn - 1) / kAlleyTurn)
+            return false;
+    return true;
+}
+static_assert(exactFastTurns(), "the turns to the window by one MULU");
+
+// q counts' guest time at the alley's K, 16.16, by word products (q a word).
+inline uint32_t alleyProduct(uint16_t q)
+{
+    return ((uint32_t)q << 17) + mul16(q, kAlleyFraction);
+}
+
+// The fewest counts whose guest time at the alley's K reaches d (16.16, under 2^31): from below
+// by the reciprocal kRAlley, which is under 2^32 / K, then up to it.
+uint16_t countsTo(uint32_t d)
+{
+    uint16_t q = (uint16_t)(mul16((uint16_t)(d >> 16), kRAlley) >> 16);
+    while (alleyProduct(q) < d)
+        q++;
+    return q;
+}
+
+// The counts from c0 to a fixed time T past the frame's start, ceil((T - r0) / K) for r0 in
+// [0, K): with T = m K + s, m and one more while r0 < s.
+struct CountsTo {
+    uint16_t m;
+    uint32_t s;
+    constexpr CountsTo(uint32_t t) : m((uint16_t)(t / kKAlley)), s(t % kKAlley) {}
+    int32_t operator()(uint32_t r0) const { return m + (r0 < s ? 1 : 0); }
+};
+constexpr CountsTo kToHit((uint32_t)kAlleyHit << 16), kToPast((uint32_t)kAlleyPast << 16),
+    kToNextHit((uint32_t)(kAlleyHit + kFrame) << 16),
+    kToNextPast((uint32_t)(kAlleyPast + kFrame) << 16);
+
+// rt_alley_frame for a read at `count` (guest time t), the alley's K: its frame, and the
+// window in it or, past it, in the next. Not near the cycle counter's wrap, where frames do
+// not follow one another by kFrame (framePhasePast), nor where the signed counts could wrap.
+void alleyFill(int32_t count, GuestTime t)
+{
+    alleyFrameDrop();
+    if (t.cyc > 0xFFFFFFFFu - 4 * kFrame || count < -0x40000000 || count > 0x40000000)
+        return;
+    uint16_t phase = framePhase(t.cyc);
+    uint32_t p = ((uint32_t)phase << 16) + t.frac;      // t past the frame's start, 16.16
+    uint16_t back = countsTo(p + 1) - 1;                // counts from c0 to count
+    int32_t c0 = count - back;
+    uint32_t r0 = p - alleyProduct(back);
+    if (p < (uint32_t)kAlleyPast << 16) {
+        rt_alley_frame.lo = c0 + kToHit(r0);
+        rt_alley_frame.from = c0;
+        rt_alley_frame.hi = c0 + kToPast(r0);
+    } else {
+        rt_alley_frame.lo = c0 + kToNextHit(r0);
+        rt_alley_frame.from = c0 + kToPast(r0);
+        rt_alley_frame.hi = c0 + kToNextPast(r0);
+    }
+    rt_alley_frame.c0 = c0;
+    rt_alley_frame.r0 = r0;
+}
+
+}  // namespace
+
+// out of line: the wait and the VBI call it at most once each
+__attribute__((noinline)) static void alleyFrameAtFold()
+{
+    if (g_k16 == kKAlley)
+        alleyFill(0, g_guest);
+    else
+        alleyFrameDrop();
+}
+
+namespace {
+
 __attribute__((noinline)) uint32_t alleyOtherTurn(uint32_t count, uint32_t turn,
                                                  uint32_t k16, uint16_t last)
 {
@@ -501,10 +632,13 @@ extern "C" uint32_t rt_clock_alley(uint32_t a5, uint32_t d6, uint32_t x, uint32_
     uint16_t last = (uint8_t)(x - 1);
     uint32_t k16 = g_k16;
     uint32_t count = a5 - (uint16_t)d6;
-    uint32_t result = turn == kAlleyTurn && k16 == kKAlley
-                          ? alleyTurn<true>(guestAt(count, kKAlley),
-                                            {kAlleyStride >> 16, (uint16_t)kAlleyStride}, last)
-                          : alleyOtherTurn(count, turn, k16, last);
+    uint32_t result;
+    if (turn == kAlleyTurn && k16 == kKAlley) {
+        GuestTime t = guestAt(count, kKAlley);
+        result = alleyTurn<true>(t, {kAlleyStride >> 16, (uint16_t)kAlleyStride}, last);
+        alleyFill((int32_t)count, t);
+    } else
+        result = alleyOtherTurn(count, turn, k16, last);
     if ((result >> 8) == last)
         rt_passes[0]++;
     if ((uint8_t)result == kAlleyVcount)
@@ -544,6 +678,8 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     presentPmWait();
     clockFold(a5, k16);
     rt_coll_next = 0;
+    // the frame (at the alley's K only) stays while the fold is the only change to guest time
+    bool frameKept = k16 == g_k16 && alleyFrameKept(a5);
     g_k16 = k16;
     g_pace.waits[row]++;
     GuestTime real = realNow();
@@ -558,6 +694,7 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     if (s_vbisSinceWait >= kPaced) {    // into a paced screen: guest time starts at real time
         g_guest = real;
         g_pace.entered[row]++;
+        frameKept = false;
     }
     s_vbisSinceWait = 0;
     g_pace.lastWait = real.cyc;
@@ -570,11 +707,16 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     } else {
         if (lag > (int32_t)kFrame) {
             g_guest = {real.cyc - kFrame, real.frac};
+            frameKept = false;
             g_pace.dropped[row] += (uint32_t)(lag - (int32_t)kFrame);
             lag = (int32_t)kFrame;
         }
-        limit = mul16((uint16_t)lag, rs[row]) >> 16;
+        limit = guestWordProduct((uint16_t)lag, rs[row]) >> 16;
     }
+    if (frameKept)
+        alleyFrameMove(a5);
+    else
+        alleyFrameAtFold();         // from guest time as the wait leaves it, a5 0
     s_rateRow = (int16_t)row;
     s_rateReal = real;
     s_rateGuest = g_guest;

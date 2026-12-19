@@ -33,7 +33,7 @@ show as atari800 shows them.
 | `src/runtime/labels.cpp` | the program's labels by guest address (its dispatch table) |
 | `src/runtime/clock.cpp` | guest time, VCOUNT, WSYNC, RANDOM, the pacing rows' turns and the waits (T16) |
 | `src/platform/amiga/RealTime.cpp` | real time from the vertical blanks counted and the beam |
-| `tools/pace_check.sh`, `tests/pace_diff.py`, `tests/pace_shim.cpp`, `tests/clock_entry_diff.py` | `make test-pace`: the rows against the loops they replace, the clock against its definitions, the clock's entries' masking |
+| `tools/pace_check.sh`, `tests/pace_diff.py`, `tests/pace_shim.cpp`, `tests/clock_entry_diff.py`, `tests/clock_fast_diff.py` | `make test-pace`: the rows against the loops they replace, the clock against its definitions, the clock's entries' masking, the hook's turns and RANDOM without C |
 | `amiga/boot.gdb` | the boot probe |
 | `tools/amiga_boot.sh`, `tools/amiga_boot_check.py` | the boot check and its controls |
 | `tools/amiga_play.sh` | the play check: the joystick tape on the `a1200-030` setup |
@@ -262,7 +262,10 @@ policy; `entries.s` the entries; `RealTime.cpp` the Amiga's time.
   ([translator design](translator-design.md) T16), so that idle polling costs main code
   nothing and the skip never runs ahead of real time.
 - **The alley delay** uses the guest clock's 16.16 stride to find the first turn in
-  VCOUNT `$41`'s interval or the last turn of the pass. It keeps the clock's fractional
+  VCOUNT `$41`'s interval or the last turn of the pass. Once a call has left the frame of its
+  read (`rt_alley_frame`, [timing contract](translator-design.md#t16-pacing-and-the-timing-surfaces-decided)),
+  the entry finds them from `a5` without C until the window passes or guest time is set anew;
+  RANDOM in main code reads the polynomial at its guest time without C too. It keeps the clock's fractional
   precision and wrap and leaves the translated turn, including any `$66BA` call, at the
   same guest time. The regular stride takes its advances from an exact table. MEASURED at
   play+60 on the PAL A500, 20-turn `rt_clock_alley` calls with no `$41` hit took 2,367 and
@@ -372,6 +375,18 @@ and 14.
    and writes nothing; with it set, COPER goes to the DLI's path, VERTB to the VBI's, anything
    else is dropped as the blitter's. Two plants: the mask raised after the owed test, the master
    enable's test left out.
+7. `tests/clock_fast_diff.py`: the alley hook's turns from `rt_alley_frame` and RANDOM without
+   C, cut from `entries.s` and run on the host 68000 core with their data, the host `clock.cpp`
+   behind their C calls and the frame it fills copied back: sequences of reads from a guest
+   time at random, as main code makes them, with VBI folds (paced and not), WSYNCs, waits (of
+   the alley's row and others') and now and then a read before the last, each against definitions computed in the test (the first turn
+   at VCOUNT `$41` or the last turn's VCOUNT at full precision; the polynomial's bit
+   recurrence at the read's whole cycle): VCOUNT, X, `a5`, the pass and `$66BA` counts, RANDOM
+   and its count, INTENA, the kept registers. Every kind of read must occur without C. Nine
+   plants in `entries.s` (the turns' rounding, VCOUNT's reciprocal, `r0`, the next frame, the
+   frame's start, the pass count, RANDOM's carry, fold and reset) and eight in `clock.cpp` (the
+   fill's `c0`, its next window, the wrap, the fold's move, the frame made again at an unpaced
+   VBI and at a wait that sets guest time anew, the drop at WSYNC).
 
 MEASURED: 400 alley cases with 226 `$66BA` calls (137 cases call it), 256 room cases, 256 fishbowl
 cases, 64 hook and 64 wait-entry cases, 3,200 each of the scale and RANDOM/VCOUNT cases, 400 WSYNC,

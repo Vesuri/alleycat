@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The guest clock's entries (src/runtime/entries.s, CLOCK: antic_r_vcount, pokey_r_random,
-antic_w_wsync) on the host 68000 core (make test-pace, docs/runtime.md "Pacing").
+"""The guest clock's entries (src/runtime/entries.s, CLOCK: antic_r_vcount, pokey_r_random_c,
+antic_w_wsync; pokey_r_random's path without C is tests/clock_fast_diff.py's) on the host 68000 core (make test-pace, docs/runtime.md "Pacing").
 
 The macro and its three entries are cut from entries.s and assembled alone (tests/m68k_core.py's
 vasm -m68000), with their data at fixed addresses and a stub for each C function that records
@@ -38,7 +38,7 @@ ENTRIES = REPO / "src/runtime/entries.s"
 INVBI, INDLI, INTENA = 0x22000, 0x22001, 0x22002
 CODE, STACK = 0x1000, 0x1F000
 FUNCS = ("rt_clock_vcount", "rt_clock_random", "rt_clock_wsync")
-ENTRY = ("antic_r_vcount", "pokey_r_random", "antic_w_wsync")
+ENTRY = ("antic_r_vcount", "pokey_r_random_c", "antic_w_wsync")
 
 PLANTS = {
     "handler": ("\tbne.s\t.in\\@\n", "\tnop\n"),

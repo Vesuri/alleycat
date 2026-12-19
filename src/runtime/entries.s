@@ -165,6 +165,7 @@
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
 	xref	rt_clock_wait,rt_clock_spin,rt_in_consol,rt_passes
+	xref	rt_alley_frame,g_pace,g_guest,g_k16,rt_poly17
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm,rt_present_col
 	xref	rt_sound_audc,g_soundVo
 	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx,rt_present_cur
@@ -1633,16 +1634,146 @@ CLOCK	macro		; \1 entry, \2 C function (a5, d6): a read's value back in d7.b
 	rts
 	endm
 	CLOCK	antic_r_vcount,rt_clock_vcount
-	CLOCK	pokey_r_random,rt_clock_random
+	CLOCK	pokey_r_random_c,rt_clock_random
 	CLOCK	antic_w_wsync,rt_clock_wsync
 
-; pace_alley (translator/hle.py): the delay loop's VCOUNT read, d7 a turn's counted cycles, d1
-; the turns left counting this one. rt_clock_alley runs the turns that would not read $41, up
-; to the last; their cycles go into a5 and X counts them down, as the translated turns would.
-; d7 is the VCOUNT of the turn it stops at, which the translated CMP #$41 then tests.
-rt_hle_pace_alley:
-	movem.l	d0-d1,-(a7)
+; RANDOM in main code without C (T16, clock.cpp's clockRandom): the read's guest time t, whole
+; cycles, g_guest + (a5 - d6) x K by K's two words, then t mod 131,071 by one fold (2^17 is 1
+; modulo it), and the 8 bits at that index of the table (rt_poly17, built before the guest
+; runs). In a handler, with POKEY in reset or poly9 selected, or a count outside a word,
+; rt_clock_random. d0-d6 and a2-a6 are kept; a0 and a1 are scratch, as across C.
+pokey_r_random:
+	tst.b	g_inVbi
+	bne.w	pokey_r_random_c
+	tst.b	g_inDli
+	bne.w	pokey_r_random_c
+	move.b	rt_chip_latch+$2f,d7
+	andi.b	#3,d7
+	beq.w	pokey_r_random_c	; SKCTL: POKEY held in reset
+	tst.b	rt_chip_latch+$28
+	bmi.w	pokey_r_random_c	; AUDCTL: poly9
 	move.w	#$4000,rt_intena
+	moveq	#0,d7
+	move.w	d6,d7
+	neg.l	d7
+	add.l	a5,d7			; the read's count, a5 - d6
+	cmpi.l	#$ffff,d7
+	bhi.s	.c
+	movea.l	d6,a1
+	move.w	d7,d6
+	mulu.w	g_k16+2,d7		; the count x K's fraction
+	add.w	g_guest+4,d7		; with guest time's fraction
+	bcc.s	.f
+	addi.l	#$10000,d7
+.f:	clr.w	d7
+	swap	d7
+	mulu.w	g_k16,d6		; the count x K's whole part
+	add.l	d6,d7
+	add.l	g_guest,d7		; t
+	move.l	d7,d6
+	clr.w	d6
+	swap	d6
+	lsr.w	#1,d6			; t >> 17
+	andi.l	#$1ffff,d7
+	add.l	d6,d7
+	cmpi.l	#131071,d7
+	bcs.s	.m
+	subi.l	#131071,d7		; the index, t mod 131,071
+.m:	move.l	d7,d6
+	lsr.l	#3,d6
+	lea	rt_poly17,a0
+	adda.l	d6,a0
+	move.b	1(a0),d6
+	lsl.w	#8,d6
+	move.b	(a0),d6
+	andi.w	#7,d7
+	lsr.w	d7,d6
+	move.b	d6,d7
+	move.l	a1,d6
+	addq.l	#1,g_pace+72		; randoms
+	move.w	#$c000,rt_intena
+	rts
+.c:	move.w	#$c000,rt_intena
+	bra.w	pokey_r_random_c
+
+; pace_alley (translator/hle.py): the delay loop's VCOUNT read, d7 a turn's counted cycles, d1
+; the turns left counting this one. The turns that would not read $41 run here, up to the last;
+; their cycles go into a5 and X counts them down, as the translated turns would. d7 is the
+; VCOUNT of the turn it stops at, which the translated CMP #$41 then tests. With the VBI masked
+; (its fold moves a5 and the frame): with the alley's turn, and a frame (rt_alley_frame,
+; clock.cpp) whose window is the read's next, without C: a read in the
+; window is the turn at $41; else the last turn's count reaches the window, at the first turn
+; that does, ceil(distance / 12); else the last turn's VCOUNT, from its phase: 2x + (r0 + x *
+; K's fraction) >> 16, x its count past c0, less a frame past one. Otherwise rt_clock_alley,
+; which fills the frame. d0, d2-d5 and a2-a6 are kept; a0 and a1 are scratch, as across C.
+rt_hle_pace_alley:
+	move.w	#$4000,rt_intena
+	cmpi.b	#12,d7
+	bne.w	.slow
+	lea	rt_alley_frame,a0	; lo, hi, from, c0, r0
+	moveq	#0,d7
+	move.w	d6,d7
+	movea.l	a5,a1
+	suba.l	d7,a1			; the read's count, a5 - d6
+	cmpa.l	4(a0),a1
+	bge.w	.slow12			; at or past the window's end, or no frame
+	cmpa.l	(a0),a1
+	bge.w	.now			; in the window
+	cmpa.l	8(a0),a1
+	blt.w	.slow12			; before the window is the next
+	moveq	#0,d6
+	move.b	d1,d6
+	subq.b	#1,d6			; the last turn, 0-255 (X 0: 256 turns)
+	move.w	d6,d7
+	add.w	d7,d7
+	add.w	d6,d7
+	add.w	d7,d7
+	add.w	d7,d7			; its count past the read's, 12 a turn
+	adda.w	d7,a1
+	cmpa.l	(a0),a1
+	bge.s	.hit
+	adda.w	d7,a5			; the last turn's: the turns before it run
+	move.l	a1,d7
+	sub.l	12(a0),d7
+	move.w	d7,d6			; x
+	mulu.w	#27124,d7		; K's fraction (clock.cpp, kAlleyFraction)
+	add.l	16(a0),d7
+	swap	d7
+	add.w	d6,d7
+	add.w	d6,d7			; the phase
+	cmpi.w	#29868,d7
+	bcs.s	.in
+	subi.w	#29868,d7		; in the next frame
+.in:	mulu.w	#36793,d7
+	swap	d7
+	lsr.w	#7,d7			; VCOUNT: the phase / 228 (kVcountReciprocal)
+	move.b	#1,d1
+	addq.l	#1,rt_passes		; the alley's pass
+	move.w	#$c000,rt_intena
+	rts
+.hit:	suba.w	d7,a1
+	move.l	(a0),d7
+	sub.l	a1,d7			; the distance to the window, 1-3060
+	addi.w	#11,d7
+	mulu.w	#5462,d7
+	swap	d7			; the turns before it: ceil(distance / 12) (kTwelfthReciprocal)
+	sub.b	d7,d1
+	cmp.b	d7,d6
+	bne.s	.run
+	addq.l	#1,rt_passes		; it is the last
+.run:	mulu.w	#12,d7
+	adda.l	d7,a5
+	bra.s	.at41
+.now:	cmpi.b	#1,d1
+	bne.s	.at41
+	addq.l	#1,rt_passes		; the read is the last turn's
+.at41:	moveq	#$41,d7
+	addq.l	#1,g_pace+64		; calls66ba
+	move.w	#$c000,rt_intena
+	rts
+.slow12:
+	moveq	#12,d7
+.slow:	movem.l	d0-d1,-(a7)
 	andi.l	#$ff,d7
 	move.l	d7,-(a7)		; a turn's cycles
 	moveq	#0,d0

@@ -11,6 +11,8 @@
 #     masked around the C call in main code and INTENA untouched in a handler, and its plants.
 #  6. tests/irq_entry_diff.py: rt_level12 with a VBI owed at each instruction boundary, and
 #     rt_level3's head with INTENAR's master enable clear or set, and its plants.
+#  7. tests/clock_fast_diff.py: the hook's turns from the alley frame and RANDOM without C, on the
+#     host 68000 core against definitions of their own, and their plants in entries.s and clock.cpp.
 # On the map's image captures (tmp/map/image), which translate.sh makes if they are missing.
 # usage: pace_check.sh [OUTDIR]   (default tmp/pace)
 set -u
@@ -151,21 +153,12 @@ plant sound-vbi 'if (g_inVbi || g_inDli)
 plant sound-channel '((regval >> 8) - 0x21) >> 1)' '((regval >> 8) - 0x21) >> 2)'
 plant fold-real '    g_vbiFold = g_guest.cyc;
     rt_coll_next = 0;
+    g_realAtDelivery = realNow();' '    rt_coll_next = 0;
     g_realAtDelivery = realNow();
-    if (s_vbisSinceWait < kPaced)
-        s_vbisSinceWait++;
-    else {
-        g_guest = g_realAtDelivery;
-        g_pace.unpaced++;
-    }' '    rt_coll_next = 0;
-    g_realAtDelivery = realNow();
-    if (s_vbisSinceWait < kPaced)
-        s_vbisSinceWait++;
-    else {
-        g_guest = g_realAtDelivery;
-        g_pace.unpaced++;
-    }
-    g_vbiFold = g_guest.cyc;'
+    if (s_vbisSinceWait >= kPaced)
+        g_vbiFold = g_realAtDelivery.cyc;
+    else
+        g_vbiFold = g_guest.cyc;'
 # the rates (T16 point 7)
 plant pass-alley 'rt_passes[0]++;' 'rt_passes[0] += 2;'
 plant rate-guest 's_rateGuest = g_guest;' 's_rateGuest = real;'
@@ -178,4 +171,51 @@ plant coll-next 'div16(n + k - 1, k);' 'div16(n, k);'
 plant coll-fold 'g_vbiFold = g_guest.cyc;
     rt_coll_next = 0;' 'g_vbiFold = g_guest.cyc;'
 plant coll-handler 'rt_stop_service("a store into PM memory in an interrupt handler (the collision model)");' '(void)0;'
+
+# The clock's entries without C (tests/clock_fast_diff.py): the hook's turns from the alley frame
+# and RANDOM, against definitions of their own, with entries.s's plants and clock.cpp's (the
+# frame's fill, its move at the VBI's fold, its drop where guest time is set anew).
+if python3 tests/clock_fast_diff.py build/pace/libpace.dylib --tmp "$out" > "$out/clock-fast.log" 2>&1; then
+	ok "the clock's entries without C ($(tail -1 "$out/clock-fast.log" | sed 's/.*(//; s/)//'))"
+else
+	tail -12 "$out/clock-fast.log"
+	bad "the clock's entries without C (see $out/clock-fast.log)"
+fi
+for p in turns vcount phase next-frame before pass random-carry random-fold random-reset; do
+	if python3 tests/clock_fast_diff.py build/pace/libpace.dylib --tmp "$out" --plant "$p" --expect-fail > "$out/clock-fast-$p.log" 2>&1; then
+		ok "clock fast plant $p fails ($(tail -1 "$out/clock-fast-$p.log" | sed 's/.*(//; s/)//'))"
+	else
+		bad "clock fast plant $p (see $out/clock-fast-$p.log)"
+	fi
+done
+# fast_plant NAME OLD NEW: clock.cpp with OLD (once) replaced by NEW must fail clock_fast_diff.py.
+fast_plant() {
+	local src="$out/fast-plant-$1.cpp" lib="$out/fast-plant-$1.dylib" name="$1"
+	if ! python3 - "$2" "$3" src/runtime/clock.cpp "$src" <<'PY'
+import sys
+old, new, src, dst = sys.argv[1:]
+s = open(src).read()
+if s.count(old) != 1:
+    sys.exit(f"the plant's text occurs {s.count(old)} times")
+open(dst, "w").write(s.replace(old, new))
+PY
+	then bad "fast plant $name: its text is not in clock.cpp once"; return; fi
+	build "$lib" "$src" || { bad "fast plant $name does not build"; return; }
+	if python3 tests/clock_fast_diff.py "$lib" --tmp "$out" --expect-fail > "$out/fast-plant-$name.log" 2>&1; then
+		ok "fast plant $name fails ($(tail -1 "$out/fast-plant-$name.log" | sed 's/.*(//; s/)//'))"
+	else
+		bad "fast plant $name (see $out/fast-plant-$name.log)"
+	fi
+}
+fast_plant fill-c0 'int32_t c0 = count - back;' 'int32_t c0 = count - back + 1;'
+fast_plant fill-next 'rt_alley_frame.from = c0 + kToPast(r0);' 'rt_alley_frame.from = c0;'
+fast_plant fill-wrap 't.cyc > 0xFFFFFFFFu - 4 * kFrame ||' 'false ||'
+fast_plant frame-move '    rt_alley_frame.c0 -= (int32_t)a5;' ''
+fast_plant vbi-unpaced 'if (paced && alleyFrameKept(a5))' 'if (alleyFrameKept(a5))'
+fast_plant wait-frame '        alleyFrameAtFold();         // from guest time as the wait leaves it, a5 0
+' ''
+fast_plant wait-drop '            frameKept = false;
+            g_pace.dropped[row]' '            g_pace.dropped[row]'
+fast_plant wsync-drop '    g_guest = timeAdd(g_guest, d);
+    alleyFrameDrop();' '    g_guest = timeAdd(g_guest, d);'
 exit $fail

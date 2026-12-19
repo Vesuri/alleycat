@@ -75,6 +75,8 @@ DEFINED = ("rt_hle_pace_alley", "rt_hle_pace_room", "rt_hle_pace_fishbowl", "rt_
 CALLS = ("rt_clock_alley", "rt_clock_wait", "rt_clock_spin")
 FRAME, LINE, POLY = 29868, 114, 131071
 PASSES = D.STATE + 0xC0
+ALLEY_FRAME = D.STATE + 0xA4    # rt_alley_frame's 20 bytes
+PACE = D.STATE + 0x50           # g_pace, whose calls66ba (+64) only the turns without C count
 CONSOL_IN = D.STATE + 0xE0      # rt_in_consol, apart from CONSOL's latch (the guest's $D01F)
 STATE_66BA = (0x9997, 0x9998, 0x9999, 0x999A, 0x9801)
 # clock.cpp's PaceStats (runtime.h), as pace_stats copies it: its per-row arrays kPaceRows long
@@ -191,8 +193,11 @@ def runtime_text(plant: str | None) -> str:
     a = src.index("; pace_alley (translator/hle.py)")
     end = "\tWAIT\trt_hle_wait_fishbowl,3\n"
     # rt_hle_pace_room and rt_hle_pace_fishbowl count their passes in rt_passes + 4 and + 12
-    # (clock.cpp's): here free longs of the core's state page
-    text = f"rt_passes\tequ\t${PASSES:x}\n" + src[a:src.index(end) + len(end)]
+    # (clock.cpp's): here free longs of the core's state page. rt_alley_frame stays zero there,
+    # no frame, so that every pace_alley read goes to rt_clock_alley (LIB); the turns without C
+    # are tests/clock_fast_diff.py's.
+    text = (f"rt_passes\tequ\t${PASSES:x}\nrt_alley_frame\tequ\t${ALLEY_FRAME:x}\n"
+            f"g_pace\tequ\t${PACE:x}\n" + src[a:src.index(end) + len(end)])
     p = PLANTS.get(plant or "")
     if p and p[0] == "asm":
         if text.count(p[1]) != 1:
