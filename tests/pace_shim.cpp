@@ -57,6 +57,11 @@ int16_t rt_coll_row = -1;
 static int s_coll[5];
 void collideAt(int line) { s_coll[0] = 1; s_coll[1] = line; }
 void collideKeep(uint16_t addr) { s_coll[2] = addr; }
+void collideMark(uint16_t) {}
+// the access log: clock.cpp's entries resolve it, which tests/access_log_diff.py holds
+AccessEntry rt_alog[kAccessMax];
+AccessEntry* rt_alog_end = rt_alog;
+void accessResolve() { rt_alog_end = rt_alog; }
 uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
 {
     s_coll[0] = 2; s_coll[1] = line; s_coll[2] = cycle; s_coll[3] = reg;
@@ -198,6 +203,20 @@ void pace_sound(uint32_t a5, uint32_t regval, uint8_t in_vbi, uint8_t in_dli, ui
 // the guest time the last VBI's fold reached (g_vbiFold)
 uint32_t pace_vbi_fold() { return g_vbiFold; }
 uint32_t pace_coll_next() { return rt_coll_next; }
+// the access log's positions of entries at these a5 (accessLines): line low, high, cycle each
+void pace_access_lines(const uint32_t* a5s, int n, uint8_t* out)
+{
+    static AccessEntry e[64];
+    static AccessLine at[64];
+    for (int i = 0; i < n; i++)
+        e[i].a5 = a5s[i];
+    accessLines(e, n, at);
+    for (int i = 0; i < n; i++) {
+        out[3 * i] = at[i].line;
+        out[3 * i + 1] = at[i].high;
+        out[3 * i + 2] = at[i].cycle;
+    }
+}
 void pace_coll_set_next(uint32_t v) { rt_coll_next = v; }
 uint8_t pace_random_at(uint32_t cyc) { return clockRandom({cyc, 0}); }
 uint8_t pace_vcount_at(uint32_t cyc) { return clockVcount({cyc, 0}); }

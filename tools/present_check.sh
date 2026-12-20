@@ -15,7 +15,9 @@
 #     (T17 point 5), and its plants; tests/dli_run_diff.py: entries.s's rt_dli_run, the DLIs that
 #     replay in a run, against dliEvalTo's path, and its plants; tests/col_entry_diff.py: entries.s's
 #     colour entries (COLLATCH), main code's colour writes, against their contract, and its
-#     plants; tests/copper_template_diff.py and tests/place_cache_diff.py:
+#     plants; tests/access_entry_diff.py: entries.s's rt_keep and rt_pm_store, which append to
+#     the access log, against its rule, and tests/access_log_diff.py: accesses.cpp's resolution
+#     against each store's call made at once, each with its plants; tests/copper_template_diff.py and tests/place_cache_diff.py:
 #     placeDlis' cache of the DLIs' bands against present.cpp built without it (PLACE_CACHE_OFF),
 #     and its plants.
 #  5. The plants: present.cpp with one deliberate error each; each must fail somewhere. A plant's
@@ -203,9 +205,13 @@ done
 for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import keep_diff as K; print(" ".join(K.PLANTS))'); do
 	job "keep-plant-$p" keep_run "keep-plant-$p" "$out/ref-random-121" --plant "$p" --expect-fail
 done
-job keep-entry case_run keep-entry "rt_keep against keep.cpp's rule" tests/keep_entry_diff.py --tmp "$out"
-for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import keep_entry_diff as K; print(" ".join(K.PLANTS))'); do
-	job "keep-entry-$p" case_plant "keep-entry-$p" "rt_keep plant $p" tests/keep_entry_diff.py --tmp "$out" --plant "$p"
+job access-entry case_run access-entry "rt_keep and rt_pm_store against the access log's rule" tests/access_entry_diff.py --tmp "$out"
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import access_entry_diff as A; print(" ".join(A.PLANTS))'); do
+	job "access-entry-$p" case_plant "access-entry-$p" "access log entry plant $p" tests/access_entry_diff.py --tmp "$out" --plant "$p"
+done
+job access-log case_run access-log "the access log's resolution against each store's call at once" tests/access_log_diff.py --tmp "$out"
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import access_log_diff as A; print(" ".join(A.PLANTS))'); do
+	job "access-log-$p" case_plant "access-log-$p" "access log resolution plant $p" tests/access_log_diff.py --tmp "$out" --plant "$p"
 done
 L=build/present/libpresent.dylib
 job text-row case_run text-row "the mode 6/7 row writer on the 68000" tests/present_text_diff.py "$L" --tmp "$out"

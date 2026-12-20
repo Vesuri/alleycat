@@ -285,6 +285,8 @@ void keepFrame(const uint8_t* lines, int n)
     s_last = 0;
 }
 
+static void keepAt(uint16_t addr, int line, int cycle);
+
 // entries.s's rt_keep, for a byte whose bit rt_keep_map has: main code's
 // store at a5 to guest address `addr`, before it lands, with the VBI masked.
 extern "C" void rt_keep_store(uint32_t a5, uint32_t addr)
@@ -298,6 +300,22 @@ extern "C" void rt_keep_store(uint32_t a5, uint32_t addr)
     }
     int line, cycle;
     clockLine(a5, 0, line, cycle);
+    keepAt((uint16_t)addr, line, cycle);
+}
+
+// the access log's keep (accesses.cpp), at the store's position found already
+void keepLogged(uint16_t addr, int line, int cycle)
+{
+    if (!keepReads(addr) && !presentScreenShown(addr)) {
+        g_keepStats.calls++;
+        keepDone(addr);
+        return;
+    }
+    keepAt(addr, line, cycle);
+}
+
+static void keepAt(uint16_t addr, int line, int cycle)
+{
     if (keepStore((uint16_t)addr, line, cycle))
         return;
     // the list full: the DLIs before the store's position (a guest clock behind the frame's

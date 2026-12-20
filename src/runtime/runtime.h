@@ -643,16 +643,56 @@ const PmDma* presentPmDmas(int& n);
 // The bands presentPmBegin placed, its line, register and value each (tests/place_cache_diff.py).
 const uint8_t* presentPmBands(int& n);
 
+// ---- the access log (accesses.cpp, docs/runtime.md "The access log") ------------------------
+// Main code's keeps and PM stores, appended by entries.s's rt_keep and rt_pm_store before the
+// store lands, with the VBI masked: a5, the guest address, the byte the store replaces, the kind.
+struct AccessEntry {
+    uint32_t a5;
+    uint16_t addr;
+    uint8_t before;
+    uint8_t kind;                   // kAccessKeep or kAccessPm
+};
+static_assert(sizeof(AccessEntry) == 8, "entries.s appends 8-byte entries");
+const uint8_t kAccessKeep = 0, kAccessPm = 1;
+const int kAccessMax = 256;          // a full log is resolved (rt_access_full)
+extern "C" AccessEntry rt_alog[kAccessMax];
+extern "C" AccessEntry* rt_alog_end;
+// Each logged store's call, in order, with memory as of the store; the log then empty. Called
+// with the VBI masked, in main code or at the VBI's fold, before anything that reads what the
+// calls leave or moves a5's counts.
+void accessResolve();
+// Each of the n entries' scanline and cycle in its NTSC frame, as clockLine(a5, 0) finds them
+// (clock.cpp): the line's low byte, its high bit, the cycle.
+struct AccessLine {
+    uint8_t line, high, cycle;
+    int full() const { return line | high << 8; }
+};
+void accessLines(const AccessEntry* e, int n, AccessLine* out);
+inline void accessResolved()
+{
+    if (rt_alog_end != rt_alog)
+        accessResolve();
+}
+struct AccessStats {
+    uint32_t resolved, resolutions; // entries resolved, and the resolutions that had any
+};
+extern AccessStats g_alogStats;
+
 // ---- the collision model (collide.cpp, docs/runtime.md "Collisions") ------------------------
 // The player-player and missile-player registers (P0PL-P3PL, M0PL-M3PL) as GTIA accumulates
 // them over the scanlines ANTIC draws between HITCLR and the read, from the frame being collected
 // (the presenter's input) and PM memory as ANTIC fetched it. Lines are the guest time's scanline
 // in its NTSC frame, and a main-code access's cycle is its instruction's first.
 // A store into PM memory ($A300-$A7FF) by main code at scanline `line`, before it lands:
-// collideAt(line), then collideKeep(addr).
+// collideMark(addr), collideAt(line), then collideKeep(addr).
 void collideStore(uint16_t addr, int line);
-// Main code is at scanline `line` (rt_pm_store's sync).
+// Main code is at scanline `line` (a PM store's, from the access log).
 void collideAt(int line);
+// A store into PM byte `addr`: its page in rt_coll_dirty and rt_pm_pages, its row in rt_pm_rows,
+// and the byte's index in rt_pm_pending (the VBI may come before the store lands).
+void collideMark(uint16_t addr);
+// A logged store into PM byte `addr` at scanline `line` (accesses.cpp): collideStore's.
+inline void collideLogged(uint16_t addr, int line) { collideStore(addr, line); }
 // A store into PM memory at the scanline of the last access, before it lands: a byte ANTIC
 // has fetched this frame is kept as fetched, once a frame.
 void collideKeep(uint16_t addr);
@@ -703,6 +743,9 @@ const char* keepInit();
 // nothing done, if the byte needs a keep and the list is full (then the DLIs before it are due).
 // `line` and `cycle` become the store's position, never before the frame's last keep's.
 bool keepStore(uint16_t addr, int& line, int& cycle);
+// A logged keep (accesses.cpp): main code's store into `addr` at `line` and `cycle`, before it
+// lands, as rt_keep_store makes it.
+void keepLogged(uint16_t addr, int line, int cycle);
 // Whether the DLIs' read set holds `addr`.
 bool keepReads(uint16_t addr);
 // Screen byte `addr` needs no keep for the rest of the frame (rt_keep skips it).

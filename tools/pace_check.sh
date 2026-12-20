@@ -120,6 +120,7 @@ plant alley-wrap 'distance = toWrap + kAlleyHit;' 'distance = kAlleyHit;' --alle
 plant vcount-half 'lineOfPhase(framePhase(t.cyc)) >> 1);' 'lineOfPhase(framePhase(t.cyc)) >> 2);'
 plant phase-wrap 'phase < kFrame && cycles >= s_frameStart' 'phase < kFrame'
 plant random-index 'sample >> (i & 7)' 'sample >> ((i + 1) & 7)'
+plant access-line 'out[i].cycle = (uint8_t)(f - l * kLine);' 'out[i].cycle = (uint8_t)(f - l * kLine + (i & 1));'
 plant random-wrap 't.cyc < s_polyEpoch || i >= kPoly17' 'i >= kPoly17'
 plant random-reset 'return 0xFF;' 'return 0x00;'
 plant pm-line 'presentPmWrite(line, f - line * kLine' 'presentPmWrite(line + 1, f - line * kLine'

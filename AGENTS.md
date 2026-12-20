@@ -166,10 +166,12 @@ against atari800's frames of the loading screen, the title, the alley, the rooms
 screen and the message screens' colour loops, with their DLIs, players and missiles (`tests/present_diff.py`), its DLI timing model against every
 DLI instruction atari800 runs on the tapes (`tests/dli_timing.py`), the DLIs' step recorder
 and cache replay and the colour entries on the host 68000 core (`tests/dli_record_diff.py`,
-`tests/dli_replay_diff.py`, `tests/col_entry_diff.py`), and the bands' cache against the presenter without it (`tests/place_cache_diff.py`), with plants.
+`tests/dli_replay_diff.py`, `tests/col_entry_diff.py`), the access log's entries `rt_keep` and
+`rt_pm_store` there and its resolution (`tests/access_entry_diff.py`,
+`tests/access_log_diff.py`), and the bands' cache against the presenter without it (`tests/place_cache_diff.py`), with plants.
 `make test-collide` checks the collision model (`src/runtime/collide.cpp`) against every
 collision read atari800 makes on the tapes (`tests/collide_diff.py`), with a shifted-player
-control, plants, and `rt_pm_store` on the host 68000 core (`tests/pm_store_diff.py`).
+control and plants.
 `make test-sound` checks POKEY on Paula (`src/runtime/sound.cpp`) against atari800's own sound
 engine (`tests/pokey_oracle.c`): every divider, a sweep of the distortions, clocks and filters, and
 every tape's POKEY stream, exact and, for noise (O12) and beat loops (O13), statistical

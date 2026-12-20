@@ -511,6 +511,7 @@ extern "C" void rt_dli_read_stop()
 // with NMIEN as it was.
 extern "C" void rt_dli_nmien(uint32_t a5)
 {
+    accessResolved();
     int line, cycle;
     clockLine(a5, 0, line, cycle);
     dliEvalTo(line, cycle);

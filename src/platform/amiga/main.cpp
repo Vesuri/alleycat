@@ -244,7 +244,13 @@ static void report(uint16_t kind)
     out(" late=");
     outHex(g_vbiLate, 6);
     flush();
-    // the keeps (T17 point 4): rt_keep_store's calls, read-set bytes kept, kept bytes put back
+    // the access log (T17 point 4): the entries resolved, and the resolutions with any
+    out("AlleyCat: accesses: resolved=");
+    outHex(g_alogStats.resolved, 8);
+    out(" resolutions=");
+    outHex(g_alogStats.resolutions, 8);
+    flush();
+    // the keeps (T17 point 4): the keeps resolved, read-set bytes kept, kept bytes put back
     // for a DLI, mode lines kept as fetched
     out("AlleyCat: keeps: calls=");
     outHex(g_keepStats.calls, 6);

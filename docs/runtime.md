@@ -45,8 +45,8 @@ show as atari800 shows them.
 | `tools/runtime_entries_check.py` | the chip tables against `translator/chips.py` |
 | `tools/a500_tape.py` | an input script on an FS-UAE setup, with the states it reaches, and a screen's frame dumped (`--present`) |
 | `tools/atari_font.py` | the OS character set (O9) from the pinned atari800 tarball, into `build/font/` |
-| `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames |
-| `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp`, `tests/pm_store_diff.py` | `make test-collide`: the collision model against atari800's collision reads, and `rt_pm_store` on the host 68000 core |
+| `tools/present_check.sh`, `tests/present_diff.py`, `tests/present_shim.cpp`, `tests/access_entry_diff.py`, `tests/access_log_diff.py`, `tests/access_shim.cpp` | `make test-present`: the presenter's host model against atari800's frames, and the access log's entries and resolution |
+| `tools/collide_check.sh`, `tests/collide_diff.py`, `tests/collide_shim.cpp` | `make test-collide`: the collision model against atari800's collision reads |
 | `tools/sound_check.sh`, `tests/sound_diff.py`, `tests/sound_stream_diff.py`, `tests/sound_shim.cpp`, `tests/sound_divider.c`, `tests/pokey_oracle.c`, `tests/audc_entry_diff.py` | `make test-sound`: the sound against atari800's sound engine, and the AUDC entries |
 | `tools/copper_decode.py` | a frame from a copper list and its bitplanes, as the display shows it |
 | `tools/amiga_present_check.py` | the A500's presented frames against atari800's |
@@ -154,7 +154,7 @@ The generated program reaches every chip register through its entry (T8, `transl
 a write's value in `d7.b`, a read's result in `d7.b`. An indexed or pointer access arrives at
 `rt_chip_wx`, `rt_chip_rx`, `rt_ind_w8` or `rt_ind_r8` with the guest address in `d6.w`. Every
 entry keeps the registers other than `d6`, `d7`, `a0` and `a1`. A store into PM memory calls
-`rt_pm_store` first (T9, below, "Collisions").
+`rt_pm_store` first, which logs it (T9; below, "The access log" and "Collisions").
 
 - **The indexed path** decodes the page's register mask and jumps to the same entry as a
   constant address. The tables follow `chips.py` (`tools/runtime_entries_check.py`).
@@ -472,8 +472,9 @@ recorder.
 DLIs' read set) and `keep_screen_ranges` (the screen) mark a bitmap, `rt_keep_map`, at
 `keepInit`, which stops if the two meet. Before each main-code store that may reach them the
 program calls entries.s's `rt_keep` with the byte's host address in `a1`; it keeps every
-register and the CCR, and calls `rt_keep_store` with the VBI masked only for a byte whose bit
-the map has. There, a screen byte that no unkept mode line shows (`presentScreenShown`, from a
+register and the CCR, and logs the store only for a byte whose bit the map has (below, "The
+access log"). The log's resolution makes the keep at the store's position (`keepLogged`). There,
+a screen byte that no unkept mode line shows (`presentScreenShown`, from a
 list of the walk's mode lines rebuilt when the walk changes) is marked done without the guest
 clock; `keepReads` tests the map and a bitmap of the read set's 256-byte pages. A store into
 the read set after the frame's first DLI start, the byte's first since the latest DLI start (the
@@ -504,13 +505,36 @@ DLI's start, up to the access or the first kept store after that start, whicheve
 (`keepAfter`). The VBI ends the frame's keeps (`keepFrame`), and marks the screen
 bytes done in the frame again. A keep in an interrupt handler, a store while kept bytes are
 back, a list still full after the DLIs before the store's position, and a frame's DLIs out of order are
-loud stops. The keeps' data take 9.6 KB: the map (8 KB, which the A500
+loud stops (a keep in a handler from `rt_keep_store`, which the entry calls there). The keeps' data take 9.6 KB: the map (8 KB, which the A500
 setup's 512 KB of slow memory left room for, where a second map and a done list did not: the
 sound's chip memory then did not fit), the list and the page bitmaps. MEASURED on the A500 setup
 (`tools/amiga_boot.sh` with `BOOT_QUITAFTER=900`): the boot probe's title frame at the 594th
 vertical blank, against the 517th before the keeps; with every screen store's clock read and
-the replay loop stopped at any later keep, the 740th. The report's `keeps` line counts the calls
-into C, the read-set bytes kept, the bytes put back and the mode lines kept.
+the replay loop stopped at any later keep, the 740th. The report's `keeps` line counts the keeps
+resolved, the read-set bytes kept, the bytes put back and the mode lines kept.
+
+**The access log** (T17 point 4, `accesses.cpp`). `rt_keep`, for a byte whose bit the map has,
+and `rt_pm_store`, for a byte of `$A300–$A7FF`, append the store to one log instead of calling
+C. An entry takes 8 bytes: `a5`, the guest address, the byte the store replaces and the kind.
+The VBI is masked around the append, as the VBI's fold resolves the log and moves `a5`. The
+log holds 256 entries and is resolved at once when full (`rt_access_full`). In a handler
+(`g_inVbi` or `g_inDli`, tested as one word) the entries call C, which stops. The log is
+resolved before anything that reads what the stores' calls leave or that moves `a5`'s counts:
+
+- the VBI's fold (`rt_clock_vbi`), a pacing wait and WSYNC;
+- the collision reads and HITCLR;
+- main code's HPOS, SIZE and colour writes;
+- NMIEN (`rt_dli_nmien`) and SIOV.
+
+The resolution undoes the log, the latest store first, and finds each entry's scanline and
+cycle from its `a5` as `clockLine` does (`accessLines`). Then, in order, it makes each store's
+call (`keepLogged`, or `collideStore` for a PM store) and the store again, so each call finds
+memory as of its store. A PM store needs no DLI evaluated, as no handler stores into PM memory.
+MEASURED (`make profile`, `alley-walk-centre`, against the parent 950fda6's figures in the
+plan): a keep's call takes 240 cycles and a PM store's 332, against 1,062 and 1,094. The
+resolution costs about 400 cycles a store in the calls that make it, so the walk-in's demand a
+field stays the same within its variance (449,465 cycles against 452,999). The report's
+`accesses` line counts the entries resolved and the resolutions.
 
 The alley on the `a1200-030` setup (`tools/amiga_alley.sh`, in `make test-amiga`) runs in
 FS-UAE's deterministic mode. After the joystick tape reaches play and cat-right and releases
@@ -763,8 +787,9 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
   over player 3's half. On 27 seeds' 18,900 lines with a missile beside a half, a sprite of
   4–7 is always free. Guest HPOS h gives Amiga HSTART 2h + 40. An object past the window's
   right edge is clipped. Each copper list has its own 8 sprite blocks, a word pair per scanline 8–247
-  from Amiga line top to top + 240. `rt_pm_store` marks the row in its PM page and carries
-  the last page and row across a vertical blank that can preempt the store. The wait snapshot
+  from Amiga line top to top + 240. A PM store's resolution marks the row in its PM page
+  (`collideMark`) and carries the last page and row across a vertical blank that can preempt
+  the store. The wait snapshot
   and live source selection compare the marked bytes in those pages. SIOV checks every page
   if a sector lands in PM memory. A changed byte marks that page's row in all three lists.
   Building one list consumes its marks. With normal width and consistent right-edge
@@ -1103,9 +1128,14 @@ memory; a program without a display, such as `make test-amiga`'s stop plant, bui
    later store, the stores after only the first DLI start not yet evaluated left out, a store
    after only evaluated DLIs kept, every kept byte dropped at an evaluation, a byte's store taken
    for a repeat of one before the latest DLI start, the store's position not given back) on
-   random-121's. `tests/keep_entry_diff.py`: entries.s's `rt_keep` on the host 68000 core
-   against `keep.cpp`'s rule, with six plants (the map, the address, `a1`, the unmask, the CCR,
-   `a5`). `tests/dli_gen.py`: in steps 3 and 4 the A500's steps come from the
+   random-121's. `tests/access_entry_diff.py`: entries.s's `rt_keep` and `rt_pm_store` on the
+   host 68000 core against the access log's rule, from random logs, maps, addresses and handler
+   flags: the entry appended, the full log's call, the handler's call, INTENA, the registers and
+   the CCR; eighteen plants. `tests/access_log_diff.py`: `accesses.cpp`'s resolution against
+   each store's call made at once, over random runs of stores into a 64-byte window with calls
+   that store into it themselves: the calls, the memory each finds and memory after; eight
+   plants (the undo's order, no undo, no store again, the store before its call, the kind, the
+   log not emptied, the last entry left out, the positions shifted). `tests/dli_gen.py`: in steps 3 and 4 the A500's steps come from the
    generated program's handlers, run on the host 68000 core from the bytes atari800's DLI read,
    and each DLI's must equal the steps from atari800's instructions.
    `tests/dli_run_diff.py`: `rt_dli_run` against `dliEvalTo`'s replay path, the state, the
@@ -1211,15 +1241,11 @@ host model.
 - **The time of an access:** main code's guest time (T16), `a5 − d6`, less the instruction's
   4 cycles, as a line and a cycle of the NTSC frame.
 - **PM memory as ANTIC fetched it.** A translated store into PM memory calls `rt_pm_store`
-  first (T9). If the store's row is at or before its line, ANTIC has fetched that row in this
-  frame, so the byte the store replaces is kept, once a frame. The walk then reads the kept
-  byte instead of memory.
-  - `rt_pm_store` finds the line in C (`rt_collide_store`) only once guest time may have reached
-    the next scanline (`rt_coll_next`, cleared at every fold). Otherwise it decides in assembly,
-    with the VBI masked. At the alley's normal clock multiplier the current cycle indexes
-    the next-line threshold table. Its entries use the same rounded-up division as the
-    other multipliers.
-  - It marks the page and row stored into. When the presenter drains the row marks, it saves
+  first (T9), which logs it ("The access log"). Its resolution, before the next read, finds
+  its line (`collideStore`): if the store's row is at or before it, ANTIC has fetched that row
+  in this frame, so the byte the store replaces is kept, once a frame. The walk then reads the
+  kept byte instead of memory.
+  - The resolution marks the page and row stored into (`collideMark`). When the presenter drains the row marks, it saves
     a copy for the collision scan. At the VBI, the pending store's page stays marked in case
     the store reaches memory after the interrupt.
   - Startup and SIOV's sector copies invalidate every page.
@@ -1294,20 +1320,7 @@ host model.
    - a run ignoring HPOS changes;
    - main code's early HPOS writes after the display;
    - a DLI's writes a line late.
-6. `tests/pm_store_diff.py`: `rt_pm_store`, cut from `entries.s`, on the host 68000 core
-   against a model of its rule. The cases are random addresses, rows, valid flags, `rt_coll_next`
-   and handler flags. The registers, the CCR, the stack, the C call, INTENA and every variable
-   it writes must match. Eleven plants must fail:
-   - the row test at or after;
-   - a byte kept twice;
-   - `rt_coll_next` ignored;
-   - the handler test dropped;
-   - the CCR lost;
-   - either row bound;
-   - the list;
-   - the count;
-   - INTENA left masked;
-   - the page mark.
+`rt_pm_store` is `make test-present`'s (`tests/access_entry_diff.py`, "The presenter").
 
 The tapes do not exercise some boundaries, so plants of them do not fail and are not among
 them:

@@ -321,8 +321,9 @@ How each store is classified (MEASURED counts in the game, `make contracts`):
 - **PM stores and the collision model.** A store that may hit PM memory calls `rt_pm_store`
   first, with the address in `d6.w`, so the collision model keeps a byte that ANTIC has fetched
   already this frame ([runtime](runtime.md), "Collisions"). The call keeps every register and
-  the CCR, so no flag is saved for it. It marks the PM scanline in its page's row map and sets
-  that page's bit, 3 through 7, for the presenter. The last such mark, indexed from `$A300`,
+  the CCR, so no flag is saved for it. It logs the store (T17 point 4, the access log), whose
+  resolution marks the PM scanline in its page's row map and sets that page's bit, 3 through 7,
+  for the presenter. The last such mark, indexed from `$A300`,
   carries across a vertical blank because
   that blank can come after the entry unmasks it and before the translated store lands.
   A pacing wait can retire the carried mark once it has collected it. The presenter keeps
@@ -964,7 +965,15 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    - A main-code store in the game image that may reach the read set or a screen range
      (`display.csv`'s `screen`) calls `rt_keep` before it lands, its host address in `a1` (a LEA,
      which leaves the CCR alone), as `rt_pm_store` does for PM memory; a pointer store calls it
-     at run time with the address it computed. A store into the read set keeps the byte it
+     at run time with the address it computed. Both entries log the store (the access log): its
+     `a5`, address, the byte it replaces and its kind, with the VBI masked and no C call. The
+     log is resolved, in order and with memory as of each store, before anything that reads
+     what the stores' calls leave or that moves `a5`'s counts: the guest clock's folds (the VBI,
+     a pacing wait, WSYNC), the collision reads and HITCLR, main code's HPOS, SIZE and colour
+     writes, NMIEN and SIOV, and a full log of 256. So a store's keep and its PM keep are made
+     at the store's position, as if the store had called C, and the DLIs evaluate at the same
+     accesses as before. A PM store evaluates no DLI: no handler stores into PM memory. A store
+     into the read set keeps the byte it
      replaces and its frame position by the guest clock (T16) where a DLI of the frame may read
      the byte before it: after the frame's first DLI start, and the byte's first store since the
      latest DLI start. Not only the frame's first store: MEASURED (`tests/keep_diff.py`),

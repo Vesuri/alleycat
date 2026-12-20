@@ -9,10 +9,9 @@
 #  4. The control: HPOSP0 one colour clock right must make some read differ.
 #  5. The plants: collide.cpp and present.cpp with one deliberate error each; each must fail on
 #     some tape.
-#  6. tests/pm_store_diff.py: rt_pm_store (entries.s) on the host 68000 core against collideKeep's
-#     rule, and its plants, each of which must fail.
 # Step 3's tapes run in parallel; the control and each plant run the tapes in order until one
-# differs, and the plants and step 6 run as jobs (tools/jobs.sh), their lines printed in order.
+# differs, and the plants run as jobs (tools/jobs.sh), their lines printed in order. entries.s's
+# rt_pm_store, which appends to the access log, is make test-present's (tests/access_entry_diff.py).
 # usage: collide_check.sh [OUTDIR]   (default tmp/collide)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -169,25 +168,5 @@ plant run-pos collide.cpp 'int next = o.pos + 1 < o.posEnd ? o.pos[1].from : kLa
 plant pm-before-vbi present.cpp 'line = c.shown ? 255 : kPresentFirst;' 'line = kPresentFirst;'
 plant dli-placed present.cpp 's_tLine[i] + (s_tCycle[i] >= kDrawCycle ? 1 : 0)' 's_tLine[i] + 2'
 
-# rt_pm_store on the host 68000 core, and its plants (each stops at its first failing case)
-pm_store() {
-	if python3 tests/pm_store_diff.py --tmp "$out" > "$out/pm-store.log" 2>&1; then
-		ok "rt_pm_store: $(tail -2 "$out/pm-store.log" | head -1 | sed 's/^pm-store: //')"
-	else
-		tail -6 "$out/pm-store.log"
-		bad "rt_pm_store on the host 68000 core (see $out/pm-store.log)"
-	fi
-}
-pm_plant() {
-	if python3 tests/pm_store_diff.py --tmp "$out" --plant "$1" --expect-fail > "$out/pm-store-$1.log" 2>&1; then
-		ok "rt_pm_store plant $1 fails ($(tail -1 "$out/pm-store-$1.log" | sed 's/.*(\(.*\))/\1/'))"
-	else
-		bad "rt_pm_store plant $1 (see $out/pm-store-$1.log)"
-	fi
-}
-job pm-store pm_store
-for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import pm_store_diff as P; print(" ".join(P.PLANTS))'); do
-	job pm-store-$p pm_plant $p
-done
 job_wait || fail=1
 exit $fail

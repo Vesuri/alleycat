@@ -160,7 +160,7 @@
 	xdef	g_inVbi,g_inDli,g_vbiLate
 	xdef	rt_pm_store,rt_pm_store_ccr,rt_cpu_frames
 	xdef	rt_keep,rt_keep_ccr
-	xref	rt_keep_map,rt_keep_store
+	xref	rt_keep_map,rt_keep_store,rt_alog_end,rt_alog_limit,rt_access_full
 	xref	G_V,G_D,G_I
 	xref	rt_os_siov,rt_os_setvbv,rt_vbi_service,rt_vbi_in,rt_vbi_out,g_vbiCount
 	xref	rt_clock_vcount,rt_clock_random,rt_clock_wsync,rt_clock_vbi,rt_clock_alley
@@ -169,11 +169,8 @@
 	xref	rt_dli_service,rt_dli_label,rt_present_top,rt_present_dli,rt_vbi_present,rt_present_pm,rt_present_col
 	xref	rt_sound_audc,g_soundVo
 	xref	rt_present_dli_begin,rt_present_dli_w,rt_present_dli_wx,rt_present_cur
-	xref	rt_collide_store,rt_collide_read,rt_collide_clear,rt_coll_next,rt_coll_row
+	xref	rt_collide_store,rt_collide_read,rt_collide_clear
 	xref	rt_dli_nmien
-	xref	rt_coll_valid,rt_coll_shadow,rt_coll_list,rt_coll_n,rt_coll_klo,rt_coll_khi,g_collideStats
-	xref	rt_coll_dirty
-	xref	rt_pm_rows,rt_pm_pages,rt_pm_pending
 
 ; T13: the masked shifts write INTENA directly (user mode can).
 rt_intena	equ	$dff09a
@@ -1432,82 +1429,49 @@ antic_w_nmien:
 	move.l	(a7)+,d0
 	rts
 
-; ---- the collision model's entries (collide.cpp; clock.cpp's rt_collide_*) ------------------
-; T9: before a store that may hit PM memory, with the guest address in d6.w (the translator's
-; pm_store). Keeps every register and the CCR. A store into $A300-$A7FF marks its page in
-; rt_coll_dirty (collide.cpp finds the page's rows again) and rt_pm_pages, and its row in that
-; page of rt_pm_rows. rt_pm_pending carries the byte index across a VBI before the store lands. Goes to C
-; (rt_collide_store) when a5 has reached rt_coll_next (the guest clock's next scanline), or in
-; an interrupt handler, where C stops (never MEASURED: every PM store on the tapes is main
-; code's). Otherwise, into a row ANTIC has fetched in this frame (at or before rt_coll_row), it
-; keeps the byte the store replaces, once a frame, as collide.cpp's collideKeep: rt_coll_valid
-; and rt_coll_shadow at the byte's index from $A300, the index onto rt_coll_list, the row into
-; the kept rows [rt_coll_klo, rt_coll_khi), and the count (CollideStats.late). The VBI is masked
-; around it, as the VBI ends the frame (collideFrame). tests/pm_store_diff.py runs it on the host
-; 68000 core against collideKeep's rule.
-; Its first instruction saves the CCR by MOVE from SR, which a 68000 runs in user mode; on a
+; ---- the access log (accesses.cpp, docs/runtime.md "The access log") -----------------------
+; Main code's PM stores and keeps append to the log, 8 bytes an entry: a5, the guest address, the
+; byte the store replaces and the kind (0 a keep, 1 a PM store), before the store lands. The VBI
+; is masked around the append, as the VBI's fold resolves the log and moves a5. A full log is
+; resolved at once (rt_access_full). In an interrupt handler (g_inVbi, g_inDli: a word, at an
+; even address) the store goes to C, which stops (rt_collide_store, rt_keep_store).
+; Their first instruction saves the CCR by MOVE from SR, which a 68000 runs in user mode; on a
 ; 68010 or later, where that is privileged, cpuAdapt (Takeover.cpp) rewrites it to MOVE from CCR
-; before the guest runs (rt_pm_store_ccr).
+; before the guest runs (rt_pm_store_ccr, rt_keep_ccr). tests/access_entry_diff.py runs both on
+; the host 68000 core against this rule.
+
+; T9: before a store that may hit PM memory, with the guest address in d6.w (the translator's
+; pm_store). Keeps every register and the CCR. A store into $A300-$A7FF is logged; a6 is guest
+; memory's base + $8000 (T4), so the byte is at d6.w ^ $8000 from it.
 rt_pm_store:
 rt_pm_store_ccr:
 	move.w	sr,-(a7)
 	cmpi.w	#$a300,d6
-	bcs.w	.out
+	bcs.s	.out
 	cmpi.w	#$a800,d6
-	bcc.w	.out
+	bcc.s	.out
 	movem.l	d0/a0,-(a7)
+	tst.w	g_inVbi
+	bne.s	.c			; in a handler: C stops
 	move.w	#$4000,rt_intena
 	move.w	d6,d0
-	lsr.w	#8,d0
-	bset	d0,rt_coll_dirty	; the page's bit, 3-7 for $A3-$A7: its rows are found again
-	bset	d0,rt_pm_pages
-	move.w	d6,d0
-	subi.w	#$a300,d0		; the byte index in the presenter's page maps
-	move.w	d0,rt_pm_pending
-	lsr.w	#3,d0
-	lea	rt_pm_rows,a0
-	bset	d6,0(a0,d0.w)
-	tst.b	g_inVbi
-	bne.w	.c			; in a handler: C stops
-	tst.b	g_inDli
-	bne.w	.c
-	cmpa.l	rt_coll_next,a5
-	bcc.w	.c
-	moveq	#0,d0
-	move.b	d6,d0			; the row
-	cmp.w	rt_coll_row,d0
-	bgt.w	.done			; not fetched yet in this frame
-	move.l	d1,-(a7)
-	move.w	d6,d0
-	subi.w	#$a300,d0		; the index, $000-$4FF
-	lea	rt_coll_valid,a0
-	tst.b	0(a0,d0.w)
-	bne.s	.kept			; kept already
-	st	0(a0,d0.w)
-	movea.l	rt_guest,a0
-	adda.l	#$a300,a0
-	move.b	0(a0,d0.w),d1
-	lea	rt_coll_shadow,a0
-	move.b	d1,0(a0,d0.w)
-	move.w	rt_coll_n,d1
-	addq.w	#1,rt_coll_n
-	add.w	d1,d1
-	lea	rt_coll_list,a0
-	move.w	d0,0(a0,d1.w)
-	moveq	#0,d1
-	move.b	d6,d1			; the row into the kept rows
-	cmp.w	rt_coll_klo,d1
-	bge.s	.lo
-	move.w	d1,rt_coll_klo
-.lo:	addq.w	#1,d1
-	cmp.w	rt_coll_khi,d1
-	ble.s	.hi
-	move.w	d1,rt_coll_khi
-.hi:	addq.l	#1,g_collideStats+8	; CollideStats.late (collide.cpp checks the offset)
-.kept:	move.l	(a7)+,d1
-	bra.s	.done
+	eori.w	#$8000,d0
+	movea.l	rt_alog_end,a0
+	move.l	a5,(a0)+
+	move.w	d6,(a0)+
+	move.b	0(a6,d0.w),(a0)+	; the byte before
+	move.b	#1,(a0)+		; a PM store
+	move.l	a0,rt_alog_end
+	cmpa.l	rt_alog_limit,a0
+	bcs.s	.done
+	movem.l	d1/a1,-(a7)
+	jsr	rt_access_full
+	movem.l	(a7)+,d1/a1
+.done:	move.w	#$c000,rt_intena
+	movem.l	(a7)+,d0/a0
+.out:	move.w	(a7)+,ccr
+	rts
 .c:	movem.l	d1/a1,-(a7)
-	move.l	a4,rt_main_a4
 	moveq	#0,d0
 	move.w	d6,d0
 	move.l	d0,-(a7)
@@ -1515,18 +1479,13 @@ rt_pm_store_ccr:
 	jsr	rt_collide_store
 	addq.l	#8,a7
 	movem.l	(a7)+,d1/a1
-.done:	move.w	#$c000,rt_intena
 	movem.l	(a7)+,d0/a0
-.out:	move.w	(a7)+,ccr
+	move.w	(a7)+,ccr
 	rts
 
-;---- the keeps (keep.cpp, docs/translator-design.md T17 point 4) ------------------------------
-; Before main code's store that may reach the DLIs' read set or a screen range (the translator's
-; keep), with the store's host address in a1. Keeps every register and the CCR. A byte whose bit
-; rt_keep_map has (bit a & 7 of byte a >> 3, a the guest address) goes to C (rt_keep_store, with
-; a5 and the guest address) with the VBI masked, as the VBI ends the frame's keeps (keepFrame). Its first instruction saves the CCR by MOVE from SR, which cpuAdapt
-; (Takeover.cpp) rewrites on a 68010 or later (rt_keep_ccr), as rt_pm_store's.
-; tests/keep_entry_diff.py runs it on the host 68000 core against its rule.
+; T17 point 4: before main code's store that may reach the DLIs' read set or a screen range (the
+; translator's keep), with the store's host address in a1. Keeps every register and the CCR. A
+; byte whose bit rt_keep_map has (bit a & 7 of byte a >> 3, a the guest address) is logged.
 rt_keep:
 rt_keep_ccr:
 	move.w	sr,-(a7)
@@ -1538,19 +1497,33 @@ rt_keep_ccr:
 	lea	rt_keep_map,a0
 	btst	d1,0(a0,d0.w)
 	beq.s	.out			; no byte a store keeps, or done for the frame
+	tst.w	g_inVbi
+	bne.s	.c			; in a handler: C stops
 	move.w	#$4000,rt_intena
-	movem.l	a1,-(a7)
+	movea.l	rt_alog_end,a0
+	move.l	a5,(a0)+
+	move.w	d1,(a0)+
+	move.b	(a1),(a0)+		; the byte before
+	clr.b	(a0)+			; a keep
+	move.l	a0,rt_alog_end
+	cmpa.l	rt_alog_limit,a0
+	bcs.s	.done
+	move.l	a1,-(a7)
+	jsr	rt_access_full
+	movea.l	(a7)+,a1
+.done:	move.w	#$c000,rt_intena
+.out:	movem.l	(a7)+,d0-d1/a0
+	move.w	(a7)+,ccr
+	rts
+.c:	move.l	a1,-(a7)
 	moveq	#0,d0
 	move.w	d1,d0
 	move.l	d0,-(a7)
 	move.l	a5,-(a7)
 	jsr	rt_keep_store
 	addq.l	#8,a7
-	movem.l	(a7)+,a1
-	move.w	#$c000,rt_intena
-.out:	movem.l	(a7)+,d0-d1/a0
-	move.w	(a7)+,ccr
-	rts
+	movea.l	(a7)+,a1
+	bra.s	.out
 
 ; The collision registers' reads and HITCLR, with the guest clock as the clock's entries take it
 ; (d6.w the cycles the block counts after the access).
@@ -2080,10 +2053,11 @@ rt_stop:	ds.b	12+15*4		; runtime.h StopRecord
 rt_cpu:		ds.b	6		; runtime.h GuestCpu (a, x, y, s, p)
 rt_os_regs:	ds.b	4		; runtime.h OsRegs, for os_setvbv
 rt_vbi_sp:	ds.l	1		; a7 in the deferred VBI
+	even
+g_inVbi:	ds.b	1		; the deferred VBI runs (clock.cpp)
+g_inDli:	ds.b	1		; a DLI handler runs (clock.cpp); with g_inVbi a word (rt_keep)
 rt_vbi_on:	ds.b	1		; guest code runs: the VBI may run guest code
 rt_vbi_pend:	ds.b	1		; a stop from the VBI waits for user mode
-g_inVbi:	ds.b	1		; the deferred VBI runs (clock.cpp)
-g_inDli:	ds.b	1		; a DLI handler runs (clock.cpp)
 rt_in_irq:	ds.b	1		; a handler runs inside the level-3 interrupt: a stop unwinds it
 rt_vbi_busy:	ds.b	1		; the deferred VBI or the presenter runs, at IPL 2
 rt_vbi_native:	ds.b	1		; the presenter runs: no guest register is live

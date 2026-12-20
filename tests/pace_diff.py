@@ -147,6 +147,7 @@ class Lib:
                                      ctypes.c_uint32, ctypes.c_uint8, ctypes.c_uint8,
                                      ctypes.POINTER(ctypes.c_int)]
         self.l.pace_coll_next.restype = ctypes.c_uint32
+        self.l.pace_access_lines.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_int, ctypes.POINTER(ctypes.c_uint8)]
         self.l.pace_coll_set_next.argtypes = [ctypes.c_uint32]
 
     def coll(self, which: int, a5: int, b: int = 0, c: int = 0, vbi: int = 0, dli: int = 0):
@@ -778,6 +779,27 @@ def functions(lib: Lib, rng, ck: Check, cases: int) -> None:
         if list(out) != want:
             ck.fail(f"a colour write at {c}: {list(out)}, want {want}")
         ck.count("colour write cases")
+    # the access log's positions (accessLines, accesses.cpp): each entry's scanline and cycle at
+    # a5's guest time in the NTSC frame, as clockLine(a5, 0) finds them, over a run of rising a5
+    # (counts past $FFFF among them) whose frames wrap
+    lines = (ctypes.c_uint8 * (3 * 64))()
+    for _ in range(cases // 8):
+        g = (rng.getrandbits(32), rng.getrandbits(16))
+        k16 = rng.choice((0x26A04, 0x1BCE1, 0x1AAA4, 0x29013, rng.randrange(0x10000, 0x30000)))
+        a5s, a5 = [], rng.choice((0, rng.getrandbits(16), 0xFF00, rng.getrandbits(20)))
+        for _ in range(rng.randrange(1, 65)):
+            a5s.append(a5 & 0xFFFFFFFF)
+            a5 += rng.choice((0, 1, rng.randrange(400), rng.randrange(20000)))
+        lib.set(g, k16)
+        lib.l.pace_access_lines((ctypes.c_uint32 * 64)(*a5s), len(a5s), lines)
+        for i, a in enumerate(a5s):
+            c = ((g[0] << 16 | g[1]) + a * k16) >> 16 & 0xFFFFFFFF
+            want = (c % FRAME // LINE, c % FRAME % LINE)
+            got = (lines[3 * i] | lines[3 * i + 1] << 8, lines[3 * i + 2])
+            if got != want:
+                ck.fail(f"the access log's position at a5 {a}, K {k16}: {got}, want {want}")
+                break
+        ck.count("access line runs")
     # an AUDC write into or out of volume-only: main code's to the sound at a5's guest time (the
     # block's end) with its channel and value; a handler's to nothing (it only latches)
     snd = (ctypes.c_uint32 * 4)()

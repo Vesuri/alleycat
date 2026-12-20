@@ -300,6 +300,7 @@ extern "C" void rt_clock_wsync(uint32_t a5, uint32_t d6)
         return;
     if (g_inDli)
         rt_stop_service("WSYNC written in a DLI, not by its timed entry (antic_w_wsync_t)");
+    accessResolved();
     GuestTime t = guestTime(a5, (uint16_t)d6);
     GuestTime next = {t.cyc - mod16(t.cyc, kLine) + kLine, 0};
     // g_guest moves by next - t, so that the same a5 - d6 gives next
@@ -322,6 +323,7 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
         presentPmVbi(reg, value);
         return;
     }
+    accessResolved();
     uint16_t f = framePhase(guestAt(a5, g_k16).cyc);
     uint16_t line = lineOfPhase(f);
     presentPmWrite(line, f - line * kLine, reg, value);
@@ -331,6 +333,7 @@ extern "C" void rt_present_pm(uint32_t a5, uint32_t regval)
 // a5 as rt_present_pm's, with the VBI masked; the interrupts' only latch.
 extern "C" void rt_present_col(uint32_t a5, uint32_t regval)
 {
+    accessResolved();
     uint16_t f = framePhase(guestAt(a5, g_k16).cyc);
     uint16_t line = lineOfPhase(f);
     presentColWrite(line, f - line * kLine, (uint8_t)(regval >> 8), (uint8_t)regval);
@@ -361,6 +364,18 @@ void clockLine(uint32_t a5, uint16_t d6, int& line, int& cycle)
     frameLine(guestAt(a5 - d6, g_k16), line, cycle);
 }
 
+void accessLines(const AccessEntry* e, int n, AccessLine* out)
+{
+    uint32_t k16 = g_k16;
+    for (int i = 0; i < n; i++) {
+        uint16_t f = framePhase(guestAt(e[i].a5, k16).cyc);
+        uint16_t l = lineOfPhase(f);
+        out[i].line = (uint8_t)l;
+        out[i].high = (uint8_t)(l >> 8);
+        out[i].cycle = (uint8_t)(f - l * kLine);
+    }
+}
+
 // The existing rounded-up next-line threshold with the alley row's normal multiplier.
 struct AlleyLineCounts {
     uint8_t count[kLine];
@@ -374,10 +389,10 @@ constexpr AlleyLineCounts kAlleyLineCounts;
 static_assert(kLine * 4096 <= 255u * (kKAlley >> 4) && kAlleyLineCounts.count[kLine - 1] > 0,
               "alley line thresholds fit in a byte");
 
-// rt_pm_store's slow path: a store into PM memory ($A300-$A7FF) at a5 (its block's end, as an
-// HPOS write's) when a5 has reached rt_coll_next, or into a row ANTIC has fetched this frame.
-// Past rt_coll_next, the scanline is found again and rt_coll_next set to where guest time
-// reaches the next: (114 - cycle) / K counted cycles on, rounded up.
+// A store into PM memory ($A300-$A7FF) at a5 (its block's end, as an HPOS write's), from the
+// access log (accesses.cpp) or rt_pm_store in a handler (a stop): its marks and its keep. Past
+// rt_coll_next, the scanline is found again and rt_coll_next set to where guest time reaches the
+// next: (114 - cycle) / K counted cycles on, rounded up.
 extern "C" void rt_collide_store(uint32_t a5, uint32_t addr)
 {
     if (g_inVbi || g_inDli)
@@ -396,6 +411,7 @@ extern "C" void rt_collide_store(uint32_t a5, uint32_t addr)
             rt_coll_next = a5 + (c ? c : 1);
         }
     }
+    collideMark((uint16_t)addr);
     collideKeep((uint16_t)addr);
 }
 
@@ -405,6 +421,7 @@ extern "C" uint8_t rt_collide_read(uint32_t reg, uint32_t a5, uint32_t d6)
 {
     if (g_inVbi || g_inDli)
         rt_stop_service("a collision register read in an interrupt handler");
+    accessResolved();
     int line, cycle;
     frameLine(guestAt(a5 - (uint16_t)(d6 + 4), g_k16), line, cycle);
     const char* why;
@@ -418,6 +435,7 @@ extern "C" void rt_collide_clear(uint32_t a5, uint32_t d6)
 {
     if (g_inVbi || g_inDli)
         rt_stop_service("HITCLR written in an interrupt handler");
+    accessResolved();
     int line, cycle;
     frameLine(guestAt(a5 - (uint16_t)(d6 + 4), g_k16), line, cycle);
     collideClear(line, cycle);
@@ -429,6 +447,7 @@ extern "C" void rt_collide_clear(uint32_t a5, uint32_t d6)
 // speed), guest time is set to real time, as it is on the Atari.
 extern "C" void rt_clock_vbi(uint32_t a5)
 {
+    accessResolved();                   // the frame's stores, before a5's count moves
     clockFold(a5, g_k16);
     g_vbiFold = g_guest.cyc;
     rt_coll_next = 0;
@@ -673,6 +692,7 @@ extern "C" uint32_t rt_clock_wait(uint32_t a5, uint32_t row)
     static const uint32_t ks[kPaceRows] = {kKAlley, kKRoom, kKTitle, kKFishbowl};
     static const uint16_t rs[kPaceRows] = {kRAlley, kRRoom, kRTitle, kRFishbowl};
     uint32_t k16 = ks[row];
+    accessResolved();
     if (row == 2)
         collideTitleWait();
     presentPmWait();

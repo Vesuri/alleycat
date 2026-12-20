@@ -44,6 +44,7 @@ CXX_SRCS := \
     $(AMIGA_SRC)/RealTime.cpp \
     $(AMIGA_SRC)/Takeover.cpp \
     $(AMIGA_SRC)/VbiDelivery.cpp \
+    $(RUNTIME)/accesses.cpp \
     $(RUNTIME)/atr.cpp \
     $(RUNTIME)/chips.cpp \
     $(RUNTIME)/clock.cpp \

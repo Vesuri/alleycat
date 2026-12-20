@@ -731,20 +731,20 @@ const char* walk(int to)
 
 void (*g_collideBefore)(int line, int cycle) = 0;
 
-void collideAt(int line)
+// A store needs no DLI evaluated: its keep reads only PM memory, which no handler stores.
+void collideAt(int line) { accessAt(line); }
+
+void collideMark(uint16_t addr)
 {
-    if (g_collideBefore)
-        g_collideBefore(line, 0);
-    accessAt(line);
+    rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));
+    rt_pm_pages |= (uint8_t)(1 << ((addr >> 8) & 7));
+    rt_pm_rows[(addr - 0xA300) >> 8][(addr & 0xFF) >> 3] |= (uint8_t)(1u << (addr & 7));
+    rt_pm_pending = (int16_t)(addr - 0xA300);
 }
 
 void collideStore(uint16_t addr, int line)
 {
-    if (g_collideBefore)
-        g_collideBefore(line, 0);
-    rt_coll_dirty = (uint8_t)(rt_coll_dirty | (1 << ((addr >> 8) & 7)));
-    rt_pm_pages |= (uint8_t)(1 << ((addr >> 8) & 7));
-    rt_pm_rows[(addr - 0xA300) >> 8][(addr & 0xFF) >> 3] |= (uint8_t)(1u << (addr & 7));
+    collideMark(addr);
     accessAt(line);
     collideKeep(addr);
 }
