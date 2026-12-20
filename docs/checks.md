@@ -27,6 +27,7 @@ runs the fewest checks that cover it, and each check once.
 | `src/platform/amiga/main.cpp`'s Workbench start or arguments | also `make test-release-installer` (its `icon` modes) |
 | `whdload/`, `tools/whdload_patches.py` | `make test-whdload`, `make release-check` |
 | `release/`, `tools/package_release.py`, `tools/check_release.py` | `make release-check` on a fresh archive; `make test-release-installer` for `release/Install` |
+| `translator/dlitable.py`, `tests/dli_gen.py` | `make test-present` (`tests/dli_table_diff.py`, and the generated DLIs of `tests/present_diff.py` and `tests/dli_timing.py`), and the program's checks below |
 | `translator/`, `annotations/`, when every file `make gen` writes to `build/gen/` comes out the same | `make gen-check`; `make test-m68k` for a lowering change (its corpora do not go through the program) |
 | `translator/`, `annotations/`, when the program changes | `make gen-check`, `make test-m68k` (lowering changes), `make test-blocks`, `make test-host`, `make test-stress`, `make test-amiga`, `make test-input` |
 | `tests/m68k_host.py`'s delivery, monitor or stress run | `make test-host`, `make test-stress` |
@@ -69,7 +70,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 
 | Check | Time | What takes it |
 |---|---|---|
-| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 69 presenter and timing plants, 90 plants of the 68000 tests, the keeps on every run and their 13 plants, the access log's resolution and its 8, the bands' cache and its 18, the Copper template and its 15, as 13 jobs |
+| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 69 presenter and timing plants, 90 plants of the 68000 tests, the keeps on every run and their 13 plants, the access log's resolution and its 8, the table handlers' tables against their generated code and their 6, the bands' cache and its 18, the Copper template and its 15, as 14 jobs |
 | `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 16 plants |
 | `make test-sound` | 7 min | the dividers, the volume-only streams, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 37 plants; the AUDC entries on the host 68000 core and their 9 plants |
 | `make test-host` | 2 min | 7 tapes' lockstep, in parallel |

@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from . import cfg as C
-from . import chips, clock, cycles, dlipath, flow, hle as H, image, irq, lower as L, smc, support
+from . import chips, clock, cycles, dlipath, dlitable, flow, hle as H, image, irq, lower as L, smc, support
 from .decode import BRANCHES
 from .flags import TRACKED, Mover, State, effects, split
 
@@ -275,6 +275,8 @@ class Program:
                        for n in image.IMAGES}
         self.atomic = {n: irq.atomic(self, n) for n in image.IMAGES}
         self.clock = {n: clock.Clock(self, n) for n in image.IMAGES}       # T16
+        # T17 point 1: the game image's table handlers, and why each other handler is not one
+        self.dli_tables, self.dli_not_table = self.dli_table_proofs()
         try:
             self.hle = {n: H.plan(self, n, self.hle_rows) for n in image.IMAGES}
         except H.HleError as e:
@@ -457,6 +459,56 @@ class Program:
                 for a, form in forms.items():
                     self.dli_random[(n, a)] = form
         return out
+
+    def dli_table_proofs(self) -> tuple[dict[int, dlitable.Table], dict[int, str]]:
+        """T17 point 1, O14: each game DLI handler that translator/dlitable.py proves a table,
+        and the reason for each other one. A table's source outside the DLIs' read set, which
+        the keeps and the table's marks cover, fails generation."""
+        n = "game"
+        g, ck = self.cfgs[n], self.clock[n]
+        tables, why = {}, {}
+        for h in sorted(self.dli_log[n]):
+            try:
+                t = dlitable.table(g.insns, h, ck.charge, ck.remaining)
+            except dlitable.NotTable as e:
+                why[h] = str(e)
+                continue
+            out = sorted(a for a in t.readers() if a not in self.dli_reads)
+            if out:
+                raise EmitError(f"game: table handler ${h:04X} reads ${out[0]:04X}, outside the "
+                                f"DLIs' read set (T17 point 1)")
+            tables[h] = t
+        return tables, why
+
+    def dli_table_text(self, ev: list[int]) -> list[str]:
+        """dli_table_index, parallel to dli_eval_table: each table handler's table (dlieval.cpp's
+        DliTable), else 0. A table: the counter's address, its reader map's size, and its rows
+        (by counter value: the first write's index and their count), writes (the end in the
+        handler's counted cycles, the latch index, 1 for a constant, and the constant or the
+        source's address) and reader map (each source address and its counter values' bits)."""
+        out = ["", "; the table handlers (T17 point 1): each one's counter, rows, writes and reader",
+               "; map, else 0", "\teven", "dli_table_index:"]
+        out += [f"\tdc.l\t{f'dli_table_{a:04x}' if a in self.dli_tables else '0'}" for a in ev]
+        for a in ev:
+            t = self.dli_tables.get(a)
+            if t is None:
+                continue
+            rd = t.readers()
+            lab = f"dli_table_{a:04x}"
+            out += [f"{lab}:", f"\tdc.w\t${t.counter:04x},{len(rd)}",
+                    f"\tdc.l\t{lab}_rows,{lab}_writes,{lab}_readers", f"{lab}_rows:"]
+            k = 0
+            for row in t.writes:
+                out.append(f"\tdc.w\t{k}\n\tdc.b\t{len(row)},0")
+                k += len(row)
+            out.append(f"{lab}_writes:")
+            for row in t.writes:
+                for w in row:
+                    out.append(f"\tdc.w\t{w.end}\n\tdc.b\t${w.latch:02x},{int(w.const)}\n"
+                               f"\tdc.w\t${w.src:04x}")
+            out.append(f"{lab}_readers:")
+            out += [f"\tdc.w\t${addr:04x},0\n\tdc.l\t${m:08x}" for addr, m in rd.items()]
+        return [x for ln in out for x in ln.split("\n")]
 
     def dli_pokes(self) -> tuple[set[int], set[int], dict, set[int]]:
         """Bounded streams, guards for indexed reads, and handlers with collision notes."""
@@ -794,6 +846,7 @@ class Program:
         out += [f"\txref\t{r}" for r in sorted(refs)]
         out += ["\txdef\tG_V,G_D,G_I,rt_dirty,dispatch_table,dispatch_count", ""]
         out += ["\txdef\tdli_eval_table,dli_eval_count,dli_poke_table,dli_poke_notes", ""]
+        out += ["\txdef\tdli_table_index", ""]
         out += ["\txdef\tdlist_mark_ranges,dlist_mark_count", ""]
         out += ["\txdef\tkeep_read_ranges,keep_read_count,keep_screen_ranges,keep_screen_count",
                 ""]
@@ -826,6 +879,7 @@ class Program:
         out += [f"\tdc.l\t{'poke_' + label('game', a) if a in self.poke_entries else '0'}"
                 for a in ev]
         out += ["dli_poke_notes:"] + [f"\tdc.b\t{int(a in self.poke_notes)}" for a in ev] + ["\teven"]
+        out += self.dli_table_text(ev)
         # T17 point 4: the DLIs' read set and the screen ranges, each range first and last
         reads = ranges_of(self.dli_reads)
         out += ["", "; the DLIs' read set and the screen ranges, whose stores by main code the",

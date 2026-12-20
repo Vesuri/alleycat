@@ -95,26 +95,12 @@ class Gen:
     def steps(self, handler: int, reads: list[tuple[int, int, int]]):
         """Handler `handler`'s steps, from guest memory holding the bytes of `reads` ((index,
         address, byte)); and a fault or the reason it stopped, or None."""
-        c = self.c
         mem = bytearray(0x10000)
         for _, a, v in reversed(reads):         # a byte's first read: memory's at the start
             mem[a] = v
-        c.e.write(D.GUEST, bytes(mem))
-        c.e.write(D.STATE, bytes([0, 0, 0xFF]))
-        for r, v in (("d0", 0), ("d1", 0), ("d2", 0), ("d3", 0x9F), ("d4", 0), ("d5", 0),
-                     ("a2", D.DLILOG), ("a4", D.GUEST + 0x101 + 0xF0), ("a5", 0),
-                     ("a6", D.A6)):
-            c.w(r, v)
-        c.write(STACK, SENTINEL.to_bytes(4, "big"))
-        self.writes, self.bad = [], None
-        label = self.pg.host.get(("game", handler))
-        if label is None:
-            return [], f"${handler:04X} is no translated label"
-        fault = c.run(label, 0xFFFFF0, sr=0x2000, sp=STACK, count=MAX_INSNS)
-        if fault or self.bad:
-            return [], fault or self.bad
-        if c.r("pc") != SENTINEL:
-            return [], f"stopped at ${c.r('pc'):X}"
+        why = self.run(handler, bytes(mem))
+        if why:
+            return [], why
         out, at = [], 0
         for end, cycles, idx, v in self.writes:
             start = max(end - cycles, 0)
@@ -125,6 +111,28 @@ class Gen:
             out.append((T.KIND_WSYNC if idx == 0x4A else T.KIND_WRITE, idx, v, cycles))
             at += cycles
         return out, None
+
+    def run(self, handler: int, mem: bytes) -> str | None:
+        """Handler `handler` run from guest memory `mem`: its timed writes in self.writes, (end,
+        cycles, latch index, value); a fault or the reason it stopped, or None."""
+        c = self.c
+        c.e.write(D.GUEST, mem)
+        c.e.write(D.STATE, bytes([0, 0, 0xFF]))
+        for r, v in (("d0", 0), ("d1", 0), ("d2", 0), ("d3", 0x9F), ("d4", 0), ("d5", 0),
+                     ("a2", D.DLILOG), ("a4", D.GUEST + 0x101 + 0xF0), ("a5", 0),
+                     ("a6", D.A6)):
+            c.w(r, v)
+        c.write(STACK, SENTINEL.to_bytes(4, "big"))
+        self.writes, self.bad = [], None
+        label = self.pg.host.get(("game", handler))
+        if label is None:
+            return f"${handler:04X} is no translated label"
+        fault = c.run(label, 0xFFFFF0, sr=0x2000, sp=STACK, count=MAX_INSNS)
+        if fault or self.bad:
+            return fault or self.bad
+        if c.r("pc") != SENTINEL:
+            return f"stopped at ${c.r('pc'):X}"
+        return None
 
 
 def from_args(argv: list[str]) -> "Gen | None":

@@ -168,7 +168,8 @@ DLI instruction atari800 runs on the tapes (`tests/dli_timing.py`), the DLIs' st
 and cache replay and the colour entries on the host 68000 core (`tests/dli_record_diff.py`,
 `tests/dli_replay_diff.py`, `tests/col_entry_diff.py`), the access log's entries `rt_keep` and
 `rt_pm_store` there and its resolution (`tests/access_entry_diff.py`,
-`tests/access_log_diff.py`), and the bands' cache against the presenter without it (`tests/place_cache_diff.py`), with plants.
+`tests/access_log_diff.py`), the table handlers' tables against their generated code
+(`tests/dli_table_diff.py`), and the bands' cache against the presenter without it (`tests/place_cache_diff.py`), with plants.
 `make test-collide` checks the collision model (`src/runtime/collide.cpp`) against every
 collision read atari800 makes on the tapes (`tests/collide_diff.py`), with a shifted-player
 control and plants.

@@ -181,16 +181,15 @@ A500's own checks and speed are item 25's.
          presenter's rows the screen keeps and the wait's PM snapshot (4,230 cycles a wait, its
          loop 160 cycles a marked row). Each of those steps drops the matching call from the
          resolution, and the step that drops the last drops the resolution.
-      2. **The alley's DLIs as a slot map** (O14's table handlers; T17 point 1 revised
-         first). The translator proves that each of `$76E3`'s writes is a constant or the
-         byte at an address fixed by the DLI counter `$02A8`, with branches only on the
-         counter, and emits each counter value's writes: register, source and cycle, WSYNC
-         included. Each write gets
+      2. **The alley's DLIs as a slot map** (O14's table handlers, T17 point 1). `make gen`
+         proves `$76E3`, `$4956` and `$49F4` tables and emits each counter value's writes:
+         register, source and cycle, WSYNC included (`tests/dli_table_diff.py` holds them to
+         the generated code). Left: the runtime evaluates them by T17 point 1's records and marks,
+         without running the handlers. Each write gets
          a slot in the Copper template. At the VBI the runtime fills the off-screen list's
          slots from guest memory, taking from the frame log the byte before the first
-         store after each DLI's start. The same commit classifies the other handlers
-         (`$5ABA`, `$49A3`, `$4956`, `$49F4`, `$8BEF`); those it does not cover keep the
-         replay. Target: the alley's DLIs 5,000 cycles a VBI (48,728 now). Checks: `make
+         store after each DLI's start. The handlers that are not tables (`$2F1D`, `$49A3`,
+         `$5ABA`, `$8BEF`) keep the replay. Target: the alley's DLIs 5,000 cycles a VBI (48,728 now). Checks: `make
          test-present` and its plants, `make test-blocks`, `make gen-check`, `make
          test-host`.
       3. **Collisions on candidate rows.** The walk visits only the rows where the players

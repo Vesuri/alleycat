@@ -933,6 +933,45 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    cycle from the handler's start, by the base cycles, WSYNC a halt (T16 point 8's model). Values
    come from constants, registers and guest memory, read by the rule of point 4. POKEY's sound
    writes go to the latch, and RANDOM is read from the guest clock, as in the handler.
+   - **Table handlers (O14).** A handler is a table when, for each value c of its counter (0–31,
+     the read set's bound), its code has one path, and every chip write on it is a constant or
+     the byte at an address fixed by c (`translator/dlitable.py`). The counter is the address of
+     the handler's first memory read, an absolute LDA, LDX or LDY before any branch. Its path is
+     run from the handler's entry on the instructions' IR (`translator/dlipath.py`), with
+     registers and flags unknown, every memory read unknown, and that read known as c. Each of
+     the following refuses the handler: a branch on a flag c does not decide, a transfer other
+     than a fall-through, a constant jump or the RTI, a chip read, or a chip store other than to
+     a DLI_TIMED register by constant address. So do a store into memory other than a push and
+     one INC of the counter, a timed write whose value is unknown and not a byte at a known
+     address, a source in the OS's RAM (`$0000–$047F`, which the runtime's OS services write
+     outside main code's stores), and a path past `dlipath.MAX_STEPS` instructions. `make gen`
+     emits `dli_table_index`, parallel to `dli_eval_table` (0 for a handler that is not a
+     table). Each table holds the counter's address and, for each c, its writes in path order:
+     the register's latch index, the source (a constant, or a byte's address), and the
+     write's end in the handler's counted cycles, as the generated handler's timed entry gives
+     it to `rt_present_dli_w`. It also holds its reader map: each source address with the
+     counter values that read it.
+     The runtime evaluates a table handler's DLI without running its code. Each counter value
+     has a record: its writes as compact steps (point 6), values from guest memory as of the
+     DLI's start (point 4's kept bytes), its collision indexes, and record and timing
+     identities (point 5, the timing one changing only with an HSCROL or DMACTL value). A
+     main-code store into the read set marks the counter values whose writes read the byte.
+     The marks apply to this frame's evaluation and to the next frame's: a DLI that starts
+     before the store reads the byte the store replaces. A DLI whose counter value carries no
+     mark keeps its record and reads no memory. A marked one fills its record again, and gets
+     new identities only for a changed value. SIOV, a handler other than the last one
+     evaluated, and the start mark them all. This is exact because every write into the read
+     set goes through `rt_keep` and the access log (point 4). Interrupt handlers never store
+     into it (a loud stop). The handler's only store is its counter, and its sources lie
+     outside the OS's RAM.
+     The DLI appends its record's steps and collision indexes, and stores c + 1 into the
+     counter. A buffer keeps both in place when its descriptor holds the same record at the
+     same offsets, as in point 5's batched path. The latch and the input's registers get each
+     register's last write in the batch, and PresentInput.at the last write's end. A counter at
+     32 or more is a loud stop. `tests/dli_table_diff.py` checks each table against the
+     generated handler run on the host 68000 core, for every c and from random memory, with
+     plants. A `DLI_TABLE_CHECK` build compares each table DLI with the handler's run from the
+     same state.
 2. **The evaluation.** The runtime runs the generator of VDSLST's handler for each DLI line of
    the walked display list, in order. The handlers' own state (the DLI counter `$02A8`, `$9A78`
    on the love screen) is taken at the frame's start, after the VBI and its deferred VBI (where

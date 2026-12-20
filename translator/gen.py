@@ -19,6 +19,8 @@ Each file starts with a header: the generator version, the file's name, the SHA-
 
 The program is assembled with vasm (`-m68000 -Felf`) to prove it assembles; the object stays in
 build/gen/. Then `make gen` prints:
+- the DLI table handlers (T17 point 1, translator/dlitable.py), and why each other DLI handler is
+  not one;
 - the HLE table (G3, `annotations/hle.csv`, translator/hle.py): one row per owner authorization;
 - the audit: the counters of tests/audit.csv, where a count above its expected value fails;
 - the coverage (G6): the executed instruction starts of every survey run, per image, as
@@ -266,6 +268,12 @@ def main(argv=None) -> int:
           f"{proof.main_insns} main instructions, {len(proof.footprint)} footprint ranges, "
           f"{proof.touching} main instructions touch it once, {proof.masked} masked shifts, "
           f"{proof.runtime_d} handler ADC/SBC with D at run time")
+    print("gen: DLI tables: " + (", ".join(
+        f"${h:04X} ({sum(len(r) for r in t.writes)} writes, "
+        f"{sum(1 for r in t.writes for w in r if not w.const)} from memory)"
+        for h, t in sorted(prog.dli_tables.items())) or "none"))
+    for h, why in sorted(prog.dli_not_table.items()):
+        print(f"gen:   ${h:04X} not a table: {why}")
     print(f"gen: HLE table: {len(hle)} rows")
     for r in hle:
         print(f"gen:   {r['image']} {r['first']}-{r['last'] or '(hook)'} {r['service']}: "
