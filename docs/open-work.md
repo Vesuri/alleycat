@@ -188,7 +188,16 @@ A500's own checks and speed are item 25's.
          without running the handlers (entries.s's `rt_dli_table`, about 350 cycles a DLI,
          copying only the changed records' steps in each buffer's range): the walk-in's DLIs
          34,728 cycles a VBI, against the replay's 48,427
-         ([runtime](runtime.md), "The tables"). Left: each write gets a slot in the Copper
+         ([runtime](runtime.md), "The tables"). Where the rest goes (MEASURED, `make
+         profile`'s 20-field alley window on d0f4284's DLI code, 25 DLIs a field): the DLI surface 30,719
+         cycles a field; `rt_dli_table` 8,957 (2.1 calls a field at about 4,250, nearly all
+         fixed per call: its checks, the range's test and the cover's latch loop, about 800);
+         `placeDlis` 8,123 (0.6 calls a field, about 90% in `sameFrame`'s and `refreshFrame`'s
+         loops over every DLI); `dliEvalTo`, `refill`, `dliEvalBegin` and `dliTableStore` the
+         rest. A loop over the frame's DLIs costs 300–600 cycles a DLI on the A500 however it is
+         written: fusing the two placement loops into one made an unchanged build's
+         `placeDlis` 14,644 cycles a call, against 9,174. So the target needs per-frame
+         work only for each changed record, none for each DLI. Left: each write gets a slot in the Copper
          template. At the VBI the runtime fills the off-screen list's slots from guest
          memory, taking from the frame log the byte before the first store after each DLI's
          start, so that no DLI is appended to the frame input. The handlers that are not
