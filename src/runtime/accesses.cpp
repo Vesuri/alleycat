@@ -11,7 +11,13 @@
 // rt_collide_store's at the position clockLine finds from a5), with guest memory as it
 // was before that store: the log is undone back to its first entry, the latest first, and each
 // store made again after its call. A call that evaluates DLIs (a full keep list) reads memory
-// as of its store.
+// as of its store. In an interrupt (the VBI's fold, a handler's clock access), main code may
+// stand between the last entry's append and its store, since rt_keep and rt_pm_store unmask the
+// VBI before they return: while memory still holds the byte that entry replaces, it stays in the
+// log, first, for main code's next resolution after the store lands. Else the interrupt's DLIs,
+// and the presenter's nested VBIs, would take its call as made and then read the byte before it,
+// and the store would land with no call (MEASURED: a table record kept $98E5's byte before on
+// the a1200-030 setup). A store of the byte it replaces changes nothing by waiting.
 
 #include "runtime.h"
 
@@ -23,11 +29,15 @@ AccessEntry* rt_alog_limit = rt_alog + kAccessMax;    // entries.s compares the 
 
 AccessStats g_alogStats = {};
 
-void accessResolve()
+void accessResolve(bool interrupted)
 {
     int n = (int)(rt_alog_end - rt_alog);
     if (n <= 0)
         return;
+    AccessEntry held = rt_alog[n - 1];
+    bool hold = interrupted && rt_guest[held.addr] == held.before;
+    if (hold && !--n)
+        return;                         // the one entry stays
     // each entry's byte after its store: memory's for the latest store of each byte, and the
     // byte the next store of it replaced for the others
     static uint8_t after[kAccessMax];
@@ -49,9 +59,15 @@ void accessResolve()
             collideLogged(e.addr, at[i].full());
         rt_guest[e.addr] = after[i];
     }
+    if (hold) {
+        held.before = rt_guest[held.addr];  // as the calls left it, which its store replaces
+        rt_alog[0] = held;
+        rt_alog_end = rt_alog + 1;
+        g_alogStats.held++;
+    }
     g_alogStats.resolved += (uint32_t)n;
     g_alogStats.resolutions++;
 }
 
 // entries.s, when an append fills the log: with the VBI masked, in main code
-extern "C" void rt_access_full() { accessResolve(); }
+extern "C" void rt_access_full() { accessResolve(false); }

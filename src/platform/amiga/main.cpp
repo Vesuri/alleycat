@@ -257,11 +257,14 @@ static void report(uint16_t kind)
     outHex(g_dliTableBad, 6);
 #endif
     flush();
-    // the access log (T17 point 4): the entries resolved, and the resolutions with any
+    // the access log (T17 point 4): the entries resolved, the resolutions with any, and the
+    // entries an interrupt held back for main code
     out("AlleyCat: accesses: resolved=");
     outHex(g_alogStats.resolved, 8);
     out(" resolutions=");
     outHex(g_alogStats.resolutions, 8);
+    out(" held=");
+    outHex(g_alogStats.held, 8);
     flush();
     // the keeps (T17 point 4): the keeps resolved, read-set bytes kept, kept bytes put back
     // for a DLI, mode lines kept as fetched

@@ -12,11 +12,15 @@ is made twice:
   gives its a5), then the store;
 - logged: each store appends its entry (a5, the address, the byte it replaces, the kind) and
   lands, as entries.s's rt_keep and rt_pm_store do; accessResolve then, at a random point in
-  the run and at its end, as a clock access or the VBI does.
+  the run and at its end, as a clock access or the VBI does. The point's resolution is often an
+  interrupt's (accessResolve(true)), and then often between a store's append and its landing,
+  where main code stands when rt_keep or rt_pm_store has unmasked the VBI.
 
 The calls must be the same, in the same order, with the same arguments, each finding the window
-as the call at once found it; memory must end the same, and the log empty after each
-resolution.
+as the call at once found it; memory must end the same. After main code's resolution the log
+is empty; after an interrupt's, it holds the last entry alone, first, when memory still holds
+that entry's byte before (its store not landed, or landing the same byte), with that entry's
+call not made, and else it is empty.
 
 --plant NAME: accesses.cpp with one deliberate error; the run must then fail (--expect-fail),
 and stops at the first case that does.
@@ -49,6 +53,15 @@ PLANTS = {
     "kind": ("        if (e.kind == kAccessKeep)", "        if (e.kind != kAccessPm && e.addr & 1)"),
     "end": ("    rt_alog_end = rt_alog;\n    for", "    for"),
     "last": ("    for (int i = 0; i < n; i++) {\n        const AccessEntry& e", "    for (int i = 0; i < n - 1; i++) {\n        const AccessEntry& e"),
+    "hold-none": ("    bool hold = interrupted && rt_guest[held.addr] == held.before;",
+                  "    bool hold = false;"),
+    "hold-landed": ("    bool hold = interrupted && rt_guest[held.addr] == held.before;",
+                    "    bool hold = interrupted;"),
+    "hold-main": ("    bool hold = interrupted && rt_guest[held.addr] == held.before;",
+                  "    bool hold = rt_guest[held.addr] == held.before;"),
+    "hold-first": ("    AccessEntry held = rt_alog[n - 1];", "    AccessEntry held = rt_alog[0];"),
+    "hold-end": ("        rt_alog_end = rt_alog + 1;\n", ""),
+    "hold-before": ("        held.before = rt_guest[held.addr];", "        (void)0;"),
 }
 
 
@@ -69,6 +82,25 @@ def build(out: Path, plant: str | None) -> ctypes.CDLL:
     return ctypes.CDLL(str(lib))
 
 
+def line_of(a5):
+    return (a5 >> 7) % 262       # the shim's clock
+
+
+def cycle_of(a5):
+    return a5 % 114
+
+
+def mem_at(lib, addr):
+    return lib.access_memory().contents[addr]
+
+
+def held_before(lib, last):
+    """Whether memory still holds the byte the last store replaced (the log's last entry),
+    so that an interrupt's resolution holds it."""
+    k = lib.access_pending()
+    return bool(k) and (lib.access_entry(k - 1) & 0xFF) == mem_at(lib, lib.access_entry(k - 1) >> 8)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=int, default=600)
@@ -85,10 +117,14 @@ def main(argv=None) -> int:
         U32, U8 = ctypes.c_uint32, ctypes.c_uint8
         lib.access_reset.argtypes = [U32, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int16)]
         lib.access_store.argtypes = [U32, U32, U32, U8]
+        lib.access_append.argtypes = [U32, U32, U32]
+        lib.access_land.argtypes = [U32, U8]
+        lib.access_entry.restype = U32
         lib.access_direct.argtypes = [U32, U32, U32, U8]
         lib.access_calls.argtypes = [ctypes.POINTER(U32), ctypes.POINTER(U8)]
         lib.access_memory.restype = ctypes.POINTER(U8 * 0x10000)
-        n = {"cases": 0, "stores": 0, "resolutions": 0, "pokes": 0, "repeats": 0}
+        n = {"cases": 0, "stores": 0, "resolutions": 0, "pokes": 0, "repeats": 0,
+             "interrupts": 0, "interrupts before a landing": 0, "entries held": 0}
         bad: list[str] = []
 
         def calls():
@@ -116,27 +152,62 @@ def main(argv=None) -> int:
                 pokes[2 * i] = rng.randrange(WINDOW) if hit else -1
                 pokes[2 * i + 1] = rng.getrandbits(8)
                 n["pokes"] += hit and i < count
-            # at once
-            lib.access_reset(base, mem, pokes)
-            for s in stores:
-                lib.access_direct(*s)
-            want, want_mem = calls(), bytes(lib.access_memory().contents)
-            # logged, resolved at a random point and at the end
+            # logged, resolved at a random point and at the end (first, as it may make the last
+            # store land the byte it replaces, which main code's resolution must not hold)
+            same_last = rng.random() < 0.3
             lib.access_reset(base, mem, pokes)
             cut = rng.randrange(count + 1)
+            mode = rng.choice(("main", "interrupt", "before a landing", "before a landing"))
             got = []
             for i, s in enumerate(stores):
-                if i == cut:
-                    lib.access_resolve()
+                if i == cut and mode == "before a landing":
+                    # main code between the store's append and its landing: an interrupt's
+                    # resolution holds that entry alone, its call not made
+                    kind, a5s, addr, v = s
+                    lib.access_append(kind, a5s, addr)
+                    made = lib.access_calls_made()
+                    lib.access_resolve_interrupted()
                     n["resolutions"] += 1
-                    if lib.access_pending():
-                        got.append("the log not empty after a resolution")
+                    n["interrupts"] += 1
+                    n["interrupts before a landing"] += 1
+                    if lib.access_pending() != 1:
+                        got.append(f"{lib.access_pending()} entries left by an interrupt before "
+                                   "a landing, want the store's alone")
+                    elif lib.access_entry(0) != (addr << 8 | mem_at(lib, addr)):
+                        got.append("an interrupt before a landing left another entry")
+                    n["entries held"] += lib.access_pending() == 1
+                    if any(c[0][2] == addr and c[0][1] == (line_of(a5s) << 8 | cycle_of(a5s))
+                           and c[0][0] == kind for c in calls()[made:]):
+                        got.append("an interrupt made the call of a store not landed")
+                    lib.access_land(addr, v)
+                    continue
+                if i == cut:
+                    last = stores[i - 1] if i else None
+                    before = held_before(lib, last)
+                    if mode == "interrupt":
+                        lib.access_resolve_interrupted()
+                        n["interrupts"] += 1
+                    else:
+                        lib.access_resolve()
+                    n["resolutions"] += 1
+                    want_left = int(mode == "interrupt" and last is not None and before)
+                    n["entries held"] += want_left
+                    if lib.access_pending() != want_left:
+                        got.append(f"{lib.access_pending()} entries left by a {mode} resolution, "
+                                   f"want {want_left}")
+                if i == count - 1 and same_last:
+                    s = stores[i] = (s[0], s[1], s[2], mem_at(lib, s[2]))
                 lib.access_store(*s)
             lib.access_resolve()
             n["resolutions"] += 1
             if lib.access_pending():
                 got.append("the log not empty after a resolution")
             have, have_mem = calls(), bytes(lib.access_memory().contents)
+            # at once
+            lib.access_reset(base, mem, pokes)
+            for s in stores:
+                lib.access_direct(*s)
+            want, want_mem = calls(), bytes(lib.access_memory().contents)
             if len(have) != len(want):
                 got.append(f"{len(have)} calls, want {len(want)}")
             for i, (h, w) in enumerate(zip(have, want)):

@@ -61,7 +61,7 @@ void collideMark(uint16_t) {}
 // the access log: clock.cpp's entries resolve it, which tests/access_log_diff.py holds
 AccessEntry rt_alog[kAccessMax];
 AccessEntry* rt_alog_end = rt_alog;
-void accessResolve() { rt_alog_end = rt_alog; }
+void accessResolve(bool) { rt_alog_end = rt_alog; }
 uint8_t collideRead(uint8_t reg, int line, int cycle, const char*& why)
 {
     s_coll[0] = 2; s_coll[1] = line; s_coll[2] = cycle; s_coll[3] = reg;

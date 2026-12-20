@@ -71,6 +71,19 @@ int access_store(uint32_t kind, uint32_t a5, uint32_t addr, uint8_t v)
     s_guest[addr] = v;
     return 1;
 }
+// a store by main code split at an interrupt: the entry appended, and the store landing later
+int access_append(uint32_t kind, uint32_t a5, uint32_t addr)
+{
+    if (rt_alog_end == rt_alog + kAccessMax)
+        return 0;
+    AccessEntry& e = *rt_alog_end++;
+    e.a5 = a5;
+    e.addr = (uint16_t)addr;
+    e.before = s_guest[addr];
+    e.kind = (uint8_t)kind;
+    return 1;
+}
+void access_land(uint32_t addr, uint8_t v) { s_guest[addr] = v; }
 // a store with its call made at once, as before the log
 void access_direct(uint32_t kind, uint32_t a5, uint32_t addr, uint8_t v)
 {
@@ -80,7 +93,10 @@ void access_direct(uint32_t kind, uint32_t a5, uint32_t addr, uint8_t v)
         collideStore((uint16_t)addr, lineOf(a5));
     s_guest[addr] = v;
 }
-void access_resolve() { accessResolve(); }
+void access_resolve() { accessResolve(false); }
+void access_resolve_interrupted() { accessResolve(true); }
+int access_calls_made() { return s_n; }
+uint32_t access_entry(int i) { return (uint32_t)rt_alog[i].addr << 8 | rt_alog[i].before; }
 int access_pending() { return (int)(rt_alog_end - rt_alog); }
 int access_calls(uint32_t* calls, uint8_t* seen)
 {

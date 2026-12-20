@@ -1014,7 +1014,9 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      log is resolved, in order and with memory as of each store, before anything that reads
      what the stores' calls leave or that moves `a5`'s counts: the guest clock's folds (the VBI,
      a pacing wait, WSYNC), the collision reads and HITCLR, main code's HPOS, SIZE and colour
-     writes, NMIEN and SIOV, and a full log of 256. So a store's keep and its PM keep are made
+     writes, NMIEN and SIOV, and a full log of 256. An interrupt's resolution holds back the
+     last entry while memory still holds its byte before, as its store, after the entry's
+     return, has not landed; main code's next resolution makes its call. So a store's keep and its PM keep are made
      at the store's position, as if the store had called C, and the DLIs evaluate at the same
      accesses as before. A PM store evaluates no DLI: no handler stores into PM memory. A store
      into the read set keeps the byte it

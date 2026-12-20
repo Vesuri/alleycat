@@ -517,7 +517,13 @@ resolved, the read-set bytes kept, the bytes put back and the mode lines kept.
 and `rt_pm_store`, for a byte of `$A300–$A7FF`, append the store to one log instead of calling
 C. An entry takes 8 bytes: `a5`, the guest address, the byte the store replaces and the kind.
 The VBI is masked around the append, as the VBI's fold resolves the log and moves `a5`. The
-log holds 256 entries and is resolved at once when full (`rt_access_full`). In a handler
+log holds 256 entries and is resolved at once when full (`rt_access_full`). The entry unmasks the VBI before it returns, so a
+VBI can land between the append and the store. Its resolution keeps the last entry in the log,
+first and with its `a5` at the new frame's start, while memory still holds that entry's byte
+before (the hold): its store has not landed, and a call made now would leave the DLIs' records
+and marks as of the old byte, which no later store would mark again. The byte before is
+re-read after the other calls, as the store replaces what they leave; main code's next
+resolution makes the held entry's call. The report counts the holds. In a handler
 (`g_inVbi` or `g_inDli`, tested as one word) the entries call C, which stops. The log is
 resolved before anything that reads what the stores' calls leave or that moves `a5`'s counts:
 

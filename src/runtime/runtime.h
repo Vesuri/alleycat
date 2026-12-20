@@ -660,7 +660,8 @@ extern "C" AccessEntry* rt_alog_end;
 // Each logged store's call, in order, with memory as of the store; the log then empty. Called
 // with the VBI masked, in main code or at the VBI's fold, before anything that reads what the
 // calls leave or moves a5's counts.
-void accessResolve();
+// interrupted: in an interrupt, which holds the last entry while its store has not landed
+void accessResolve(bool interrupted);
 // Each of the n entries' scanline and cycle in its NTSC frame, as clockLine(a5, 0) finds them
 // (clock.cpp): the line's low byte, its high bit, the cycle.
 struct AccessLine {
@@ -671,10 +672,11 @@ void accessLines(const AccessEntry* e, int n, AccessLine* out);
 inline void accessResolved()
 {
     if (rt_alog_end != rt_alog)
-        accessResolve();
+        accessResolve(g_inVbi || g_inDli);
 }
 struct AccessStats {
     uint32_t resolved, resolutions; // entries resolved, and the resolutions that had any
+    uint32_t held;                  // the resolutions that held the last entry (its store ahead)
 };
 extern AccessStats g_alogStats;
 

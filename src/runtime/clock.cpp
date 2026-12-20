@@ -447,7 +447,13 @@ extern "C" void rt_collide_clear(uint32_t a5, uint32_t d6)
 // speed), guest time is set to real time, as it is on the Atari.
 extern "C" void rt_clock_vbi(uint32_t a5)
 {
-    accessResolved();                   // the frame's stores, before a5's count moves
+    // the frame's stores, before a5's count moves; one whose store main code has still to make
+    // lands at the new frame's start, where rt_level3 sets a5 (accesses.cpp)
+    if (rt_alog_end != rt_alog) {
+        accessResolve(true);
+        if (rt_alog_end != rt_alog)
+            rt_alog[0].a5 = 0;
+    }
     clockFold(a5, g_k16);
     g_vbiFold = g_guest.cyc;
     rt_coll_next = 0;
