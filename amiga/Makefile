@@ -129,12 +129,14 @@ $(OUT).elf: $(OBJECTS) $(REPO)/tools/link_audit.sh
 obj/%.o: %.cpp
 	$(CC) $(CPPFLAGS) -c -o $@ $<
 
-# DLI_CACHE=-DDLI_TABLE_CHECK checks each batch of table DLIs against the handler's runs, and with
-# -DDLI_TABLE_PLANT too, its plant; -DDLI_TABLE_OFF runs the table handlers as the others.
+# DLI_CACHE=-DDLI_TABLE_CHECK checks each batch of table DLIs against the handler's runs and each
+# frame placeDlis keeps by its tabSeq against sameFrame, and with -DDLI_TABLE_PLANT too, its plant;
+# -DDLI_TABLE_OFF runs the table handlers as the others.
 # DLI_CACHE=-DDLI_CACHE_CHECK checks every replay of the DLIs' cache against the handler's run,
-# and with -DDLI_CACHE_PLANT too, its plant; -DDLI_CACHE_OFF runs every DLI (dlieval.cpp, dlicode.cpp, entries.s; remove
-# obj/dlieval.o, obj/dlicode.o, obj/entries.o and obj/main.o after a change).
-obj/dlieval.o obj/dlicode.o obj/main.o: CPPFLAGS += $(DLI_CACHE)
+# and with -DDLI_CACHE_PLANT too, its plant; -DDLI_CACHE_OFF runs every DLI (dlieval.cpp,
+# dlicode.cpp, present.cpp, entries.s; remove obj/dlieval.o, obj/dlicode.o, obj/present.o,
+# obj/entries.o and obj/main.o after a change).
+obj/dlieval.o obj/dlicode.o obj/present.o obj/main.o: CPPFLAGS += $(DLI_CACHE)
 
 obj/atr.o: $(REPO)/manifest/originals.sha256
 obj/atr.o: CPPFLAGS += -DALLEYCAT_ATR_SHA256='"$(ATR_SHA256)"'

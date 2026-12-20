@@ -1134,7 +1134,11 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
    value-only refill, and a record identity when every step byte is unchanged. A frame carries
    them only for an entire DLI without a jump prefix. With the same walk, step slots, first
    cycle and entry DMACTL and HSCROL, a timing match reuses the source slots. A frame whose
-   records all match also keeps the placed values. Untagged records use the step comparisons.
+   records all match also keeps the placed values. A table record's change and a table change
+   advance one sequence; a buffer whose DLIs are all its table range's, from step 0 and none
+   stale, carries the sequence from its swap (point 1), and a frame with the last placement's
+   nonzero sequence and range base, over the same walk and top, keeps the placement without
+   looking at its DLIs. Untagged records use the step comparisons.
    When the placed bands are grouped by DLI, a value refresh visits the source slots from the
    first changed record's bands to the last's. Interleaved bands retain the full merge.
    A placed write retains its source even if another write uses the same line and register.

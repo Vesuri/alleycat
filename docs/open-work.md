@@ -186,8 +186,9 @@ A500's own checks and speed are item 25's.
          register, source and cycle, WSYNC included (`tests/dli_table_diff.py` holds them to
          the generated code). The runtime evaluates them by T17 point 1's records and marks,
          without running the handlers (entries.s's `rt_dli_table`, about 350 cycles a DLI,
-         copying only the changed records' steps in each buffer's range): the walk-in's DLIs
-         34,728 cycles a VBI, against the replay's 48,427
+         copying only the changed records' steps in each buffer's range, and a frame whose
+         records are the last placement's keeping it by their sequence): the walk-in's DLIs
+         32,480 cycles a VBI, against the replay's 48,427
          ([runtime](runtime.md), "The tables"). Where the rest goes (MEASURED, `make
          profile`'s 20-field alley window on d0f4284's DLI code, 25 DLIs a field): the DLI surface 30,719
          cycles a field; `rt_dli_table` 8,957 (2.1 calls a field at about 4,250, nearly all
@@ -251,6 +252,17 @@ A500's own checks and speed are item 25's.
          result in the runtime, translator design and feasibility docs. The full A500
          route acceptance below covers the rooms and return to the title as well.
 
+    - The alley's `$66BA` rate. `make test-input` fails it on the seal's build: 0.88 calls
+      a frame in two runs against the reference's 1.08 (−18.9%, tolerance 15%). The seal
+      changes no guest state (the `DLI_TABLE_CHECK` build: every frame it kept equal by
+      `sameFrame`), and the rate moves with the runtime's speed: the same build with the seal's
+      test off gave 0.95, d0f4284 0.98. Every rate the target has given is below the
+      reference's (0.83–0.98 in the commits since ac08a4f), so it is a bias of the pacing's
+      VCOUNT, not spread: guest time scales main code's cycles by one K a screen (T16 point
+      2), while (INFERRED) on the Atari the CPU's share of the 228 machine cycles VCOUNT reads `$41`
+      depends on those lines' DMA and DLIs. Find the bias against the reference (where its
+      `$66BA` runs fall in its frames, and how many a frame) before more of the alley's
+      speed work, which moves the rate; step 7 needs the tolerance met on the A500.
     - A500 input and full route. The input reaches the registers (TRIG0 0 and PORTA `$F7`
       with the fire button and the stick right, MEASURED). The title's main code misses a
       trigger held 4 frames. Run `make test-input`'s full tapes and pacing and

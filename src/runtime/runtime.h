@@ -510,7 +510,13 @@ struct PresentInput {
     uint8_t tabLo, tabHi;
     int8_t tabBase;
     uint32_t tabStale;
+    // set at the buffer's swap: g_tabSeq when its DLIs are all the range's from step 0 and none
+    // stale, so that two frames with the same nonzero tabSeq and tabBase hold the same DLIs'
+    // descriptors, identities and steps; else 0
+    uint32_t tabSeq;
 };
+// counts every change of a table record (dlieval.cpp's refill) and of the table; never 0
+extern uint32_t g_tabSeq;
 // A DLI appended at index `k` other than from a table's record: the table range ends before it.
 inline void presentTableCut(PresentInput& c, uint8_t k)
 {
@@ -742,6 +748,7 @@ extern uint32_t g_dliReplayed, g_dliChecked, g_dliCheckBad;
 // Of those, the table handlers' DLIs (T17 point 1), the records they filled again, and with
 // DLI_TABLE_CHECK those checked against the handler's run and those that differed.
 extern uint32_t g_dliTabled, g_dliRefilled, g_dliTableChecked, g_dliTableBad;
+extern uint32_t g_dliSealChecked, g_dliSealBad, g_dliSeals[3];     // DLI_TABLE_CHECK: placeDlis' tabSeq
 // A main-code store into the DLIs' read set at guest address addr (keep.cpp): the table records
 // that read the byte are filled again, in this frame and the next (T17 point 1).
 void dliTableStore(uint16_t addr);

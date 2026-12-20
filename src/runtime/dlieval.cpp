@@ -481,6 +481,12 @@ bool replay(const void* label, CacheEntry& e)
 #endif
 }
 
+void tabSeqNext()
+{
+    if (!++g_tabSeq)
+        g_tabSeq = 1;
+}
+
 // The table of VDSLST's handler (eval index r), or 0; a table other than the last one's fills
 // every record again.
 const DliTable* tableOf(const DliEvalRow* r)
@@ -493,6 +499,7 @@ const DliTable* tableOf(const DliEvalRow* r)
             rt_dli_rec[v].valid = 0;
         for (PresentInput& in : g_presentIn)
             in.tabHi = in.tabLo = 0;    // no buffer holds the new table's records
+        tabSeqNext();
         if (t && (t->counter == kVdslst || t->counter == kVdslst + 1))
             rt_stop_service("the DLIs: a table handler's counter is VDSLST");
         int8_t lastRow[0x50];
@@ -578,6 +585,7 @@ void refill(const DliTable* t, uint8_t v)
             r.identity.timing = id;
         for (PresentInput& in : g_presentIn)
             in.tabStale |= 1u << v;     // the buffers' table ranges copy it again
+        tabSeqNext();
     }
     g_dliRefilled++;
 }

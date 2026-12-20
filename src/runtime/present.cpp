@@ -101,6 +101,8 @@ static_assert(sizeof(void*) != 4 || (offsetof(PresentTarget, listPlanesChip) == 
               "PresentTarget's layout, as amiga/boot.gdb reads it");
 PresentInput g_presentIn[2] = {};
 PresentInput* rt_present_cur = &g_presentIn[0];
+uint32_t g_tabSeq = 1;
+uint32_t g_dliSealChecked = 0, g_dliSealBad = 0, g_dliSeals[3];
 uint32_t g_presentCollisionGeneration = 1;
 alignas(4) uint8_t g_collidePmRows[kPresentPmPages][kPresentPmRowBytes];
 // entries.s's dli_record (PI_*)
@@ -580,6 +582,8 @@ struct PlaceFrame {
 struct PlaceCache {
     DliPlaced dli[kPresentMaxDli];
     PlaceFrame frame;                                // the last call's
+    uint32_t tabSeq;                                 // its input's tabSeq and tabBase
+    int8_t tabBase;
     Long step[kPresentDliSteps];                     // the steps, at their frame's indices
     Band band[kPresentDliSteps];                     // a DLI's bands, from its first step's index
     uint16_t source[kPresentDliSteps];                // step index within the DLI, for each band
@@ -818,7 +822,25 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     if (ndli > kPresentMaxDli)
         ndli = kPresentMaxDli;
     PlaceFrame& f = pc.frame;
+#ifndef PLACE_CACHE_OFF
+    // a frame whose DLIs are the same table records as the last call's, over the same walk and
+    // top (tabSeq: runtime.h), is the last call's without a look at its DLIs
+    if (in.tabSeq && in.tabSeq == pc.tabSeq && in.tabBase == pc.tabBase && f.walk == s_walk &&
+        f.ndli == ndli && f.dmactl == dmactl && f.hscrol == hscrol) {
+#ifdef DLI_TABLE_CHECK
+        g_dliSealChecked++;
+        if (!sameFrame(pc, in, ndli, dmactl, hscrol))
+            g_dliSealBad++;
+#endif
+        g_presentStats.placedFrames++;
+        nout = f.nout;
+        return 0;
+    }
+#endif
+    pc.tabSeq = 0;
     if (sameFrame(pc, in, ndli, dmactl, hscrol)) {
+        pc.tabSeq = in.tabSeq;
+        pc.tabBase = in.tabBase;
         g_presentStats.placedFrames++;
         nout = f.nout;
         return 0;
@@ -826,6 +848,8 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
 #ifndef PLACE_CACHE_OFF
     uint8_t delta = 0;
     if (refreshFrame(pc, in, ndli, dmactl, hscrol, out, delta)) {
+        pc.tabSeq = in.tabSeq;
+        pc.tabBase = in.tabBase;
         if (!delta) {
             g_presentStats.placedFrames++;
             nout = f.nout;
@@ -965,6 +989,8 @@ const char* placeDlis(const PresentInput& in, Band* out, uint16_t& nout)
     f.firstBand[ndli] = nout;
     f.nout = nout;
     f.walk = s_walk;
+    pc.tabSeq = in.tabSeq;
+    pc.tabBase = in.tabBase;
     return 0;
 }
 
@@ -3959,10 +3985,34 @@ void presentRestart()
     g_presentCollisionGeneration++;
     c.nnoted = 0;
     c.notedOver = 0;
+    c.tabSeq = 0;               // a collecting buffer's DLIs change
+}
+
+// The finished buffer's tabSeq (runtime.h): g_tabSeq when its DLIs are all its table range's,
+// from step 0, and no record of theirs changed since the batches copied it (none stale).
+void presentTableSeal(PresentInput& c)
+{
+    uint32_t seq = 0;
+    int n = c.dlis, v0 = c.tabBase;
+    if (n && c.tabLo == 0 && c.tabHi >= n && c.dli[0].first == 0 && v0 >= 0 &&
+        v0 + n <= 32) {                 // the counter values a record has
+        uint32_t mask = (n == 32 ? ~0u : (1u << n) - 1) << v0;
+        if (!(c.tabStale & mask))
+#ifdef DLI_TABLE_PLANT
+            seq = 1;                    // the plant: a seal blind to the records' changes
+#else
+            seq = g_tabSeq;
+#endif
+    }
+    c.tabSeq = seq;
+#ifdef DLI_TABLE_CHECK
+    g_dliSeals[seq ? 0 : n && c.tabLo == 0 && c.tabHi >= n && c.dli[0].first == 0 ? 1 : 2]++;
+#endif
 }
 
 void presentSwap()
 {
+    presentTableSeal(*rt_present_cur);
     s_in = rt_present_cur;
     rt_present_cur = rt_present_cur == &g_presentIn[0] ? &g_presentIn[1] : &g_presentIn[0];
     presentRestart();

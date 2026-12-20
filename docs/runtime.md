@@ -632,28 +632,37 @@ offset, with the descriptor at the current step and index ends, keeps the range'
 copies only the stale records' identities and steps, without room checks, as the range fits by
 construction. The DLIs it appends extend the range when they follow it at the same offset, or
 start a new one. `tableOf` empties both ranges; presentDliBegin and the evaluation before
-`rt_dli_run` cut the range at the input's DLIs (`presentTableCut`). It stops at the input's DLIs full, at steps or indexes past their room, or at a marked value or one
+`rt_dli_run` cut the range at the input's DLIs (`presentTableCut`). `refill`'s changes and
+`tableOf`'s advance `g_tabSeq`; `presentSwap` seals the finished buffer (`presentTableSeal`):
+`tabSeq` is `g_tabSeq` when its DLIs are all its range's, from step 0, and none stale, else 0.
+`placeDlis` keeps a frame whose nonzero `tabSeq` and `tabBase` are its last call's, over the same
+walk, DLI count and top DMACTL and HSCROL, without comparing its DLIs. It stops at the input's DLIs full, at steps or indexes past their room, or at a marked value or one
 past the rows, which it returns for C to fill (and call it again) or stop. At its return the
 latch and the input's registers get each register's last write in the batch from the last
 value's cover, down to the batch's first row, and the counter its value with its dirty mark.
 `tests/dli_table_run_diff.py` checks it on the host 68000 core against this contract, with every
 register drawn, and the range seeded inside, across and outside the batch, and 42 plants
 (`make test-present`). Built with `make
-DLI_CACHE=-DDLI_TABLE_CHECK` (after removing `obj/dlieval.o`, `obj/dlicode.o`, `obj/entries.o`
-and `obj/main.o`), each batch is undone and run again by the handler, one run a DLI, from the
+DLI_CACHE=-DDLI_TABLE_CHECK` (after removing `obj/dlieval.o`, `obj/dlicode.o`, `obj/present.o`,
+`obj/entries.o` and `obj/main.o`), each batch is undone and run again by the handler, one run a DLI, from the
 same state, and the batch's own result restored after the comparison, so the range's path is
 the one checked: each DLI's steps as the timing model takes them and its x0, the collision indexes,
 PresentInput.at, the counter, the latch and the input's registers. The report's `tables:` line
-counts the DLIs, the records filled, and `checked` and `differed`. `-DDLI_TABLE_PLANT` makes
-each record's end one cycle late. MEASURED on the `a1200-030` setup (`PLAY_RUN=1500
-tools/amiga_play.sh`): 40,424 table DLIs checked, none differed; the plant, `PLAY_RUN=300`, made
-10,424 of 10,424 differ. On the A500 setup, `make profile`'s 20-field alley window: the DLI
+counts the DLIs, the records filled, `checked` and `differed`, and of the frames `placeDlis` kept
+by their seal, `sealed`, those `sameFrame` found changed, `unsealed`, and the swaps' seals (sealed,
+in the range but stale, not the range's). `-DDLI_TABLE_PLANT` makes each record's end one cycle
+late and each seal 1. MEASURED on the `a1200-030` setup (`PLAY_RUN=1500 tools/amiga_play.sh`):
+40,424 table DLIs checked, none differed; 737 frames sealed, 53 kept by their seal, none changed.
+The plant, `PLAY_RUN=300`, made 10,424 of 10,424 differ and 184 of 184 kept frames changed. On the A500 setup, `make profile`'s 20-field alley window: the DLI
 surface 33,403 cycles a field (500 DLIs, 10 records filled), against the parent's replay 41,579
 (516 DLIs); `rt_dli_table` about 520 cycles a DLI, against about 916 for `rt_dli_run` with the
 entries' code. With the range, on the same window: the DLI surface 30,719 cycles a field,
 `rt_dli_table` 8,957 (511 DLIs) against 13,005 (500), about 350 cycles a DLI; on the walk-in
 (`alley-walk-centre`) the DLIs' demand 34,728 cycles a VBI against 37,370, `rt_dli_table` 8,404
-cycles a field against 12,433. The records and cover take 5 KB: on the A500 setup's slow memory they fit only
+cycles a field against 12,433. With the seal: an unchanged build's `placeDlis` 860 cycles a call
+(18 builds) against 9,174 (6) on the window, whose 20 fields filled no record and the parent's 13,
+so its DLI surface, 18,845 cycles a field, is not matched; on the walk-in the DLIs' demand 32,480
+cycles a VBI against 34,728, and an unchanged picture 46,529 cycles a call against 57,709. The records and cover take 5 KB: on the A500 setup's slow memory they fit only
 with the framework's blitter queue cut to 64 words (`framework/UPSTREAM.md`).
 
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:

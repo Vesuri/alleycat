@@ -245,7 +245,8 @@ static void report(uint16_t kind)
     outHex(g_vbiLate, 6);
     flush();
     // the table handlers (T17 point 1): their DLIs, the records filled again, and with
-    // DLI_TABLE_CHECK the DLIs checked against the handler's run and those that differed
+    // DLI_TABLE_CHECK the DLIs checked against the handler's run and those that differed, and
+    // the frames placeDlis kept by their tabSeq and those whose DLIs sameFrame found changed
     out("AlleyCat: tables: dlis=");
     outHex(g_dliTabled, 6);
     out(" refilled=");
@@ -255,6 +256,15 @@ static void report(uint16_t kind)
     outHex(g_dliTableChecked, 6);
     out(" differed=");
     outHex(g_dliTableBad, 6);
+    out(" sealed=");
+    outHex(g_dliSealChecked, 6);
+    out(" unsealed=");
+    outHex(g_dliSealBad, 6);
+    out(" seals=");
+    for (int i = 0; i < 3; i++) {
+        out(i ? "/" : "");
+        outHex(g_dliSeals[i], 6);
+    }
 #endif
     flush();
     // the access log (T17 point 4): the entries resolved, the resolutions with any, and the
