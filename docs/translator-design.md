@@ -965,8 +965,15 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      into it (a loud stop). The handler's only store is its counter, and its sources lie
      outside the OS's RAM.
      The DLI appends its record's steps and collision indexes, and stores c + 1 into the
-     counter. A buffer keeps both in place when its descriptor holds the same record at the
-     same offsets, as in point 5's batched path. No table DLI changes NMIEN, VDSLST or the
+     counter. Each frame-input buffer keeps the range of DLIs its table batches appended last,
+     with the counter value's offset from the DLI's index and a stale mask of the counter
+     values whose records changed since. A batch whose first DLI lies in the range, at the same
+     offset and with its descriptor at the buffer's current step and index ends, keeps the
+     range's due DLIs in place and copies only the stale values' identities and steps; within
+     the range the DLIs fit by construction. Other DLIs append; they extend the range when they
+     follow it at the same offset, and start a new one otherwise. A changed record marks its
+     value stale in both buffers, a new table empties both ranges, and presentDliBegin and an
+     evaluation before a handler's run cut the range at the input's DLIs. No table DLI changes NMIEN, VDSLST or the
      registers presentDliBegin compares (a table that writes NMIEN, or whose counter is
      VDSLST, is a loud stop; its writes go to the latch and the input's registers alike), so a
      batch of due DLIs checks them once and takes consecutive counter values. The latch and the

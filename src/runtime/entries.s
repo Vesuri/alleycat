@@ -1025,6 +1025,10 @@ PI_NOTEDMAX	equ	255
 PI_DLI		equ	$a0		; PresentDli: first.w, n.w, x0.b, notedFirst.b
 PI_DLI_ID	equ	$2480		; timing.l, record.l per DLI
 PI_KEPTDLIS	equ	$2580
+PI_TABLO	equ	$2581
+PI_TABHI	equ	$2582
+PI_TABBASE	equ	$2583
+PI_TABSTALE	equ	$2584
 PI_TOPTAKEN	equ	$1965
 PI_SHOWN	equ	$1969
 PI_X0		equ	32		; kPresentDliX0
@@ -1437,16 +1441,18 @@ TR_SIZE		equ	96
 TC_E		equ	4		; off.w, reg.b, row.b after the count (a word) and a pad
 TR_JUMPS	equ	18		; dlieval.cpp kJumpRoom
 ; the frame below the 11 registers saved: the return, line, cycle, max; then, pushed after
-; them, the value that ends at a fill, the first value v0, the counter's address and the value
-; past the window
+; them, the value that ends at a fill, the first value v0, the counter's address, the value
+; past the window, the value the per-DLI loop starts at and the DLIs the range kept
 DT_FILL		equ	0
 DT_V0		equ	4
 DT_COUNTER	equ	8
 DT_WEND		equ	12
-DT_ARGS		equ	16+44+4
+DT_SLOW		equ	16
+DT_M		equ	20
+DT_ARGS		equ	24+44+4
 rt_dli_table:
 	movem.l	d2-d7/a2-a6,-(a7)
-	lea	-16(a7),a7
+	lea	-24(a7),a7
 	movem.l	DT_ARGS(a7),d6-d7	; line, cycle
 	lea	rt_dli_state,a5
 	movea.l	rt_present_cur,a1
@@ -1539,15 +1545,7 @@ rt_dli_table:
 	cmp.w	d0,d5
 	bls.s	.fill3
 	move.w	d0,d5
-.fill3:	movea.w	PI_KEPTDLIS(a1),a0	; a0.w the value whose DLI is the first past the kept
-	move.l	a0,d0			; descriptors: PI_KEPTDLIS is a byte at an even address
-	lsr.w	#8,d0
-	sub.w	d3,d0
-	bpl.s	.kept0
-	moveq	#0,d0			; none kept past the input's DLIs
-.kept0:	add.w	d7,d0
-	movea.w	d0,a0
-	move.w	d3,d0			; a3, a4 the input's next identities and PresentDli
+.fill3:	move.w	d3,d0			; a3, a4 the input's next identities and PresentDli
 	add.w	d0,d0
 	add.w	d0,d0
 	add.w	d0,d0
@@ -1564,6 +1562,110 @@ rt_dli_table:
 	move.w	PI_NSTEPS(a1),d2
 	moveq	#0,d3
 	move.b	PI_NNOTED(a1),d3
+	; the buffer's table range (PI_TAB*): when DLI k0 holds v0's record at the input's next
+	; step and index, the range's due DLIs within the window stay whole, but for the stale
+	; records' identities and steps (a record's steps and indexes count by its row alone)
+	move.l	d7,DT_SLOW(a7)
+	moveq	#0,d1
+	move.b	PI_DLIS(a1),d1		; k0
+	cmp.b	PI_TABLO(a1),d1
+	bcs.w	.klimit			; below the range
+	move.b	PI_TABBASE(a1),d0
+	ext.w	d0
+	add.w	d1,d0
+	cmp.w	d7,d0
+	bne.w	.klimit			; the range holds another value at k0
+	cmp.w	(a4),d2
+	bne.w	.klimit			; or lays it out from another step
+	cmp.b	5(a4),d3
+	bne.w	.klimit			; or index
+	moveq	#0,d0
+	move.b	PI_TABHI(a1),d0
+	sub.w	d1,d0			; the range's DLIs from k0
+	move.w	d5,d1
+	sub.w	d7,d1			; to the window's end or the fill
+	cmp.w	d1,d0
+	ble.s	.fast0
+	move.w	d1,d0
+.fast0:	moveq	#0,d1
+	move.b	DR_N(a5),d1
+	sub.w	d4,d1			; the frame's DLIs left
+	cmp.w	d1,d0
+	ble.s	.fast1
+	move.w	d1,d0
+.fast1:	tst.w	d0
+	ble.w	.klimit
+	lea	DR_LINE(a5,d4.w),a0	; m: the due DLIs among them
+	movea.l	a0,a2
+	move.w	d0,d1
+	subq.w	#1,d1
+.fast2:	cmp.b	(a2)+,d6
+	dbcs	d1,.fast2
+	bcc.s	.fast3
+	subq.l	#1,a2			; the first not due
+.fast3:	suba.l	a0,a2
+	move.l	a2,d0
+	tst.w	d0
+	beq.w	.klimit
+	move.l	d0,DT_M(a7)
+	subq.w	#1,d0			; the last DLI's record (a2) and descriptor (a0)
+	move.w	d0,d1
+	mulu	#TR_SIZE,d1
+	lea	0(a6,d1.l),a2
+	movea.w	d0,a0
+	add.w	d0,d0
+	add.w	a0,d0
+	add.w	d0,d0
+	lea	0(a4,d0.w),a0
+	moveq	#0,d2			; the input's steps and indexes past them, in their room as
+	move.b	TR_N(a2),d2		; when the batches wrote them from the same step and index
+	add.w	(a0),d2
+	moveq	#0,d3
+	move.b	TR_NNOTED(a2),d3
+	add.b	5(a0),d3
+	move.l	PI_TABSTALE(a1),d0	; the stale records among them
+	lsr.l	d7,d0
+	move.l	DT_M(a7),d1
+	cmp.w	#32,d1
+	bcc.s	.fast4
+	neg.w	d1
+	add.w	#32,d1
+	lsl.l	d1,d0
+	lsr.l	d1,d0
+.fast4:	tst.l	d0
+	bne.w	.stale
+.fast5:	moveq	#-1,d0			; no longer stale
+	move.l	DT_M(a7),d1
+	cmp.w	#32,d1
+	bcc.s	.fast6
+	lsl.l	d1,d0
+	not.l	d0
+.fast6:	lsl.l	d7,d0
+	not.l	d0
+	and.l	d0,PI_TABSTALE(a1)
+	add.w	d1,d7			; past them
+	add.b	d1,d4
+	move.w	d1,d0
+	lsl.w	#3,d0
+	adda.w	d0,a3
+	move.w	d1,d0
+	add.w	d0,d0
+	add.w	d1,d0
+	add.w	d0,d0
+	adda.w	d0,a4
+	mulu	#TR_SIZE,d1
+	adda.l	d1,a6
+	move.l	d7,DT_SLOW(a7)
+.klimit:	movea.w	PI_KEPTDLIS(a1),a0	; a0.w the value whose DLI is the first past the kept
+	move.l	a0,d0			; descriptors: PI_KEPTDLIS is a byte at an even address
+	lsr.w	#8,d0
+	moveq	#0,d1
+	move.b	PI_DLIS(a1),d1
+	sub.w	d1,d0
+	bpl.s	.kept0
+	moveq	#0,d0			; none kept past the input's DLIs
+.kept0:	add.w	DT_V0+2(a7),d0
+	movea.w	d0,a0
 .loop:	cmp.b	DR_N(a5),d4
 	bhs.w	.end
 	cmp.b	DR_LINE(a5,d4.w),d6
@@ -1629,6 +1731,30 @@ rt_dli_table:
 	addq.w	#1,d7
 	addq.b	#1,d4
 	bra.w	.loop
+.stale:	movem.l	d2-d3/a3-a4/a6,-(a7)	; d0 the stale records from v0: identities, steps
+.stale0:	lsr.l	#1,d0
+	bcc.s	.stale2
+	move.l	TR_ID(a6),(a3)
+	move.l	TR_ID+4(a6),4(a3)
+	moveq	#0,d1
+	move.w	(a4),d1
+	add.w	d1,d1
+	add.w	d1,d1
+	lea	PI_STEP(a1),a2
+	adda.l	d1,a2
+	lea	TR_STEP(a6),a0
+	moveq	#0,d1
+	move.b	TR_N(a6),d1
+	bra.s	.stale1
+.stale3:	move.l	(a0)+,(a2)+
+.stale1:	dbra	d1,.stale3
+.stale2:	addq.l	#8,a3
+	addq.l	#6,a4
+	lea	TR_SIZE(a6),a6
+	tst.l	d0
+	bne.s	.stale0
+	movem.l	(a7)+,d2-d3/a3-a4/a6
+	bra.w	.fast5
 .stop:	moveq	#0,d1
 	cmp.w	DT_WEND+2(a7),d7
 	bhs.s	.ended			; the window's end first: the input full or past `max`
@@ -1638,7 +1764,37 @@ rt_dli_table:
 	addq.l	#1,d1			; v + 1, due: C fills or stops
 	bra.s	.ended
 .end:	moveq	#0,d1
-.ended:	move.l	d7,d0
+.ended:	move.l	d7,d5			; the range: the per-DLI loop's DLIs extend it at its end,
+	sub.l	DT_SLOW(a7),d5		; or make it anew
+	beq.s	.range9
+	move.l	DT_SLOW(a7),d0
+	move.l	d0,d6
+	sub.l	DT_V0(a7),d6
+	add.b	PI_DLIS(a1),d6		; ks, their first DLI
+	sub.b	d6,d0			; their base
+	cmp.b	PI_TABHI(a1),d6
+	bne.s	.range1
+	cmp.b	PI_TABLO(a1),d6
+	bcs.s	.range1
+	cmp.b	PI_TABBASE(a1),d0
+	bne.s	.range1
+	add.b	d5,PI_TABHI(a1)
+	moveq	#-1,d0			; their values no longer stale
+	cmp.w	#32,d5
+	bcc.s	.range2
+	lsl.l	d5,d0
+	not.l	d0
+.range2:	move.l	DT_SLOW(a7),d6
+	lsl.l	d6,d0
+	not.l	d0
+	and.l	d0,PI_TABSTALE(a1)
+	bra.s	.range9
+.range1:	move.b	d6,PI_TABLO(a1)
+	add.b	d5,d6
+	move.b	d6,PI_TABHI(a1)
+	move.b	d0,PI_TABBASE(a1)
+	clr.l	PI_TABSTALE(a1)
+.range9:	move.l	d7,d0
 	sub.l	DT_V0(a7),d0		; the DLIs appended
 	beq.w	.done
 	add.b	d0,PI_DLIS(a1)
@@ -1684,7 +1840,7 @@ rt_dli_table:
 .out:	moveq	#0,d1
 .done:	move.b	d4,DR_NEXT(a5)
 	move.l	d1,d0
-	lea	16(a7),a7
+	lea	24(a7),a7
 	movem.l	(a7)+,d2-d7/a2-a6
 	rts
 

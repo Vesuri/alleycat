@@ -11,7 +11,9 @@ access's line and cycle too), NMIEN, VDSLST and the handler the frame found with
 top taken or not, the registers presentDliBegin compares equal or one differing, the input's
 DLIs (near their limit too), its steps and collision indexes (near their room too), its
 descriptors left from a last use (the same record at the same offsets, or one offset or the
-identity shifted), `max`, the counter's address and value (past the rows too), the marks, and
+identity shifted), its table range (none, one elsewhere, or one left by the batches: whole, with
+stale records, ending inside the batch, or with its value, first DLI, last DLI, first step or
+first index not matching), `max`, the counter's address and value (past the rows too), the marks, and
 each record: its steps, collision indexes, cycles and identities. The cover is built here from
 the records' registers, as tableOf builds it from the table's. The reference is the contract,
 modelled here: from rt_dli_state.next, while the next DLI is due (its line before the access's,
@@ -20,6 +22,11 @@ or the access's at or after cycle 32):
 - with NMIEN's DLIs off, every due DLI passed;
 - else nothing, unless the frame's handler has a label, the top is taken, VDSLST is the
   handler and the registers compared are the input's;
+- then, when the input's table range holds counter value v0 at DLI k0 (the input's DLIs, at
+  or past the range's first) laid out from the input's next step and index: the range's due
+  DLIs from k0, within the window (the input's DLIs left and `max`) and before the first
+  marked value, stay whole but for the stale records' identities and steps, which are copied
+  (their descriptors and indexes count by the row alone), and are no longer stale;
 - then for each due DLI, counter value v from the counter's: it stops at the input's DLIs
   full or `max` appended (returning 0), at v marked or 32 or more (returning v + 1), at steps
   or collision indexes past their room with 18 jumps (0); else the DLI appended: its descriptor
@@ -27,6 +34,9 @@ or the access's at or after cycle 32):
   index from the DLI's first step), unless its descriptor is left from a last use (below the
   kept DLIs) with the same first step, first index and record identity, where nothing of it is
   written;
+- the DLIs that second loop appended, from DLI ks and value vs: when the range ends at ks with
+  the same base (vs - ks) and starts at or before ks, they extend it, no longer stale; else
+  they are the range, with nothing stale;
 - at its return, for the DLIs appended: the input's steps, indexes, DLIs, cycles (the last
   record's), the display shown, each step's write in order but WSYNC's into the latch and the
   input's registers, the counter v with its rt_dirty mark, g_dliTabled and g_dliEvaluated;
@@ -65,7 +75,8 @@ JUMP = list(range(0x12, 0x1E)) + [0x40, 0x41, 0x44, 0x45, 0x47, 0x49]
 O_REGS, O_DLI, O_STEP, O_NSTEPS, O_AT, O_DLIS, O_TOPTAKEN, O_SHOWN = (
     0x50, 0xA0, 0x160, 0x1960, 0x1962, 0x1964, 0x1965, 0x1969)
 O_NNOTED, O_NOTED, O_IDENTITY, O_KEPTDLIS = 0x1C6A, 0x1C6C, 0x2480, 0x2580
-STEPS, NOTED, INPUT_SIZE, GUARD = 1536, 255, 0x2582, 64
+O_TABLO, O_TABHI, O_TABBASE, O_TABSTALE = 0x2581, 0x2582, 0x2583, 0x2584
+STEPS, NOTED, INPUT_SIZE, GUARD = 1536, 255, 0x2588, 64
 R_SIZE, R_AT, R_ID, R_STEP, R_NOTED, WRITES = 96, 4, 8, 16, 80, 16
 C_SIZE, C_MAX, WSYNC, NMIEN = 64, 15, 0x4A, 0x4E
 KEPT = ("d2", "d3", "d4", "d5", "d6", "d7", "a2", "a3", "a4", "a5", "a6")
@@ -87,7 +98,27 @@ PLANTS = {
     "room-noted": ("\tcmp.w\t#PI_NOTEDMAX-TR_JUMPS,d1\n", "\tcmp.w\t#PI_NOTEDMAX,d1\n"),
     "kept": ("\tmoveq\t#0,d0\t\t\t; none kept past the input's DLIs\n", "\tnop\n"),
     "retain-first": ("\tcmp.w\t(a4),d2\t\t\t; earlier appends end here\n", "\tcmp.w\td2,d2\n"),
-    "retain-noted": ("\tcmp.b\t5(a4),d3\n", "\tcmp.b\td3,d3\n"),
+    "retain-noted": ("\tcmp.b\t5(a4),d3\n\tbne.s\t.copy\n", "\tcmp.b\td3,d3\n\tbne.s\t.copy\n"),
+    "range-lo": ("\tbcs.w\t.klimit\t\t\t; below the range\n", "\tnop\n\tnop\n"),
+    "range-base": ("\tcmp.w\td7,d0\n\tbne.w\t.klimit\t\t\t; the range holds",
+                   "\tcmp.w\td0,d0\n\tbne.w\t.klimit\t\t\t; the range holds"),
+    "range-first": ("\tbne.w\t.klimit\t\t\t; or lays it out from another step\n", "\tnop\n\tnop\n"),
+    "range-index": ("\tbne.w\t.klimit\t\t\t; or index\n", "\tnop\n\tnop\n"),
+    "range-hi": ("\tsub.w\td1,d0\t\t\t; the range's DLIs from k0\n", "\tmoveq\t#32,d0\n"),
+    "range-window": ("\tsub.w\td7,d1\t\t\t; to the window's end or the fill\n", "\tnop\n"),
+    "range-left": ("\tsub.w\td4,d1\t\t\t; the frame's DLIs left\n", "\tnop\n"),
+    "range-due": ("\tsubq.l\t#1,a2\t\t\t; the first not due\n", "\tnop\n"),
+    "range-steps": ("\tadd.w\t(a0),d2\n", "\tadd.w\t(a4),d2\n"),
+    "range-indexes": ("\tadd.b\t5(a0),d3\n", "\tadd.b\t5(a4),d3\n"),
+    "stale-copy": ("\tbne.w\t.stale\n", "\tnop\n\tnop\n"),
+    "stale-mask": ("\tlsl.l\td1,d0\n\tlsr.l\td1,d0\n", "\tnop\n\tnop\n"),
+    "stale-clear": ("\tand.l\td0,PI_TABSTALE(a1)\n\tadd.w", "\tnop\n\tnop\n\tadd.w"),
+    "range-extend": ("\tadd.b\td5,PI_TABHI(a1)\n", "\tnop\n\tnop\n"),
+    "extend-stale": ("\tand.l\td0,PI_TABSTALE(a1)\n\tbra.s\t.range9\n",
+                     "\tnop\n\tnop\n\tbra.s\t.range9\n"),
+    "range-new": ("\tclr.l\tPI_TABSTALE(a1)\n", "\tnop\n\tnop\n"),
+    "range-new-base": ("\tmove.b\td0,PI_TABBASE(a1)\n", "\tnop\n\tnop\n"),
+    "range-new-lo": ("\tmove.b\td6,PI_TABLO(a1)\n", "\tnop\n\tnop\n"),
     "retain-record": ("\tcmpa.l\t4(a3),a2\n", "\tcmpa.l\ta2,a2\n"),
     "x0": ("\tmove.b\t#PI_X0,4(a4)\n", "\tmove.b\t#PI_X0+1,4(a4)\n"),
     "identity": ("\tmove.l\tTR_ID(a6),(a3)\t\t; the timing's", "\tclr.l\t(a3)\t\t; the timing's"),
@@ -185,8 +216,17 @@ def due_fn(st, line, cycle):
     return lambda k: k < st[1] and last >= 0 and st[10 + k] <= last
 
 
-def model(st, inp, latch, mem, rtdirty, recs, dirty, counter, line, cycle, mx):
-    """The contract, in place; (DLIs appended, the value returned, why it stopped)."""
+def put(inp, off, data, wrote):
+    inp[off:off + len(data)] = data
+    if wrote is not None:
+        wrote.update(range(off, off + len(data)))
+
+
+def model(st, inp, latch, mem, rtdirty, recs, dirty, counter, line, cycle, mx, wrote=None,
+          info=None):
+    """The contract, in place; (DLIs appended, the value returned, why it stopped). wrote gets
+    the input's offsets written in the DLIs' descriptors, identities, steps and indexes; info the
+    DLIs the table range kept and the stale records it copied."""
     due = due_fn(st, line, cycle)
     k = st[0]
     if not due(k):
@@ -201,7 +241,47 @@ def model(st, inp, latch, mem, rtdirty, recs, dirty, counter, line, cycle, mx):
             or any(latch[r] != inp[O_REGS + r] for r in JUMP)):
         return 0, 0, "checks"
     v = v0 = mem[counter]
+    k0 = inp[O_DLIS]
     ret, why, appended, last = 0, "end", 0, None
+    # the table range: DLI k0 holding v0's record at the next step and index keeps the range's
+    # due DLIs within the window, but for the stale records' identities and steps
+    window = min(N_DLI - k0, mx)
+    fill = v0 if v0 >= ROWS else next((x for x in range(v0, ROWS) if dirty >> x & 1), ROWS)
+    vend = min(v0 + window, fill)
+    lo, hi, base = inp[O_TABLO], inp[O_TABHI], inp[O_TABBASE]
+    base = base - 256 if base >= 128 else base
+    d = O_DLI + 6 * k0
+    if (window > 0 and k0 >= lo and base + k0 == v0 and r16(inp, d) == r16(inp, O_NSTEPS)
+            and inp[d + 5] == inp[O_NNOTED]):
+        cap = min(hi - k0, vend - v0, st[1] - k)
+        m = 0
+        while m < cap and due(k + m):
+            m += 1
+        if m:
+            dl, rl = O_DLI + 6 * (k0 + m - 1), recs[v0 + m - 1]
+            send = r16(inp, dl) + len(rl["steps"])
+            nend = (inp[dl + 5] + len(rl["noted"])) & 0xFF
+            # in their room, as when the batches wrote them from the same step and index
+            stale = r32(inp, O_TABSTALE)
+            for j in range(m):
+                if stale >> (v0 + j) & 1:
+                    rec, dj = recs[v0 + j], O_DLI + 6 * (k0 + j)
+                    put(inp, O_IDENTITY + 8 * (k0 + j), rec["timing"].to_bytes(4, "big") +
+                        rec["record"].to_bytes(4, "big"), wrote)
+                    put(inp, O_STEP + 4 * r16(inp, dj),
+                        b"".join(bytes(x) for x in rec["steps"]), wrote)
+                    if info is not None:
+                        info["stale"] += 1
+            stale &= ~(((1 << m) - 1) << v0) & 0xFFFFFFFF
+            inp[O_TABSTALE:O_TABSTALE + 4] = stale.to_bytes(4, "big")
+            w16(inp, O_NSTEPS, send)
+            inp[O_NNOTED] = nend
+            inp[O_DLIS] = k0 + m
+            last = rl
+            appended, v, k = m, v0 + m, k + m
+            if info is not None:
+                info["kept"] += m
+    vs = v
     while due(k):
         dlis = inp[O_DLIS]
         if dlis >= N_DLI or appended >= mx:
@@ -220,15 +300,12 @@ def model(st, inp, latch, mem, rtdirty, recs, dirty, counter, line, cycle, mx):
         same = (dlis < inp[O_KEPTDLIS] and r16(inp, d) == nsteps and inp[d + 5] == nnoted
                 and r32(inp, ident + 4) == rec["record"])
         if not same:
-            w16(inp, d, nsteps)
-            w16(inp, d + 2, n)
-            inp[d + 4], inp[d + 5] = X0, nnoted
-            inp[ident:ident + 8] = (rec["timing"].to_bytes(4, "big") +
-                                    rec["record"].to_bytes(4, "big"))
-            for j, s in enumerate(rec["steps"]):
-                inp[O_STEP + 4 * (nsteps + j):O_STEP + 4 * (nsteps + j) + 4] = bytes(s)
-            for j, i in enumerate(rec["noted"]):
-                w16(inp, O_NOTED + 2 * (nnoted + j), nsteps + i)
+            put(inp, d, bytes((nsteps >> 8, nsteps & 0xFF, n >> 8, n & 0xFF, X0, nnoted)), wrote)
+            put(inp, ident, rec["timing"].to_bytes(4, "big") + rec["record"].to_bytes(4, "big"),
+                wrote)
+            put(inp, O_STEP + 4 * nsteps, b"".join(bytes(x) for x in rec["steps"]), wrote)
+            put(inp, O_NOTED + 2 * nnoted,
+                b"".join((nsteps + i).to_bytes(2, "big") for i in rec["noted"]), wrote)
         w16(inp, O_NSTEPS, nsteps + n)
         inp[O_NNOTED] = nnoted + nn
         inp[O_DLIS] = dlis + 1
@@ -236,6 +313,20 @@ def model(st, inp, latch, mem, rtdirty, recs, dirty, counter, line, cycle, mx):
         appended += 1
         v += 1
         k += 1
+    if v > vs:          # the per-DLI DLIs extend the range at its end, or make it anew
+        cs, ks = v - vs, k0 + (vs - v0)
+        b8 = (vs - ks) & 0xFF
+        if inp[O_TABHI] == ks and ks >= inp[O_TABLO] and inp[O_TABBASE] == b8:
+            if info is not None:
+                info["extended"] += 1
+            inp[O_TABHI] = (ks + cs) & 0xFF
+            stale = r32(inp, O_TABSTALE) & ~(((1 << cs) - 1) << vs) & 0xFFFFFFFF
+            inp[O_TABSTALE:O_TABSTALE + 4] = stale.to_bytes(4, "big")
+        else:
+            if info is not None:
+                info["made anew"] += 1
+            inp[O_TABLO], inp[O_TABHI], inp[O_TABBASE] = ks & 0xFF, (ks + cs) & 0xFF, b8
+            inp[O_TABSTALE:O_TABSTALE + 4] = bytes(4)
     if appended:
         inp[O_SHOWN] = 1
         w16(inp, O_AT, last["at"])
@@ -263,36 +354,95 @@ def draw_rec(rng, regs):
             "timing": rng.getrandbits(32), "record": rng.randrange(1, 1 << 32)}
 
 
-def keep_previous(inp, expected, appended_slots, case, rng):
+def keep_previous(inp, expected, appended_slots, case):
     """Seed descriptors as left by this buffer's last use, from the expected run: the same
     record at the same offsets (its steps and indexes in place), or the first step, the first
-    index or the record identity shifted. Returns the bytes in place, which must stay unwritten."""
-    retained = set()
+    index or the record identity shifted. Returns the offsets seeded."""
+    seeded = set()
     for i, slot in enumerate(appended_slots):
         d, ident = O_DLI + 6 * slot, O_IDENTITY + 8 * slot
         kind = (case + i) % 4
         inp[d:d + 6] = expected[d:d + 6]
         inp[ident:ident + 8] = expected[ident:ident + 8]
+        seeded.update(range(d, d + 6))
+        seeded.update(range(ident, ident + 8))
         if kind == 1:
             w16(inp, d, (r16(expected, d) + 1) & 0xFFFF)
         elif kind == 2:
             inp[d + 5] = (expected[d + 5] + 1) & 0xFF
         elif kind == 3:
             inp[ident + 7] ^= 1
-        if kind or slot >= inp[O_KEPTDLIS]:
+        if kind:
             continue
-        first, count, noted = r16(expected, d), r16(expected, d + 2), expected[d + 5]
-        at = O_STEP + 4 * first
-        inp[at:at + 4 * count] = expected[at:at + 4 * count]
-        retained.update(range(PI + at, PI + at + 4 * count))
-        # its indexes: up to the next DLI's first index, or the input's end
-        nxt = O_DLI + 6 * (slot + 1)
-        end = expected[nxt + 5] if slot + 1 in appended_slots else expected[O_NNOTED]
-        nn = (end - noted) & 0xFF
-        at = O_NOTED + 2 * noted
-        inp[at:at + 2 * nn] = expected[at:at + 2 * nn]
-        retained.update(range(PI + at, PI + at + 2 * nn))
-    return retained
+        seeded |= seed_body(inp, expected, appended_slots, slot)
+    return seeded
+
+
+def seed_body(inp, expected, appended_slots, slot):
+    """DLI slot's steps and collision indexes from the expected run; their offsets."""
+    d = O_DLI + 6 * slot
+    first, count, noted = r16(expected, d), r16(expected, d + 2), expected[d + 5]
+    at = O_STEP + 4 * first
+    inp[at:at + 4 * count] = expected[at:at + 4 * count]
+    seeded = set(range(at, at + 4 * count))
+    # its indexes: up to the next DLI's first index, or the input's end
+    nxt = O_DLI + 6 * (slot + 1)
+    end = expected[nxt + 5] if slot + 1 in appended_slots else expected[O_NNOTED]
+    nn = (end - noted) & 0xFF
+    at = O_NOTED + 2 * noted
+    inp[at:at + 2 * nn] = expected[at:at + 2 * nn]
+    return seeded | set(range(at, at + 2 * nn))
+
+
+def seed_range(inp, expected, slots, v0, kind, why, rng):
+    """The table range as the batches left it, from the expected run: DLIs slots whole, the
+    range around them, some records stale (their identities and a step's value then old); for
+    kind 3 one field that no longer matches, for kind 4 the range ending inside the batch, any
+    value stale. Returns the offsets seeded."""
+    k0 = slots[0]
+    seeded = set()
+    for slot in slots:
+        d, ident = O_DLI + 6 * slot, O_IDENTITY + 8 * slot
+        inp[d:d + 6] = expected[d:d + 6]
+        inp[ident:ident + 8] = expected[ident:ident + 8]
+        seeded |= set(range(d, d + 6)) | set(range(ident, ident + 8))
+        seeded |= seed_body(inp, expected, slots, slot)
+    inp[O_TABLO] = rng.choice((k0, rng.randrange(k0 + 1)))
+    # past the DLIs seeded only where the batch did not stop at their room: a range's DLIs fit
+    # (a batch wrote them from the same step and index), so the batch stops before them
+    # (and often past the frame's DLIs where the batch ended at them)
+    more = (0 if why == "room" else rng.choice((0, rng.randrange(1, N_DLI))) if why == "end"
+            else rng.choice((0, 0, 1, rng.randrange(N_DLI))))
+    inp[O_TABHI] = min(255, k0 + len(slots) + more)
+    inp[O_TABBASE] = (v0 - k0) & 0xFF
+    stale = rng.getrandbits(32) & rng.getrandbits(32) if kind in (2, 4) else 0
+    if kind == 4:
+        inp[O_TABHI] = k0 + rng.randrange(len(slots))
+    elif kind != 2 and rng.random() < 0.3:
+        stale = rng.getrandbits(32) & ~(((1 << len(slots)) - 1) << v0) & 0xFFFFFFFF
+    for j, slot in enumerate(slots):
+        if stale >> (v0 + j) & 1:
+            ident, d = O_IDENTITY + 8 * slot, O_DLI + 6 * slot
+            inp[ident + rng.randrange(8)] ^= 1 << rng.randrange(8)
+            if r16(expected, d + 2):
+                inp[O_STEP + 4 * r16(expected, d) + 2] ^= 0x5A
+    inp[O_TABSTALE:O_TABSTALE + 4] = stale.to_bytes(4, "big")
+    if kind == 3:
+        f = rng.randrange(6)
+        d = O_DLI + 6 * k0
+        if f == 0:
+            inp[O_TABBASE] = (inp[O_TABBASE] + rng.choice((1, -1))) & 0xFF
+        elif f == 1:
+            inp[O_TABLO] = k0 + 1
+        elif f == 2:
+            inp[O_TABHI] = k0
+        elif f == 3:
+            w16(inp, d, (r16(inp, d) + 1) & 0xFFFF)
+        elif f == 4:
+            inp[d + 5] = (inp[d + 5] + 1) & 0xFF
+        else:
+            inp[O_TABHI] = k0 + rng.randrange(len(slots))
+    return seeded
 
 
 def main(argv=None) -> int:
@@ -314,18 +464,21 @@ def main(argv=None) -> int:
     c.stubs[CODE + done] = lambda core: True
     c.write(P_GUEST, GUEST.to_bytes(4, "big"))
     c.write(P_CUR, PI.to_bytes(4, "big"))
-    c.watch = (PI + O_STEP, PI + INPUT_SIZE)
+    c.watch = (PI + O_DLI, PI + INPUT_SIZE)
 
     bad: list[str] = []
     n = {"cases": 0, "DLIs appended": 0, "runs of 3 or more": 0, "none due": 0, "NMIEN off": 0,
          "checks": 0, "end": 0, "window": 0, "fill": 0, "room": 0, "past the rows": 0,
-         "cases retaining bytes": 0}
+         "cases retaining bytes": 0, "cases the range kept": 0, "stale records copied": 0,
+         "ranges extended": 0, "ranges made anew": 0, "cases the range declined": 0}
     for case in range(opt.cases):
         mem = bytearray(rng.getrandbits(8) for _ in range(0x10000))
         latch = bytearray(rng.getrandbits(8) for _ in range(0x50))
         inp = bytearray(rng.getrandbits(8) for _ in range(INPUT_SIZE + GUARD))
         rtdirty = bytearray(rng.getrandbits(8) for _ in range(0x2000))
         inp[O_KEPTDLIS] = rng.choice((N_DLI, N_DLI, 0, rng.randrange(N_DLI)))
+        if rng.random() < 0.5:          # no range, or one the draw below may replace
+            inp[O_TABLO] = inp[O_TABHI] = 0
         w16(inp, O_NSTEPS, rng.choice((0, rng.randrange(STEPS // 2),
                                        rng.randrange(STEPS - JUMPS - 40, STEPS - JUMPS + 1))))
         inp[O_NNOTED] = rng.choice((0, rng.randrange(NOTED // 2),
@@ -344,7 +497,7 @@ def main(argv=None) -> int:
         lines = sorted(rng.randrange(8, 248) for _ in range(nd))
         st = bytearray(46)
         st[1] = nd
-        st[0] = rng.choice((0, 0, 0, rng.randrange(nd + 1)))
+        st[0] = rng.choice((0, 0, rng.randrange(nd + 1)))
         st[10:10 + nd] = bytes(lines)
         handler = rng.getrandbits(16)
         w16(st, 2, handler)
@@ -385,14 +538,28 @@ def main(argv=None) -> int:
         counters = [rng.getrandbits(31), rng.getrandbits(31)]
 
         # the expected run, then the descriptors a last use left, then the run expected from them
+        # (with the range empty, so that the per-DLI loop lays the batch out)
         w = [bytearray(x) for x in (st, inp, latch, mem, rtdirty)]
+        w[1][O_TABLO] = w[1][O_TABHI] = 0
         first_dlis = inp[O_DLIS]
-        got_n, _, _ = model(*w, recs, dirty, counter, line, cycle, mx)
+        got_n, _, first_why = model(*w, recs, dirty, counter, line, cycle, mx)
         slots = list(range(first_dlis, first_dlis + got_n))
-        retained = keep_previous(inp, w[1], slots, case, rng) if got_n else set()
+        rkind = case % 6
+        seeded = set()
+        if got_n and rkind in (1, 2, 3, 4):
+            seeded = seed_range(inp, w[1], slots, v0, rkind, first_why, rng)
+        elif got_n:
+            seeded = keep_previous(inp, w[1], slots, case // 6)
+            if rkind == 5:              # a range elsewhere
+                inp[O_TABLO], inp[O_TABHI] = rng.getrandbits(8), rng.getrandbits(8)
+                inp[O_TABBASE] = rng.getrandbits(8)
+                inp[O_TABSTALE:O_TABSTALE + 4] = rng.getrandbits(32).to_bytes(4, "big")
         w_st, w_inp, w_latch, w_mem, w_rtdirty = (bytearray(x) for x in (st, inp, latch, mem, rtdirty))
+        wrote: set = set()
+        info = {"kept": 0, "stale": 0, "extended": 0, "made anew": 0}
         got_n, ret, why = model(w_st, w_inp, w_latch, w_mem, w_rtdirty, recs, dirty, counter,
-                                line, cycle, mx)
+                                line, cycle, mx, wrote, info)
+        retained = {PI + o for o in seeded - wrote}
 
         c.write(GUEST, bytes(mem))
         c.write(LATCH, bytes(latch))
@@ -448,6 +615,11 @@ def main(argv=None) -> int:
         n["DLIs appended"] += got_n
         n["runs of 3 or more"] += int(got_n >= 3)
         n["cases retaining bytes"] += bool(retained)
+        n["cases the range kept"] += int(info["kept"] > 0)
+        n["stale records copied"] += info["stale"]
+        n["ranges extended"] += info["extended"]
+        n["ranges made anew"] += info["made anew"]
+        n["cases the range declined"] += int(rkind == 3 and got_n > 0 and not info["kept"])
         n[why] += 1
         n["past the rows"] += int(why == "fill" and ret > ROWS)
 

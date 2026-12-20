@@ -114,6 +114,9 @@ static_assert(offsetof(PresentInput, notedOver) == 0x1C6B, "PI_NOTEDOVER");
 static_assert(offsetof(PresentInput, dliIdentity) == 0x2480 && sizeof(PresentDliIdentity) == 8 &&
                   offsetof(PresentDliIdentity, record) == 4, "PI_DLI_ID");
 static_assert(offsetof(PresentInput, keptDlis) == 0x2580, "PI_KEPTDLIS");
+static_assert(offsetof(PresentInput, tabLo) == 0x2581 && offsetof(PresentInput, tabHi) == 0x2582 &&
+                  offsetof(PresentInput, tabBase) == 0x2583 &&
+                  offsetof(PresentInput, tabStale) == 0x2584, "PI_TAB*");
 static_assert(offsetof(PresentInput, noted) == 0x1C6C && kPresentNoted == 255, "PI_NOTED");
 static_assert(offsetof(PresentInput, dli) == 0xA0 && sizeof(PresentDli) == 6 &&
                   offsetof(PresentDli, n) == 2 && offsetof(PresentDli, x0) == 4 &&
@@ -3735,6 +3738,7 @@ void presentDliBegin(uint8_t x0)
     c.shown = 1;
     if (c.dlis >= kPresentMaxDli)
         return;
+    presentTableCut(c, c.dlis);
     c.dliIdentity[c.dlis] = {};
     PresentDli& d = c.dli[c.dlis];
     d.first = c.nsteps;

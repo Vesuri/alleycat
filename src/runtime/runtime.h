@@ -503,7 +503,20 @@ struct PresentInput {
     PresentColWrite col[kPresentColWrites];
     PresentDliIdentity dliIdentity[kPresentMaxDli];
     uint8_t keptDlis;           // number of completed descriptors at the buffer's last restart
+    // the table range (T17 point 1, entries.s's rt_dli_table): DLIs tabLo up to tabHi hold the
+    // records of counter values k + tabBase, laid out from tabLo's first step and index, as the
+    // table batches wrote them; tabStale the values whose record changed since. A DLI appended
+    // otherwise cuts it (presentTableCut), a table change empties it.
+    uint8_t tabLo, tabHi;
+    int8_t tabBase;
+    uint32_t tabStale;
 };
+// A DLI appended at index `k` other than from a table's record: the table range ends before it.
+inline void presentTableCut(PresentInput& c, uint8_t k)
+{
+    if (k < c.tabHi)
+        c.tabHi = k;
+}
 extern PresentInput g_presentIn[2];
 // The frame being collected's input: entries.s's dli_record appends its steps there, at the
 // offsets present.cpp checks.

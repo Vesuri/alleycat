@@ -491,6 +491,8 @@ const DliTable* tableOf(const DliEvalRow* r)
         dliTableMarkAll();
         for (int v = 0; v < kDliCounters; v++)
             rt_dli_rec[v].valid = 0;
+        for (PresentInput& in : g_presentIn)
+            in.tabHi = in.tabLo = 0;    // no buffer holds the new table's records
         if (t && (t->counter == kVdslst || t->counter == kVdslst + 1))
             rt_stop_service("the DLIs: a table handler's counter is VDSLST");
         int8_t lastRow[0x50];
@@ -574,6 +576,8 @@ void refill(const DliTable* t, uint8_t v)
         r.identity.record = id;
         if (timing || !r.identity.timing)
             r.identity.timing = id;
+        for (PresentInput& in : g_presentIn)
+            in.tabStale |= 1u << v;     // the buffers' table ranges copy it again
     }
     g_dliRefilled++;
 }
@@ -632,7 +636,9 @@ uint8_t s_tNoted[2][kPresentNoted];
 // The DLIs a batch appended (from snapshot s_tBefore) against the handler's runs from the same
 // state, one a DLI: each DLI's steps as the timing model takes them and its x0, the steps the
 // collision model reads, the last DLI's cycles, the latch, the input's registers and the
-// counter. The runs' state stays.
+// counter. The batch's state stays (the input, its table range included, the latch and the
+// counter), so that the next batch finds the range it left.
+PresentInput s_tAfter;
 int tableSide(const PresentInput& c, int side)
 {
     int n = 0;
@@ -655,6 +661,7 @@ void tableCheck(PresentInput& c, uint16_t counter, const void* label)
 {
     int dlis = c.dlis - s_tBefore.dlis;
     tableTake(c, counter, s_tTable);
+    s_tAfter = c;
     int nt = tableSide(c, 0), nnt = notedSide(c, 0);
     c.nsteps = s_tBefore.nsteps;
     c.at = s_tBefore.at;
@@ -687,6 +694,10 @@ void tableCheck(PresentInput& c, uint16_t counter, const void* label)
     g_dliTableChecked += (uint32_t)dlis;
     if (!ok)
         g_dliTableBad += (uint32_t)dlis;
+    c = s_tAfter;
+    guestWrite(counter, s_tTable.counter);
+    for (int i = 0; i < 0x50; i++)
+        rt_chip_latch[i] = s_tTable.latch[i];
 }
 #endif
 
@@ -816,6 +827,7 @@ static void evalTo(int line, int cycle)
         // past the DLI's start); the rest here
         if (!s_pokeLabel && !st.table) {
             int sl, sc;
+            presentTableCut(presentCollecting(), presentCollecting().dlis);
             keepSwapTo(st.line[st.next]);
             if (keepAfter(st.line[st.next], sl, sc) && (sl < line || (sl == line && sc <= cycle)))
                 rt_dli_run(sl, sc - 1);     // the DLIs that start before the store

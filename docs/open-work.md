@@ -185,8 +185,9 @@ A500's own checks and speed are item 25's.
          proves `$76E3`, `$4956` and `$49F4` tables and emits each counter value's writes:
          register, source and cycle, WSYNC included (`tests/dli_table_diff.py` holds them to
          the generated code). The runtime evaluates them by T17 point 1's records and marks,
-         without running the handlers (entries.s's `rt_dli_table`, about 520 cycles a DLI):
-         the walk-in's DLIs 37,370 cycles a VBI, against the replay's 48,427
+         without running the handlers (entries.s's `rt_dli_table`, about 350 cycles a DLI,
+         copying only the changed records' steps in each buffer's range): the walk-in's DLIs
+         34,728 cycles a VBI, against the replay's 48,427
          ([runtime](runtime.md), "The tables"). Left: each write gets a slot in the Copper
          template. At the VBI the runtime fills the off-screen list's slots from guest
          memory, taking from the frame log the byte before the first store after each DLI's

@@ -624,17 +624,25 @@ each at its last write's value byte in the records. The DLIs due at an access ru
 `rt_dli_table`, from `tableBatch`. It checks once what no table DLI changes: NMIEN (off: the due
 DLIs are passed), VDSLST against the frame's handler, the label, the top taken and the registers
 presentDliBegin compares. Its DLIs then take consecutive counter values from the counter's. For
-each due DLI it appends the record's descriptor, identities, steps and collision indexes, unless
-the descriptor left from the buffer's last use holds the same record at the same offsets. It
-stops at the input's DLIs full, at steps or indexes past their room, or at a marked value or one
+each due DLI it appends the record's descriptor, identities, steps and collision indexes. Each
+buffer keeps the range of DLIs its batches appended (PresentInput's `tabLo`, `tabHi`), the
+counter value's offset from the DLI index (`tabBase`) and the values whose records changed since
+(`tabStale`, set by `refill` in both buffers). A batch that starts inside the range at the same
+offset, with the descriptor at the current step and index ends, keeps the range's due DLIs and
+copies only the stale records' identities and steps, without room checks, as the range fits by
+construction. The DLIs it appends extend the range when they follow it at the same offset, or
+start a new one. `tableOf` empties both ranges; presentDliBegin and the evaluation before
+`rt_dli_run` cut the range at the input's DLIs (`presentTableCut`). It stops at the input's DLIs full, at steps or indexes past their room, or at a marked value or one
 past the rows, which it returns for C to fill (and call it again) or stop. At its return the
 latch and the input's registers get each register's last write in the batch from the last
 value's cover, down to the batch's first row, and the counter its value with its dirty mark.
 `tests/dli_table_run_diff.py` checks it on the host 68000 core against this contract, with every
-register drawn, and 24 plants (`make test-present`). Built with `make
+register drawn, and the range seeded inside, across and outside the batch, and 42 plants
+(`make test-present`). Built with `make
 DLI_CACHE=-DDLI_TABLE_CHECK` (after removing `obj/dlieval.o`, `obj/dlicode.o`, `obj/entries.o`
 and `obj/main.o`), each batch is undone and run again by the handler, one run a DLI, from the
-same state: each DLI's steps as the timing model takes them and its x0, the collision indexes,
+same state, and the batch's own result restored after the comparison, so the range's path is
+the one checked: each DLI's steps as the timing model takes them and its x0, the collision indexes,
 PresentInput.at, the counter, the latch and the input's registers. The report's `tables:` line
 counts the DLIs, the records filled, and `checked` and `differed`. `-DDLI_TABLE_PLANT` makes
 each record's end one cycle late. MEASURED on the `a1200-030` setup (`PLAY_RUN=1500
@@ -642,7 +650,10 @@ tools/amiga_play.sh`): 40,424 table DLIs checked, none differed; the plant, `PLA
 10,424 of 10,424 differ. On the A500 setup, `make profile`'s 20-field alley window: the DLI
 surface 33,403 cycles a field (500 DLIs, 10 records filled), against the parent's replay 41,579
 (516 DLIs); `rt_dli_table` about 520 cycles a DLI, against about 916 for `rt_dli_run` with the
-entries' code. The records and cover take 5 KB: on the A500 setup's slow memory they fit only
+entries' code. With the range, on the same window: the DLI surface 30,719 cycles a field,
+`rt_dli_table` 8,957 (511 DLIs) against 13,005 (500), about 350 cycles a DLI; on the walk-in
+(`alley-walk-centre`) the DLIs' demand 34,728 cycles a VBI against 37,370, `rt_dli_table` 8,404
+cycles a field against 12,433. The records and cover take 5 KB: on the A500 setup's slow memory they fit only
 with the framework's blitter queue cut to 64 words (`framework/UPSTREAM.md`).
 
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
