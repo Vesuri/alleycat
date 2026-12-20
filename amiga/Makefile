@@ -93,10 +93,12 @@ OPT      ?= -O2 -fomit-frame-pointer
 WARN     := -Wall -Wno-unused-function -Wno-unused-parameter -Wno-volatile-register-var
 CCFLAGS  := -g -MP -MMD -m68000 -msoft-float $(OPT) -nostdlib \
             -fno-tree-loop-distribution -ffunction-sections -fdata-sections $(WARN)
+# The framework's blitter queue (framework/UPSTREAM.md): the port queues no blit.
+BLITTER_QUEUE := -DBLITTER_QUEUE_SIZE=64
 CPPFLAGS := $(CCFLAGS) -fno-rtti -fno-exceptions -fno-use-cxa-atexit -std=gnu++17 \
             -fpermissive -Wno-write-strings -Wno-pointer-arith \
             -include $(FRAMEWORK)/SASCCompat.h -I$(FRAMEWORK) -I$(FRAMEWORK)/compat-include \
-            -I$(AMIGA_SRC) -I$(RUNTIME)
+            -I$(AMIGA_SRC) -I$(RUNTIME) $(BLITTER_QUEUE)
 ASFLAGS  := -mcpu=68000 -g --register-prefix-optional -I$(SDKDIR)
 # -m68010 only for the framework's getVBR (movec vbr,d0); the link audit still rejects any
 # post-68000 instruction that reaches the executable.
@@ -127,6 +129,8 @@ $(OUT).elf: $(OBJECTS) $(REPO)/tools/link_audit.sh
 obj/%.o: %.cpp
 	$(CC) $(CPPFLAGS) -c -o $@ $<
 
+# DLI_CACHE=-DDLI_TABLE_CHECK checks each batch of table DLIs against the handler's runs, and with
+# -DDLI_TABLE_PLANT too, its plant; -DDLI_TABLE_OFF runs the table handlers as the others.
 # DLI_CACHE=-DDLI_CACHE_CHECK checks every replay of the DLIs' cache against the handler's run,
 # and with -DDLI_CACHE_PLANT too, its plant; -DDLI_CACHE_OFF runs every DLI (dlieval.cpp, dlicode.cpp, entries.s; remove
 # obj/dlieval.o, obj/dlicode.o, obj/entries.o and obj/main.o after a change).

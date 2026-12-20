@@ -724,6 +724,14 @@ extern uint32_t g_dliEvaluated;
 // Of those, the DLIs replayed from the cache (T17 point 5), and with DLI_CACHE_CHECK the
 // replays checked against the handler's run and those that differed.
 extern uint32_t g_dliReplayed, g_dliChecked, g_dliCheckBad;
+// Of those, the table handlers' DLIs (T17 point 1), the records they filled again, and with
+// DLI_TABLE_CHECK those checked against the handler's run and those that differed.
+extern uint32_t g_dliTabled, g_dliRefilled, g_dliTableChecked, g_dliTableBad;
+// A main-code store into the DLIs' read set at guest address addr (keep.cpp): the table records
+// that read the byte are filled again, in this frame and the next (T17 point 1).
+void dliTableStore(uint16_t addr);
+// Every table record filled again: guest memory written outside main code's stores (SIOV).
+void dliTableMarkAll();
 // The scanline and cycle of the guest time at a5 - d6 in its NTSC frame (clock.cpp).
 void clockLine(uint32_t a5, uint16_t d6, int& line, int& cycle);
 

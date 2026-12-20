@@ -176,6 +176,7 @@ static uint8_t sioChecksum(const uint8_t* p, uint16_t n)
 extern "C" uint8_t rt_os_siov()
 {
     accessResolved();                   // the frame's stores before the sectors land
+    dliTableMarkAll();                  // the sectors land outside main code's stores
     uint8_t device = (uint8_t)(guestRead(DDEVIC) + guestRead(DUNIT) - 1);
     uint8_t command = guestRead(DCOMND);
     uint16_t buffer = guestRead16(DBUFLO), bytes = guestRead16(DBYTLO), sector = guestRead16(DAUX1);

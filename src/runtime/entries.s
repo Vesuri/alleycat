@@ -46,8 +46,9 @@
 	xdef	gtia_w_sizep2_t
 	xdef	gtia_w_sizep3_t
 	xdef	rt_chip_wx_t
-	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay,rt_dli_run,rt_dli_code
+	xdef	rt_dli_eval_call,rt_main_a4,rt_dli_replay,rt_dli_run,rt_dli_code,rt_dli_table
 	xref	rt_dli_state,rt_dli_cache,g_dliReplayed,g_dliEvaluated,rt_dli_encode
+	xref	rt_dli_rec,rt_dli_cover,rt_dli_dirty,g_dliTabled,rt_dirty
 	xdef	antic_r_nmist
 	xdef	antic_r_penh
 	xdef	antic_r_penv
@@ -1403,6 +1404,288 @@ rt_chip_wx_t:
 	jsr	rt_present_dli_wx
 	addq.l	#8,a7
 	movem.l	(a7)+,d0-d1
+	rts
+
+;; rt_dli_table(line, cycle, max): the frame's next table DLIs (T17 point 1) before an access at
+; `cycle` of scanline `line`, at most `max` of them, each from its counter value's record:
+; dlieval.cpp's tableBatch without its calls (docs/runtime.md, "The tables"). With NMIEN's DLIs
+; off it passes the due DLIs. It returns 0 at the first DLI not due, past `max`, or one left to
+; dliEvalTo: VDSLST not the frame's handler (or none evaluable), the frame's top not taken, a
+; register presentDliBegin compares that differs from the input's (as rt_dli_run's), the input's
+; DLIs full, or steps or collision indexes that do not fit (with presentDliBegin's 18 jumps);
+; and v + 1 at a due DLI whose counter value v is marked in rt_dli_dirty, or past the rows (32
+; or more), for C to fill or stop. No DLI it appends changes NMIEN, VDSLST or the registers
+; compared (tableOf stops on a table that writes NMIEN or counts in VDSLST; its writes go to the
+; latch and the input's registers alike), so it checks them once, and its DLIs take consecutive
+; counter values from the counter's. A record's identity is never 0 (refill). A DLI appended:
+; presentDliBegin's entry (its first step, x0, its first collision index, its identities), the
+; record's steps and indexes unless its descriptor holds the same record at the same offsets
+; from this buffer's last use. At the return, for the DLIs appended: the input's steps,
+; indexes, DLIs and cycles (the last write's end), the display shown, each register's last
+; write but WSYNC's (whose timed entry latches nothing) in the latch and the input's registers
+; (rt_dli_cover), the counter with its dirty mark, g_dliTabled and g_dliEvaluated.
+; dlieval.cpp's TableRecord (TR_*, TR_SIZE bytes), TableCover (TC_*, 64 bytes) and DliState's
+; table (DR_TABLE).
+DR_TABLE	equ	42
+TR_N		equ	1
+TR_NNOTED	equ	2
+TR_AT		equ	4
+TR_ID		equ	8
+TR_STEP		equ	16
+TR_NOTED	equ	80
+TR_SIZE		equ	96
+TC_E		equ	4		; off.w, reg.b, row.b after the count (a word) and a pad
+TR_JUMPS	equ	18		; dlieval.cpp kJumpRoom
+; the frame below the 11 registers saved: the return, line, cycle, max; then, pushed after
+; them, the value that ends at a fill, the first value v0, the counter's address and the value
+; past the window
+DT_FILL		equ	0
+DT_V0		equ	4
+DT_COUNTER	equ	8
+DT_WEND		equ	12
+DT_ARGS		equ	16+44+4
+rt_dli_table:
+	movem.l	d2-d7/a2-a6,-(a7)
+	lea	-16(a7),a7
+	movem.l	DT_ARGS(a7),d6-d7	; line, cycle
+	lea	rt_dli_state,a5
+	movea.l	rt_present_cur,a1
+	moveq	#0,d4
+	move.b	DR_NEXT(a5),d4
+	moveq	#PI_X0,d0		; d6.b the last line due, as rt_dli_run's
+	cmp.l	d0,d7
+	bge.s	.lastdue
+	subq.l	#1,d6
+.lastdue:	tst.l	d6
+	bmi.w	.out
+	cmp.l	#255,d6
+	bls.s	.byline
+	st	d6
+.byline:	cmp.b	DR_N(a5),d4
+	bhs.w	.out
+	cmp.b	DR_LINE(a5,d4.w),d6
+	bcs.w	.out			; none due
+	lea	rt_chip_latch,a0
+	tst.b	$4e(a0)
+	bpl.w	.pass			; NMIEN: no DLI
+	tst.l	DR_LABEL(a5)
+	beq.w	.out
+	tst.b	PI_TOPTAKEN(a1)
+	beq.w	.out
+	movea.l	rt_guest,a2
+	move.w	DR_HANDLER(a5),d0
+	rol.w	#8,d0			; the handler as VDSLST reads as a word: its low byte first
+	cmp.w	$200(a2),d0
+	bne.w	.out
+	move.l	$12(a0),d0		; the registers presentDliBegin compares
+	cmp.l	PI_REGS+$12(a1),d0
+	bne.w	.out
+	move.l	$16(a0),d0
+	cmp.l	PI_REGS+$16(a1),d0
+	bne.w	.out
+	move.l	$1a(a0),d0
+	cmp.l	PI_REGS+$1a(a1),d0
+	bne.w	.out
+	move.w	$40(a0),d0
+	cmp.w	PI_REGS+$40(a1),d0
+	bne.w	.out
+	move.w	$44(a0),d0
+	cmp.w	PI_REGS+$44(a1),d0
+	bne.w	.out
+	move.b	$47(a0),d0
+	cmp.b	PI_REGS+$47(a1),d0
+	bne.w	.out
+	move.b	$49(a0),d0
+	cmp.b	PI_REGS+$49(a1),d0
+	bne.w	.out
+	moveq	#0,d3			; d5 the window: the input's DLIs left, at most `max`
+	move.b	PI_DLIS(a1),d3
+	moveq	#PI_MAXDLI,d5
+	sub.w	d3,d5
+	ble.w	.out
+	move.l	DT_ARGS+8(a7),d0	; max
+	ble.w	.out
+	cmp.l	d0,d5
+	bls.s	.win1
+	move.w	d0,d5
+.win1:	movea.l	DR_TABLE(a5),a6
+	moveq	#0,d0
+	move.w	(a6),d0
+	move.l	d0,DT_COUNTER(a7)
+	moveq	#0,d7
+	move.b	0(a2,d0.l),d7		; v, the counter's value
+	move.l	d7,DT_V0(a7)
+	; the fill: the first value from v marked, or past the rows
+	move.l	d7,d0
+	cmp.w	#32,d7
+	bhs.s	.fill1			; past the rows: v itself
+	move.l	rt_dli_dirty,d2
+	lsr.l	d7,d2
+	bne.s	.fill5
+	moveq	#32,d0			; none marked: the first past the rows
+	bra.s	.fill1
+.fill4:	lsr.l	#8,d2			; a byte at a time
+	addq.w	#8,d0
+.fill5:	tst.b	d2
+	beq.s	.fill4
+.fill0:	btst	#0,d2
+	bne.s	.fill1
+	lsr.l	#1,d2
+	addq.w	#1,d0
+	bra.s	.fill0
+.fill1:	move.l	d0,DT_FILL(a7)
+	add.w	d7,d5			; d5 the value that ends the batch
+	move.l	d5,DT_WEND(a7)
+	cmp.w	d0,d5
+	bls.s	.fill3
+	move.w	d0,d5
+.fill3:	movea.w	PI_KEPTDLIS(a1),a0	; a0.w the value whose DLI is the first past the kept
+	move.l	a0,d0			; descriptors: PI_KEPTDLIS is a byte at an even address
+	lsr.w	#8,d0
+	sub.w	d3,d0
+	bpl.s	.kept0
+	moveq	#0,d0			; none kept past the input's DLIs
+.kept0:	add.w	d7,d0
+	movea.w	d0,a0
+	move.w	d3,d0			; a3, a4 the input's next identities and PresentDli
+	add.w	d0,d0
+	add.w	d0,d0
+	add.w	d0,d0
+	lea	PI_DLI_ID(a1),a3
+	adda.w	d0,a3			; dlis * 8
+	sub.w	d3,d0
+	sub.w	d3,d0
+	lea	PI_DLI(a1),a4
+	adda.w	d0,a4			; dlis * 6
+	move.w	d7,d0
+	mulu	#TR_SIZE,d0
+	lea	rt_dli_rec,a6
+	adda.w	d0,a6			; v's record
+	move.w	PI_NSTEPS(a1),d2
+	moveq	#0,d3
+	move.b	PI_NNOTED(a1),d3
+.loop:	cmp.b	DR_N(a5),d4
+	bhs.w	.end
+	cmp.b	DR_LINE(a5,d4.w),d6
+	bcs.w	.end			; its line after the last due
+	cmp.w	d5,d7
+	bhs.w	.stop			; the window's end, or a fill
+	moveq	#0,d0
+	move.b	TR_N(a6),d0
+	add.w	d2,d0
+	cmp.w	#PI_STEPS-TR_JUMPS,d0
+	bhi.w	.end			; its steps do not fit
+	moveq	#0,d1
+	move.b	TR_NNOTED(a6),d1
+	add.w	d3,d1
+	cmp.w	#PI_NOTEDMAX-TR_JUMPS,d1
+	bhi.w	.end			; nor its collision indexes
+	cmp.w	a0,d7			; a descriptor left by this buffer's last use
+	bhs.s	.copy
+	cmp.w	(a4),d2			; earlier appends end here
+	bne.s	.copy
+	cmp.b	5(a4),d3
+	bne.s	.copy
+	movea.l	TR_ID+4(a6),a2
+	cmpa.l	4(a3),a2
+	beq.s	.kept			; the same record in the same step and index slots
+.copy:	movem.l	d0-d1/a0,-(a7)
+	move.w	d2,(a4)			; the descriptor: first, n, x0, the first index
+	moveq	#0,d0
+	move.b	TR_N(a6),d0
+	move.w	d0,2(a4)
+	move.b	#PI_X0,4(a4)
+	move.b	d3,5(a4)
+	move.l	TR_ID(a6),(a3)		; the timing's and the record's identities
+	move.l	TR_ID+4(a6),4(a3)
+	lea	TR_STEP(a6),a2
+	move.w	d2,d1
+	add.w	d1,d1
+	add.w	d1,d1
+	lea	PI_STEP(a1),a0
+	adda.w	d1,a0			; the input's next step
+	bra.s	.step1
+.step0:	move.l	(a2)+,(a0)+
+.step1:	dbra	d0,.step0
+	lea	TR_NOTED(a6),a2
+	move.w	d3,d1
+	add.w	d1,d1
+	lea	PI_NOTED(a1),a0
+	adda.w	d1,a0			; the input's next collision index
+	moveq	#0,d0
+	move.b	TR_NNOTED(a6),d0
+	bra.s	.noted1
+.noted0:	moveq	#0,d1
+	move.b	(a2)+,d1
+	add.w	d2,d1
+	move.w	d1,(a0)+
+.noted1:	dbra	d0,.noted0
+	movem.l	(a7)+,d0-d1/a0
+.kept:	move.w	d0,d2			; the input's steps and indexes
+	move.w	d1,d3
+	addq.l	#8,a3
+	addq.l	#6,a4
+	lea	TR_SIZE(a6),a6
+	addq.w	#1,d7
+	addq.b	#1,d4
+	bra.w	.loop
+.stop:	moveq	#0,d1
+	cmp.w	DT_WEND+2(a7),d7
+	bhs.s	.ended			; the window's end first: the input full or past `max`
+	cmp.l	DT_FILL(a7),d7
+	bne.s	.ended
+	move.l	d7,d1
+	addq.l	#1,d1			; v + 1, due: C fills or stops
+	bra.s	.ended
+.end:	moveq	#0,d1
+.ended:	move.l	d7,d0
+	sub.l	DT_V0(a7),d0		; the DLIs appended
+	beq.w	.done
+	add.b	d0,PI_DLIS(a1)
+	move.b	#1,PI_SHOWN(a1)
+	add.l	d0,g_dliTabled
+	add.l	d0,g_dliEvaluated
+	move.w	d2,PI_NSTEPS(a1)
+	move.b	d3,PI_NNOTED(a1)
+	move.w	TR_AT-TR_SIZE(a6),PI_AT(a1)	; the last write's end
+	movea.l	rt_guest,a2		; the counter, with guestWrite's dirty mark
+	move.l	DT_COUNTER(a7),d0
+	move.b	d7,0(a2,d0.l)
+	lsr.w	#3,d0
+	lea	rt_dirty,a2
+	st	0(a2,d0.w)
+	; each register's last write in v0..v - 1: v - 1's cover down to row v0
+	move.w	d7,d0
+	subq.w	#1,d0
+	lsl.w	#6,d0
+	lea	rt_dli_cover,a2
+	adda.w	d0,a2
+	move.w	(a2),d0			; the count
+	addq.l	#TC_E,a2
+	move.l	DT_V0(a7),d2
+	lea	rt_dli_rec,a3
+	lea	rt_chip_latch,a0
+	bra.s	.latch1
+.latch0:	move.w	(a2)+,d3		; the step's value byte in rt_dli_rec
+	moveq	#0,d5
+	move.b	(a2)+,d5		; the register
+	cmp.b	(a2)+,d2		; the row
+	bhi.s	.done			; before v0: not the batch's
+	move.b	0(a3,d3.w),d3
+	move.b	d3,0(a0,d5.w)
+	move.b	d3,PI_REGS(a1,d5.w)
+.latch1:	dbra	d0,.latch0
+	bra.s	.done
+.pass:	addq.b	#1,d4			; NMIEN's DLIs off: the due DLIs passed
+	cmp.b	DR_N(a5),d4
+	bhs.s	.out
+	cmp.b	DR_LINE(a5,d4.w),d6
+	bcc.s	.pass
+.out:	moveq	#0,d1
+.done:	move.b	d4,DR_NEXT(a5)
+	move.l	d1,d0
+	lea	16(a7),a7
+	movem.l	(a7)+,d2-d7/a2-a6
 	rts
 
 ; NMIEN: the VBI's and the DLIs' gates read the latch (VbiDelivery.cpp). Main code's write

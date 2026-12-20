@@ -4,7 +4,9 @@
 #include "Util.h"
 
 #define INTF_ALL ((uint16_t)~INTF_SETCLR)
+#ifndef BLITTER_QUEUE_SIZE
 #define BLITTER_QUEUE_SIZE 12000
+#endif
 
 class CopperList;
 class Palette;

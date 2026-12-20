@@ -602,6 +602,43 @@ step count took 725.3 and 630.5 cycles per replay, including the frame-buffer sl
 The DLI surface used 50,976 and 47,467 cycles per field. The parent evaluated 494 DLIs,
 all cache hits. The current build evaluated 468, with two misses. [Alley profiles](design.md#retaining-dli-records)
 
+**The tables** (T17 point 1, O14). A table handler's DLIs (`$76E3`, `$4956`, `$49F4`: `make gen`'s
+`dli_table_index`) run neither the handler nor the cache. Each counter value has a record
+(`rt_dli_rec`, 96 bytes): its writes as compact steps with values from guest memory as of its
+DLI's start (the kept bytes), the collision indexes among them, the last write's end and its
+record and timing identities. `refill` fills a record from the table and gives it new
+identities only for a changed value, the timing's only for a changed write's end or register or
+a changed HSCROL or DMACTL. A main-code store into the read set marks the counter values whose
+writes read the byte (`dliTableStore`, from `keepStore`, by the table's reader map), in this frame
+and the next (`rt_dli_dirty`, and `s_dirtyNext` until `dliEvalBegin`); SIOV, a table other than
+the last one evaluated, and the start mark them all. `tableOf` stops on a row with more writes
+than a record holds, a write to no latch register or NMIEN, and a counter at VDSLST, and builds
+each counter value's cover (`rt_dli_cover`): the registers the rows up to it write, but WSYNC,
+each at its last write's value byte in the records. The DLIs due at an access run in entries.s's
+`rt_dli_table`, from `tableBatch`. It checks once what no table DLI changes: NMIEN (off: the due
+DLIs are passed), VDSLST against the frame's handler, the label, the top taken and the registers
+presentDliBegin compares. Its DLIs then take consecutive counter values from the counter's. For
+each due DLI it appends the record's descriptor, identities, steps and collision indexes, unless
+the descriptor left from the buffer's last use holds the same record at the same offsets. It
+stops at the input's DLIs full, at steps or indexes past their room, or at a marked value or one
+past the rows, which it returns for C to fill (and call it again) or stop. At its return the
+latch and the input's registers get each register's last write in the batch from the last
+value's cover, down to the batch's first row, and the counter its value with its dirty mark.
+`tests/dli_table_run_diff.py` checks it on the host 68000 core against this contract, with every
+register drawn, and 24 plants (`make test-present`). Built with `make
+DLI_CACHE=-DDLI_TABLE_CHECK` (after removing `obj/dlieval.o`, `obj/dlicode.o`, `obj/entries.o`
+and `obj/main.o`), each batch is undone and run again by the handler, one run a DLI, from the
+same state: each DLI's steps as the timing model takes them and its x0, the collision indexes,
+PresentInput.at, the counter, the latch and the input's registers. The report's `tables:` line
+counts the DLIs, the records filled, and `checked` and `differed`. `-DDLI_TABLE_PLANT` makes
+each record's end one cycle late. MEASURED on the `a1200-030` setup (`PLAY_RUN=1500
+tools/amiga_play.sh`): 40,424 table DLIs checked, none differed; the plant, `PLAY_RUN=300`, made
+10,424 of 10,424 differ. On the A500 setup, `make profile`'s 20-field alley window: the DLI
+surface 33,403 cycles a field (500 DLIs, 10 records filled), against the parent's replay 41,579
+(516 DLIs); `rt_dli_table` about 520 cycles a DLI, against about 916 for `rt_dli_run` with the
+entries' code. The records and cover take 5 KB: on the A500 setup's slow memory they fit only
+with the framework's blitter queue cut to 64 words (`framework/UPSTREAM.md`).
+
 **A DLI by copper interrupt.** A handler not in `dli_eval_table` keeps the copper interrupt:
 the copper list requests one at its scanline, and `rt_level3` runs `rt_dli_service`. When NMIEN
 bit 7 is set, it finds VDSLST's handler in the dispatch table. As for an evaluated DLI, the

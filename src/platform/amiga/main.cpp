@@ -244,6 +244,19 @@ static void report(uint16_t kind)
     out(" late=");
     outHex(g_vbiLate, 6);
     flush();
+    // the table handlers (T17 point 1): their DLIs, the records filled again, and with
+    // DLI_TABLE_CHECK the DLIs checked against the handler's run and those that differed
+    out("AlleyCat: tables: dlis=");
+    outHex(g_dliTabled, 6);
+    out(" refilled=");
+    outHex(g_dliRefilled, 6);
+#ifdef DLI_TABLE_CHECK
+    out(" checked=");
+    outHex(g_dliTableChecked, 6);
+    out(" differed=");
+    outHex(g_dliTableBad, 6);
+#endif
+    flush();
     // the access log (T17 point 4): the entries resolved, and the resolutions with any
     out("AlleyCat: accesses: resolved=");
     outHex(g_alogStats.resolved, 8);

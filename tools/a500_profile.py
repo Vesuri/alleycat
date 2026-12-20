@@ -85,6 +85,7 @@ ALLEY_COUNTERS = {
     "unchanged": "g_presentStats.unchanged", "converted": "g_presentStats.converted",
     "recoloured": "g_presentStats.recoloured", "sprites_kept": "g_presentStats.spritesKept",
     "dlis": "(g_dliCount + g_dliEvaluated)", "replayed": "g_dliReplayed",
+    "tabled": "g_dliTabled", "refilled": "g_dliRefilled",
 }
 SURFACES = ("main", "guest vbi", "dli", "collide", "present", "os vbi", "sound", "clock",
             "wait", "delivery", "other", "rom", "stop", "exception")
@@ -1139,7 +1140,9 @@ def progress(red: Profile, m: dict) -> list[str]:
         out.append(f"  alley: {totals['passes']} passes, {totals['calls66ba']} $66BA calls, "
                    f"{totals['delay_calls']} delay calls, {counts['spins']}/{counts['waits']} waits spun, "
                    f"{counts['dropped_cycles']} guest cycles dropped")
-        out.append(f"  workload: {counts['dlis']} DLIs ({counts['replayed']} replays), "
+        out.append(f"  workload: {counts['dlis']} DLIs ({counts['replayed']} replays, "
+                   f"{counts.get('tabled', 0)} from tables, {counts.get('refilled', 0)} records "
+                   f"filled), "
                    f"{counts['converted']} slots converted, {counts['recoloured']} recoloured, "
                    f"{counts['sprites_kept']} sprite builds kept")
         if turns := getattr(red, "delay_turns", None):

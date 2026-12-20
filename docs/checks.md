@@ -11,9 +11,9 @@ runs the fewest checks that cover it, and each check once.
 | `src/runtime/present.cpp`, `runtime.h`, `palette.h` | `make test-present`, `make test-collide` (it builds `present.cpp`), `make test-amiga` |
 | `src/runtime/present_text.s` | `make test-present` (its mode 6/7 row differential), `make test-amiga` |
 | `src/runtime/collide.cpp` | `make test-collide`, `make test-amiga` |
-| `src/runtime/entries.s` | `make test-present` (its 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run`, the colour entries, `rt_keep` and `rt_pm_store`), `make test-collide`, `make test-pace` (its rows, the clock's entries and the interrupt entries `rt_level3` and `rt_level12`), `make test-sound` (the AUDC entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
+| `src/runtime/entries.s` | `make test-present` (its 68000 tests of `dli_record`, `rt_dli_replay`, `rt_dli_run`, `rt_dli_table`, the colour entries, `rt_keep` and `rt_pm_store`), `make test-collide`, `make test-pace` (its rows, the clock's entries and the interrupt entries `rt_level3` and `rt_level12`), `make test-sound` (the AUDC entries), `make test-amiga` (the entries' and `rt_ind_r8`'s checks) |
 | `src/runtime/keep.cpp`, `accesses.cpp` | `make test-present` (`tests/keep_diff.py`, `tests/access_log_diff.py`), `make test-amiga` |
-| `src/runtime/dlieval.cpp`, `dlicode.cpp`, `dlicode.h` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts and build `dlicode.cpp`), `make test-amiga` |
+| `src/runtime/dlieval.cpp`, `dlicode.cpp`, `dlicode.h` | `make test-present` (its 68000 tests hold `dlieval.cpp`'s layouts and build `dlicode.cpp`), `make test-amiga`; for the table records, the `DLI_TABLE_CHECK` build and its plant on the `a1200-030` setup ([runtime](runtime.md), "The tables") |
 | `src/runtime/vbi.cpp` | `make test-os`, `make test-amiga`, `make test-input` (the keyboard and the attract colours) |
 | `src/runtime/clock.cpp`, `translator/hle.py`'s pacing rows | `make test-pace`, `make test-amiga`, `make test-input` (the pacing) |
 | `src/runtime/sound.cpp` | `make test-sound`, `make test-amiga` |
@@ -70,7 +70,7 @@ Wall time on the development machine (18 cores), with the reference runs already
 
 | Check | Time | What takes it |
 |---|---|---|
-| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 69 presenter and timing plants, 90 plants of the 68000 tests, the keeps on every run and their 13 plants, the access log's resolution and its 8, the table handlers' tables against their generated code and their 6, the bands' cache and its 18, the Copper template and its 15, as 14 jobs |
+| `make test-present` | 5.5 min (two references built, `make test-collide` alongside) | the frames and DLI timing of 9 references in parallel, random-438's 152,444 DLIs the longest; 69 presenter and timing plants, 90 plants of the 68000 tests, the keeps on every run and their 13 plants, the access log's resolution and its 8, the table handlers' tables against their generated code and their 6, `rt_dli_table` and its 24, the bands' cache and its 18, the Copper template and its 15, as 14 jobs |
 | `make test-collide` | 1.7 min | 7 tapes' collision reads in parallel; 16 plants |
 | `make test-sound` | 7 min | the dividers, the volume-only streams, every tape's 11,066 POKEY states and the sweep's 40,128, in parallel chunks; 37 plants; the AUDC entries on the host 68000 core and their 9 plants |
 | `make test-host` | 2 min | 7 tapes' lockstep, in parallel |

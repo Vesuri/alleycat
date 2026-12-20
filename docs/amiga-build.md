@@ -14,7 +14,7 @@ entry, and the game on from there with the VBI, the DLIs, the guest clock and th
 | `src/platform/amiga/main.cpp`, `Takeover.cpp`, `VbiDelivery.cpp`, `RealTime.cpp` | `main`, the takeover, the VBI delivery's C half and real time from the beam ([runtime](runtime.md)) |
 | `src/runtime/` | the runtime: the entries the generated program calls, the ATR, the OS, the guest clock ([runtime](runtime.md)) |
 | `build/gen/program.o` | the translated program, as `make gen` assembled it (`-m68000 -Felf`) |
-| `src/platform/amiga/framework/` | the framework, copied unchanged from `$AMIGA_FRAMEWORK` (`UPSTREAM.md`) |
+| `src/platform/amiga/framework/` | the framework, copied from `$AMIGA_FRAMEWORK` with one local change (`UPSTREAM.md`) |
 | `amiga/Makefile` | the build: `out/AlleyCat` (the executable), `out/AlleyCat.elf`, `.map` and `.s`; the OS character set (O9) generated into `build/font/` by `tools/atari_font.py` |
 | `amiga/env.sh` | sources the shared environment |
 | `amiga/stage.sh` | the machine and the boot volumes, sourced by the three launchers |

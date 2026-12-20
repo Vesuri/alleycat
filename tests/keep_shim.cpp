@@ -35,6 +35,7 @@ extern "C" void rt_stop_service(const char* what)
 }
 void clockLine(uint32_t, uint16_t, int& line, int& cycle) { line = cycle = 0; }
 void dliEvalTo(int, int) {}             // rt_keep_store's, which the test does itself
+void dliTableStore(uint16_t) {}         // keepStore's mark of the table records (dlieval.cpp)
 bool presentScreenShown(uint16_t) { return true; }
 void presentScreenStore(uint16_t addr, uint16_t)
 {

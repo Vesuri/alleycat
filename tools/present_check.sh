@@ -14,7 +14,8 @@
 #     tests/dli_replay_diff.py: entries.s's rt_dli_replay, the DLIs' cache, against its contract
 #     (T17 point 5), and its plants; tests/dli_run_diff.py: entries.s's rt_dli_run, the DLIs that
 #     replay in a run, against dliEvalTo's path, and its plants; tests/dli_table_diff.py: the table
-#     handlers' tables (T17 point 1) against their generated code, and its plants;
+#     handlers' tables (T17 point 1) against their generated code, and tests/dli_table_run_diff.py:
+#     entries.s's rt_dli_table, the table DLIs, against their contract, each with its plants;
 #     tests/col_entry_diff.py: entries.s's
 #     colour entries (COLLATCH), main code's colour writes, against their contract, and its
 #     plants; tests/access_entry_diff.py: entries.s's rt_keep and rt_pm_store, which append to
@@ -239,6 +240,11 @@ job dli-run case_run dli-run "rt_dli_run against dliEvalTo's replay path" tests/
 for p in due line-clamp nmien handler handler-order top bound full stale-dli jump first count \
 		entry dlis shown counted timing record retain-count retain-first retain-noted retain-record retain-copy; do
 	job dli-run-$p case_plant dli-run-$p "rt_dli_run plant $p" tests/dli_run_diff.py --plant $p
+done
+job dli-table-run case_run dli-table-run "rt_dli_table against the table DLIs' contract" \
+	tests/dli_table_run_diff.py
+for p in $(python3 -c 'import sys; sys.path.insert(0, "tests"); import dli_table_run_diff as T; print(" ".join(T.PLANTS))'); do
+	job dli-table-run-$p case_plant dli-table-run-$p "rt_dli_table plant $p" tests/dli_table_run_diff.py --plant $p
 done
 job dli-table case_run dli-table "the table handlers' tables against their generated code" \
 	tests/dli_table_diff.py --gen="$img" --program "$out/gen/program.s"

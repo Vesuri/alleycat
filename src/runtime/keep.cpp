@@ -167,6 +167,7 @@ bool keepStore(uint16_t addr, int& line, int& cycle)
     }
     s_last = p;
     if (keepReads(addr)) {
+        dliTableStore(addr);            // the table records that read it (dlieval.cpp)
         // the latest DLI start before the store: none not yet evaluated, and no DLI reads the
         // byte before it; a store since, and the DLIs read the byte that one replaced
         uint8_t j = s_ndli;

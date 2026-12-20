@@ -966,12 +966,17 @@ The owner's decision O14 ([design](design.md)), settled by the read-time measure
      outside the OS's RAM.
      The DLI appends its record's steps and collision indexes, and stores c + 1 into the
      counter. A buffer keeps both in place when its descriptor holds the same record at the
-     same offsets, as in point 5's batched path. The latch and the input's registers get each
-     register's last write in the batch, and PresentInput.at the last write's end. A counter at
-     32 or more is a loud stop. `tests/dli_table_diff.py` checks each table against the
-     generated handler run on the host 68000 core, for every c and from random memory, with
-     plants. A `DLI_TABLE_CHECK` build compares each table DLI with the handler's run from the
-     same state.
+     same offsets, as in point 5's batched path. No table DLI changes NMIEN, VDSLST or the
+     registers presentDliBegin compares (a table that writes NMIEN, or whose counter is
+     VDSLST, is a loud stop; its writes go to the latch and the input's registers alike), so a
+     batch of due DLIs checks them once and takes consecutive counter values. The latch and the
+     input's registers get each register's last write in the batch but WSYNC's, whose timed
+     entry latches nothing, and PresentInput.at the last write's end. A counter at 32 or more
+     is a loud stop. `tests/dli_table_diff.py` checks each table against the generated handler
+     run on the host 68000 core, for every c and from random memory, and
+     `tests/dli_table_run_diff.py` the runtime's batch (entries.s's `rt_dli_table`) against
+     this contract, each with plants. A `DLI_TABLE_CHECK` build compares each batch with the
+     handler's runs, one a DLI, from the same state.
 2. **The evaluation.** The runtime runs the generator of VDSLST's handler for each DLI line of
    the walked display list, in order. The handlers' own state (the DLI counter `$02A8`, `$9A78`
    on the love screen) is taken at the frame's start, after the VBI and its deferred VBI (where
